@@ -5,8 +5,11 @@
  * A world: `file` the module under test · `prepare(dir, git)` builds the stand-in clone · `env(dir)` · `line(r, dir)` one random
  * command {cmd, ps} · `held(mod, job)` what the gate holds: `names` (each must stay) and `all` (the whole command is held, which
  * covers every name) · `past` which commands of a transcript belong to it, `stand(cmd, dir)` turns one to the stand-in clone ·
- * `free` [[pattern, why]]: what a change lets go on purpose. It is read call by call (gate-floor.cjs `allowed`), never for a version
- * that gave no answer, and not when the base's own list has the entry too. An entry goes once main has the change: until then the way into main needs it.
+ * `free` [[pattern, why]]: what a change lets go on purpose. It is read call by call (gate-floor.cjs `allowed`), never when the new
+ * version gave no answer, and not when the base's own list has the entry too. A command the BASE gives no answer to (it crashes, the
+ * change repairs it) needs an entry that fits the line. An entry goes with the next PR into train/next; a run by hand against main
+ * then shows the agreed losses again until the release.
+ * `held` and `env` of the base's list judge both versions: a change to them counts from the next PR on.
  * `held` returns { wrong } for an answer of another type than the gate's own: that ends the run, a promise is no hold.
  * The push world leaves out the merge half of its module (`gh pr merge`).
  */

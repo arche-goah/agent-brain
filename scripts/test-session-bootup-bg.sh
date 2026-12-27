@@ -8,7 +8,7 @@
 # older and a newer plugin / core pin ends with the report delivered or the old way, never an error at a prompt.
 set -u
 # this suite itself runs below a background start (brain-check in the child): nothing of that session may reach the cases
-unset BOOTUP_BG_CHILD CLAUDE_PLUGIN_ROOT CLAUDE_CODE_ENTRYPOINT BOOTUP_BG_WAIT BOOTUP_BG_FETCH_WAIT
+unset BOOTUP_BG_CHILD CLAUDE_PLUGIN_ROOT CLAUDE_CODE_ENTRYPOINT BOOTUP_BG_WAIT BOOTUP_BG_FETCH_WAIT BOOTUP_BG_LIMIT
 _D="$(cd "$(dirname "$0")" && pwd)"
 H="$_D/../helpers/session-bootup-bg.sh"
 BOOT="$_D/../helpers/session-bootup.sh"
@@ -43,7 +43,9 @@ t0=$(date +%s); out=$(deliver s-new); t1=$(date +%s)
 has "still being built" "$out" && [ "$(reports "$out")" = 0 ] && ok "deliver before the report is done says so and prints no report" || bad "early deliver: '$out'"
 [ $((t1 - t0)) -lt 3 ] && ok "  ... and does not hold the prompt" || bad "early deliver took $((t1 - t0)) s"
 has "fetch s-new" "$out" && has "Never ask the operator" "$out" && ok "  ... and names the AI's own fetch" || bad "early deliver hint: '$out'"
-await s-new; out=$(deliver s-new)
+# without a first report every later case only waits out its limit (12 minutes, over the mutation probe's limit)
+await s-new || { bad "the first report never came - the rest is not run"; echo "RESULT $pass/$total"; exit 1; }
+out=$(deliver s-new)
 has "memory: 12/200 lines" "$out" && has "END BOOTUP" "$out" && ok "deliver after it prints the whole report" || bad "deliver: '$out'"
 out=$(deliver s-new); [ -z "$out" ] && ok "the report is delivered once" || bad "delivered twice: '$out'"
 FAKE_S=8 start s-fx >/dev/null; fetch s-fx > "$T/fx.txt" 2>&1 & fpid=$!
@@ -80,6 +82,36 @@ t0=$(date +%s); out=$(FAKE_S=0 BOOTUP_BG_FETCH_WAIT=20 fetch s-kill); rc=$?; t1=
 grep -aq '"session":"s-kill","event":"rebuild"' "$REC" && grep -aq '"session":"s-kill".*"complete":true,"by":"fetch"' "$REC" \
   && ok "  ... and the record holds the rebuild and the delivery" || bad "record after a kill: $(grep -a s-kill "$REC")"
 out=$(deliver s-kill); [ -z "$out" ] && ok "  ... delivered once" || bad "delivered again after a rebuild: '$out'"
+
+# --- three protections no case could turn red (deep read of #1314)
+printf '#!/usr/bin/env bash\necho first line\nsleep "${FAKE_S:-0}"\nprintf "%%s\\n" "=== END BOOTUP ===" "</session-bootup>"\n' > "$T/talks.sh"
+FAKE_S=6 BOOTUP_BG_SCRIPT="$T/talks.sh" start s-half >/dev/null
+for i in 1 2 3 4; do grep -aqs 'first line' "$S"/s-half.out.* && break; sleep 1; done
+grep -aqs 'first line' "$S"/s-half.out.* && [ ! -e "$S/s-half.out" ] && ok "a build under way writes beside the report, not into it" || bad "half report in place: $(ls "$S" | grep -a s-half | tr '\n' ' ')"
+start s-late >/dev/null; await s-late; for i in 1 2 3 4 5; do kill -0 "$(cat "$S/s-late.pid")" 2>/dev/null || break; sleep 1; done
+out=$(fetch s-late); has "END BOOTUP" "$out" && ! has "gone without a report" "$out" && ! grep -aq '"s-late","event":"rebuild"' "$REC" \
+  && ok "a build that is gone because it is done is not built again" || bad "rebuilt although done: '$out'"
+case "$(LC_ALL=C bash -c 'kill -0 1' 2>&1)" in
+  *"not permitted"*) printf '{}\n' > "$S/s-perm1.in"; echo 1 > "$S/s-perm1.pid"; out=$(BOOTUP_BG_FETCH_WAIT=0 fetch s-perm1 2>&1); rc=$?
+    [ "$rc" = 1 ] && has "still running" "$out" && ok "a process this user may not signal is alive" || bad "not permitted read as gone, rc=$rc: '$out'" ;;
+  *) echo "  not measured here: this user may signal process 1, or there is none" ;;
+esac
+
+# --- a build that hangs is stopped with everything below it; what it had is the report, and says it is not whole
+printf '#!/usr/bin/env bash\necho "git: branch=main"\nsleep 300 & echo $! > "%s"\nwait\n' "$T/below" > "$T/hangs.sh"
+BOOTUP_BG_LIMIT=2 BOOTUP_BG_SCRIPT="$T/hangs.sh" start s-hang >/dev/null
+out=$(BOOTUP_BG_FETCH_WAIT=30 fetch s-hang 2>&1); rc=$?
+[ "$rc" = 0 ] && has "INCOMPLETE" "$out" && has "git: branch=main" "$out" && has "stopped after 2 s" "$out" && ok "a hanging build is stopped, and its half report says so" || bad "hanging build rc=$rc: '$out'"
+kill -0 "$(cat "$T/below")" 2>/dev/null && { bad "what the hanging build had started still runs"; kill -9 "$(cat "$T/below")"; } || ok "  ... with what it had started"
+# ... but not a job in a process group of its own, as session-bootup.sh starts its two updates
+printf '#!/usr/bin/env bash\necho "git: branch=main"\nset -m\n( sleep 60 ) >/dev/null 2>&1 &\nset +m\necho $! > "%s"\nsleep 300\n' "$T/own" > "$T/hangs2.sh"
+BOOTUP_BG_LIMIT=2 BOOTUP_BG_SCRIPT="$T/hangs2.sh" start s-own >/dev/null; await s-own
+kill -0 "$(cat "$T/own")" 2>/dev/null && { ok "  ... a job in its own process group runs on"; kill -9 -- "-$(cat "$T/own")" 2>/dev/null; } || bad "the stop also ended a job in its own process group"
+for j in brain-update suite-alpha; do   # the two jobs are started that way: `set -m` stands right before each
+  grep -aB1 "^ *( bash \"\$HERE/../scripts/$j.sh\"" "$BOOT" | grep -aq '^ *set -m' && ok "  ... $j.sh is started so" || bad "$j.sh is not started in its own process group"
+done
+FAKE_S=3 BOOTUP_BG_LIMIT=20 start s-slow >/dev/null; await s-slow; out=$(deliver s-slow)
+has "END BOOTUP" "$out" && ! has "stopped after" "$out" && ok "  ... and a slow one within the limit is whole (control)" || bad "slow build: '$out'"
 
 # --- a report whose script died on the way says so; a whole one carries no such line (AA-15)
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "=== BRAIN BOOTUP CHECK (x) ===" "git: branch=main"\nexit 1\n' > "$T/dead-bootup.sh"

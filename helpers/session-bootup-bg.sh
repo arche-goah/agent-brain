@@ -17,6 +17,11 @@
 #            prints it. The operator never sends a message only to carry the report in (incident 2026-12-18). A child
 #            that is GONE without a report (killed with its hook - the open question on Windows) is not waited for:
 #            fetch builds the report itself, says so, and records it.
+# A build is stopped after BOOTUP_BG_LIMIT seconds (default 540: the longest of 162 took 259, and a fetch waits 600). As a
+# hook the harness ended it; in the background a report that hung on one question stayed for good and fetch had nothing to
+# show. What it had written by then is the report, marked incomplete. A job the report starts to outlive it (the updates of
+# session-bootup.sh) has a process group of its own and runs on. Known limit: a hook killed together with this script leaves
+# a hanging report without its watcher; the next fetch builds its own.
 #
 # Delivered ONCE, whoever comes first: `.delivered` is created with noclobber (one atomic create), so two deliver hooks
 # (the plugin's and one an instance still wires itself) or a deliver and a fetch never print the same report twice.
@@ -26,7 +31,7 @@
 # State per session in .claude-state/bootup-bg/: .in payload · .pid who builds · .out report · .done · .fetch pid of a
 # running fetch · .delivered; files older than 30 days go. The record .claude-state/bootup-bg.jsonl (start, deliver,
 # rebuild) is read by scripts/bootup-bg-report.py.
-# Seams for the fixture: BOOTUP_BG_SCRIPT (the report script), BOOTUP_BG_WAIT, BOOTUP_BG_FETCH_WAIT.
+# Seams for the fixture: BOOTUP_BG_SCRIPT (the report script), BOOTUP_BG_WAIT, BOOTUP_BG_FETCH_WAIT, BOOTUP_BG_LIMIT.
 set -u
 R="${CLAUDE_PROJECT_DIR:-$PWD}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
@@ -74,7 +79,20 @@ gone() {
 }
 # The report goes into a file of its own and is moved into place: two builds (a false "gone") never mix their lines.
 build() {   # the brain it was found for, also when a fetch runs from another folder
-  CLAUDE_PROJECT_DIR="$R" BOOTUP_BG_CHILD=1 bash "$SCRIPT" < "$F.in" > "$F.out.$1" 2>&1
+  local p n=0 limit="${BOOTUP_BG_LIMIT:-540}"
+  set -m   # a process group of its own: what hangs is mostly a question to the network below the script
+  CLAUDE_PROJECT_DIR="$R" BOOTUP_BG_CHILD=1 bash "$SCRIPT" < "$F.in" > "$F.out.$1" 2>&1 &
+  p=$!
+  set +m
+  while kill -0 "$p" 2>/dev/null; do
+    if [[ "$n" -ge "$limit" ]]; then   # counted, not read from the clock: a laptop that slept has not hung
+      { kill -9 -- "-$p" || kill -9 "$p"; } 2>/dev/null
+      printf '\n%s\n' "!! stopped after $limit s: the check after the last line above gave no answer" >> "$F.out.$1"
+      break
+    fi
+    sleep 1; n=$((n + 1))
+  done
+  wait "$p" 2>/dev/null
   mv -f "$F.out.$1" "$F.out" && date +%s > "$F.done"
 }
 one_shot() { [[ "${CLAUDE_CODE_ENTRYPOINT:-}" == sdk-cli || "${CLAUDE_CODE_ENTRYPOINT:-}" == claude-code-github-action ]]; }

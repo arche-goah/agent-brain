@@ -393,10 +393,13 @@ function plainPs(cmd) {
 // rule of the second any more.
 let wide = false;
 let until = Infinity;   // the second reading's time: a gate that times out answers nothing (its row then holds or passes the call), so it stops by itself, keeps the first answer and holds
+// What git may take for one command, both readings together. The shortest row that calls this reader has 15 s: two folders whose git
+// hangs took 20 s, and the gate was killed without a reason.
+const GIT_MS = 10000;
 const inTime = () => { if (Date.now() > until) throw new Error('it took too long'); };
 function targets(command, ps, cwd) {
   if (ps) command = withoutCommentsPs(String(command || ''));   // here, in front of every reader below: a comment sets and names nothing
-  const asked = new Map();   // directory -> its repo, for both readings: a slow git asked twice held an ordinary merge
+  const asked = new Map(); asked.left = GIT_MS;   // directory -> its repo, for both readings: a slow git asked twice held an ordinary merge
   const out = reading(command, ps, cwd, asked);
   if (!/\bmerge\b/i.test(String(command || ''))) return out;
   let more;
@@ -443,7 +446,9 @@ function reading(command, ps, cwd, asked) {
     if (!d || repos.has(d)) return d ? repos.get(d) : '';
     // no answer to the first reading may be a git that hung: asked once more, and that wait is not the second reading's
     const again = asked.get(d) === ''; const t0 = Date.now();
-    repos.set(d, asked.get(d) || cloneRepo(d)); asked.set(d, repos.get(d));
+    if (!asked.get(d) && asked.left <= 0 && wide) throw new Error('git gives no answer');
+    repos.set(d, asked.get(d) || cloneRepo(d, asked.left)); asked.set(d, repos.get(d));
+    asked.left -= Date.now() - t0;
     if (again) until += Date.now() - t0;
     return repos.get(d);
   };
@@ -801,11 +806,12 @@ function selector(w) {
 
 /** The repo gh takes in a clone: the remote `gh repo set-default` marked, else upstream before github before origin
  *  (gh 2.92.0 without a terminal, measured by the Windows instance in the review of #1231), else the first remote. */
-function cloneRepo(dir) {
+function cloneRepo(dir, left) {
+  if (left <= 0) return '';
   let text = '';
   try {
     text = execFileSync('git', ['-C', dir, 'config', '--get-regexp', '^remote\\..*\\.(url|gh-resolved)$'],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 });
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: Math.min(5000, left) });
   } catch (e) { return ''; } // CHECK-OK: no clone or no remote - the call then stands in `unread`
   const url = {}; let marked = '';
   for (const l of text.split('\n')) {

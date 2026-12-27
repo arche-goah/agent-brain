@@ -40,6 +40,21 @@ EOF
   [ "$infra" -gt 0 ] && [ "$code" -eq 0 ]
 }
 
+# Did a job of this cancelled run end at its own time limit? GitHub calls such a job, and a run with nothing else in it, "cancelled",
+# as if a newer run had taken its place. 0 = yes (says which), 1 = no, 2 = not readable
+hung() {
+  local jobs j end name msg
+  jobs=$(ask api "repos/$R/actions/runs/$1/jobs?per_page=100" -q '.jobs[] | "\(.id) \(.conclusion) \(.name)"') || return 2
+  while read -r j end name; do
+    [ "$end" = cancelled ] || continue
+    msg=$(ask api "repos/$R/check-runs/$j/annotations" -q '.[] | "\(.annotation_level) \(.message | gsub("\\s+"; " "))"') || return 2
+    case "$msg" in *"exceeded the maximum execution time"*) echo "time limit: $name"; return 0;; esac
+  done <<EOF
+$jobs
+EOF
+  return 1
+}
+
 head=$(ask api "repos/$R/commits/train/next" -q .sha) || exit 1
 [ -n "$head" ] || { echo "::error::GitHub named no head of train/next" >&2; exit 1; }
 # Full runs, newest first: "<id> <attempt> <status> <conclusion>"; `--commit <sha>` for those of one head.
@@ -49,7 +64,8 @@ full_runs() {
 }
 # May this step start something? $1 = the run it is about ("" = none), which is not asked about itself. 0 = yes, 1 = no (says
 # why), 2 = not readable. All full runs of the branch share one concurrency group: starting one cancels another, of any head.
-# Every red run of the head is asked, not the newest alone: one real failure stops. A cancelled run says nothing.
+# Every red run of the head is asked, not the newest alone: one real failure stops. A cancelled run says nothing, unless
+# a job of it hung: started again it would hang again, every 3 h.
 # `again`: the newest run of the head that only missed a runner, `tries` its attempt.
 free() {
   local id attempt status conclusion any full
@@ -64,7 +80,9 @@ EOF
   while read -r id attempt _ conclusion; do
     if [ "$id" = "$1" ]; then continue; fi
     case "$conclusion" in
-      ''|cancelled) continue;;
+      '') continue;;
+      cancelled) hung "$id"
+        case $? in 0) echo "run $id hung - nothing is started on ${head:0:7}"; return 1;; 1) continue;; *) return 2;; esac;;
       success) echo "full run $id is green"; return 1;;
     esac
     infra_only "$id"

@@ -471,6 +471,10 @@ check('control: a text that is counted', `n=5; y='n=6'; echo "$((y))"; gh ${M} $
   slow('... nor two merges in two folders', `cd ${clone}; gh ${M} 5; cd ${home}; gh ${M} 6; echo "$(date)"`, 'o/r#5 o/r#6 asked 2, open 0, held 0', after(1800, url));
   slow('a git that hung for the first reading is asked again', `gh ${M} 5 --merge; echo x`, 'o/r#5 asked 2, open 1, held 0', (n) => after(n === 1 ? 5000 : 10, n === 1 ? null : url)());
   slow('... and hung twice it is named, not held', `gh ${M} 5 --merge; echo x`, ' asked 2, open 1, held 0', after(5000, null));
+  const two = `cd ${clone}; gh ${M} 5; cd ${home}; gh ${M} 6; echo "$(date)"`;
+  slow('git hangs in two folders: held with its reason', two, ' asked 2, open 2, held 1', after(5000, null));
+  { const ok = clock <= 11000; cases++; if (!ok) bad++; console.log(`  ${ok ? 'OK  ' : 'FAIL'} ... before the gate's 15 s are over: ${clock} ms`); }
+  slow('control: two folders that are no clone are named, not held', two, ' asked 4, open 2, held 0', after(20, null));
   slow('one long line stops the second reading too: the number stays, the command is held', `gh ${M} 5 -R o/r; ${'echo x; '.repeat(200)}`, 'o/r#5 asked 0, open 0, held 1', () => '', 100);
 }
 
