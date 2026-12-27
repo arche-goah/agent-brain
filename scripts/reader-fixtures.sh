@@ -112,18 +112,26 @@ lint_tail() {
 # helpers/ crashed meanwhile (crash-recorder.cjs says why and what is left out). The CI step and fixtures_run below run
 # every suite through it. Not through it: a suite started by hand, brain-selftest.sh, the os-trap checks of the push lint. A
 # Python check that crashes is not seen.
-# The tree under test is the one the suite's file lies in (the last word that is a file): a brain's lint runs the
-# suites of a worktree with its own copy of this runner (review of #1285: every crash there counted as outside the tree).
-FX_RECORDER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/crash-recorder.cjs"
+# The tree under test is the one the suite's file lies in (the first word behind the interpreter that is a file, not the
+# last: a suite can take a file of another tree as its argument): a brain's lint runs the suites of a worktree with its own
+# copy of this runner (review of #1285: every crash there counted as outside the tree).
+FX_RECORDER="$(CDPATH= cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/crash-recorder.cjs"
 fixture_one() {
-  local log="$1" rc=0 crash rec tree="" a; shift
-  crash="$log.crash"; rec="$FX_RECORDER"; : > "$crash"
-  case "$crash" in /*|?:*) ;; *) crash="$PWD/$crash" ;; esac   # a suite changes its folder
-  for a in "$@"; do [ -f "$a" ] && tree="$(cd "$(dirname "$a")/.." && pwd)"; done
-  [ -d "$tree/helpers" ] || tree="$(dirname "$(dirname "$rec")")"
+  local log="$1" rc=0 crash rec tree="" a note="" blind=""; shift
+  crash="$log.crash"; rec="$FX_RECORDER"; { : > "$crash"; } 2>/dev/null || blind=1
+  case "$crash" in /*|?:[/\\]*) ;; *) crash="$PWD/$crash" ;; esac   # a suite changes its folder
+  for a in "${@:2}" "$1"; do [ -f "$a" ] && { tree="$(CDPATH= cd "$(dirname "$a")/.." && pwd)"; break; }; done
+  if [ ! -d "$tree/helpers" ]; then
+    note="  note: no helpers/ in the tree of this suite (${tree:-no file in the call}); only a crash in the runner's own tree is seen"
+    tree="$(dirname "$(dirname "$rec")")"
+  fi
   if command -v cygpath >/dev/null 2>&1; then crash="$(cygpath -m "$crash")"; rec="$(cygpath -m "$rec")"; tree="$(cygpath -m "$tree")"; fi   # node reads them
   NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--require \"$rec\"" GATE_CRASH_LOG="$crash" GATE_CRASH_TREE="$tree" "$@" > "$log" 2>&1 </dev/null || rc=$?
-  if [ -s "$crash" ]; then
+  [ -z "$note" ] || printf '%s\n' "$note" >> "$log"
+  if [ -n "$blind" ]; then
+    echo "  FAIL the crash file $crash cannot be written: a gate that crashed in this suite would not be seen" >> "$log"
+    [ "$rc" != 0 ] || rc=1
+  elif [ -s "$crash" ]; then
     { echo "  FAIL a gate crashed while this suite ran; a crash gives no answer, and a suite can read that as 'allow':"; sort -u "$crash" | sed 's/^/       /'; } >> "$log"
     [ "$rc" != 0 ] || rc=1
   fi
