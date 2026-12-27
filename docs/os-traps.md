@@ -1402,7 +1402,7 @@ known:     scripts/repo-activity-watch.sh=1
 known:     scripts/shared-memory-watch-lock-test.sh=3
 known:     scripts/test-eco-owner.sh=1
 known:     scripts/test-python-probe.sh=1
-known:     scripts/test-review-post.sh=29  # every hit is the array C or N, each filled once before its first use; read 2026-12-23
+known:     scripts/test-review-post.sh=32  # every hit is the array C, N or DP, each filled once before its first use; read 2026-12-27
 instances: 3
 repeat:    no
 status:    closed

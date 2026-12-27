@@ -30,6 +30,8 @@
  * finding left open in the thread (`# FINDING-CLOSED: <where>` overrides). Both read merge-table
  * conditions that stood in prose only (2026-10-26); see ciNotGreen / findingOpen below.
  *
+ * FIFTH CHECK — a high-risk PR of a suite carries the building side's own deep read at its head as well (deepOpen).
+ *
  * Unreadable PR (no repo or number in the command, gh fails) = allow, said on stderr — the
  * merge itself fails on the same cause. No instance key = allow, said on stderr.
  * MERGE_REQUEST_GATE_GH / MERGE_REQUEST_GATE_OS / MERGE_REQUEST_GATE_DEPS are fixture seams
@@ -47,7 +49,7 @@ const target = (cmd, ps, cwd) => targets(cmd, ps, cwd)[0] || null;
 
 function readPr(t) {
   const fake = process.env.MERGE_REQUEST_GATE_GH;
-  const args = ['pr', 'view', t.nr, '-R', t.repo, '--json', 'author,body,comments,reviews,headRefOid,commits,statusCheckRollup,files,changedFiles,baseRefName'];
+  const args = ['pr', 'view', t.nr, '-R', t.repo, '--json', 'author,body,comments,reviews,headRefOid,commits,statusCheckRollup,files,changedFiles,baseRefName,headRefName'];
   const out = execFileSync(fake ? process.execPath : 'gh', fake ? [fake, ...args] : args,
     { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
   return JSON.parse(out);
@@ -303,13 +305,10 @@ function uncovered(pr, deps, repo, nr) {
   // A release-only change (changelog text, the version line, a pin ref) inherits every OS check of the head it sits on
   // (helpers/release-only.cjs, the one reader). Measured 2026-12-09, release 2.1.9: #902 and the pin #909 asked a hand
   // OS line for identical code; content-review-gate and preflight 8 already skip it, this gate did not.
-  if (nr && repo) {
-    let ro = { ok: null };
-    try { ro = require('./release-only.cjs').releaseOnlyPr(nr, repo); } catch (e) { ro = { ok: null }; } // CHECK-OK: unread is never release-only (strict side)
-    if (ro.ok === true) {
-      console.error(`merge-request-gate: ${ro.why} - inherits the OS checks of its head, no OS OK required`);
-      return [];
-    }
+  const ro = releaseOnly(nr, repo);
+  if (ro) {
+    console.error(`merge-request-gate: ${ro} - inherits the OS checks of its head, no OS OK required`);
+    return [];
   }
   const want = Array.isArray(deps.required_os) && deps.required_os.length ? deps.required_os : ['macOS', 'Windows'];
   if (!pr.headRefOid) return [];
@@ -326,6 +325,55 @@ function uncovered(pr, deps, repo, nr) {
     if (!gone.length) break;
   }
   return gone;
+}
+
+/** Changelog text, the version line or a pin ref only (helpers/release-only.cjs, the one reader); its reason, or null. */
+function releaseOnly(nr, repo) {
+  if (!nr || !repo) return null;
+  try { const ro = require('./release-only.cjs').releaseOnlyPr(nr, repo); return ro.ok === true ? ro.why : null; }
+  catch (e) { return null; } // CHECK-OK: unread is never release-only (strict side)
+}
+
+const POST = require('path').join(__dirname, '..', 'scripts', 'review-post.py').replace(/\\/g, '/');
+const DEEP_WAIVED = /#\s*DEEP-READ-WAIVED:\s*operator\s+"[^"]{8,}"\s+20\d\d-\d\d-\d\d/;
+/**
+ * FIFTH CHECK (operator 2026-12-27, translated: "no unnecessary extra rounds, ever" - "the only exception are risky
+ * features, as in the core: they get one extra review"): a suite PR of low or medium risk needs the other side's review
+ * and nothing more; one of HIGH risk also needs the deep read of the side that built it, by a fresh agent, after that
+ * review. In the core the train carries it (docs/content-review.md, "The release path"), so `train/next` is not asked here.
+ * Read from a `deep` review block (scripts/review-post.py --kind deep) at the head or behind merges of the base alone;
+ * the newest one decides. Text, data and release-only changes owe none. Returns why it is held, or null.
+ */
+function deepOpen(pr, deps, t, cmd) {
+  if (!deps) return null;
+  const crg = require('./content-review-gate.cjs');
+  if (crg.RISKS[crg.prRisk(pr)] !== 'high') return null;
+  if ([pr.baseRefName, pr.headRefName].includes(crg.RELEASE_BRANCH)) return null;
+  const files = allFiles(pr);
+  if (dataOnly(pr, deps) || (files.length && files.every((f) => /\.md$/i.test(f)))) return null;
+  if (DEEP_WAIVED.test(cmd)) { console.error('merge-request-gate: deep read waived by the operator\'s word in the call'); return null; }
+  const at = (c) => String(c.createdAt || '');
+  const reads = (pr.comments || []).map((c, i) => ({ at: at(c), i, b: RB.deepIn(c, pr) })).filter((x) => x.b)
+    .sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : x.i - y.i)).map((x) => x.b);
+  let last = null;
+  if (reads.length) for (const sha of headShas(pr, t)) if ((last = reads.filter((b) => b.head.startsWith(sha)).pop())) break;
+  if (last && last.verdict === 'approve' && crg.tier(last.model) >= crg.need('high', 'review')) return null;
+  if (!last && releaseOnly(t.nr, t.repo)) return null;
+  return !last ? (reads.length ? `the deep read there is stands at \`${reads[reads.length - 1].head.slice(0, 7)}\`, not at this head` : 'no deep read by the side that built it')
+    : last.verdict === 'approve' ? `the deep read ran on ${last.model}, below what high risk asks for` : 'the deep read asks for changes';
+}
+
+function heldForDeep(t, pr, why) {
+  console.error(
+    `BLOCKED (merge-request-gate): ${t.repo}#${t.nr} is a suite PR of HIGH risk at \`${String(pr.headRefOid).slice(0, 7)}\`: ${why}.\n` +
+    'High risk gets one extra review: after the other side\'s review and its fixes, a fresh agent of the building side (no ' +
+    'session context) reads the change in depth and tries to break it. It writes: ' +
+    `python3 "${POST}" (or \`python\`) <owner/repo> <pr> ` +
+    '--head <sha> --kind deep --verdict ... --fit --design --cost --gaps ... - and posts the printed line; a fix after it needs ' +
+    'only its delta read. Low and medium risk owe none of this.\n' +
+    'The operator let it go without: `# DEEP-READ-WAIVED: operator "<words>" <YYYY-MM-DD>`.\n' +
+    'Why: operator 2026-12-27 - no extra rounds, except one more review for risky features, in the suites as in the core.');
+  return 2;
 }
 
 /** A merge whose PR cannot be read is held: passing it dropped every check below in silence (the dispatcher shows a
@@ -397,23 +445,24 @@ function check(t, key, cmd) {
   const blocked = (!answered && requestOpen(pr, key, t)) || ciNotGreen(pr, t, cmd) || findingOpen(pr, key, t, cmd)
     || headFindingOpen(pr, key, t, cmd);
   if (blocked) return blocked;
-  if (/#\s*BETA-MERGE:\s*\S/.test(cmd)) {
-    console.error('merge-request-gate: merged as a beta (BETA-MERGE) - say in the PR which system was checked and which is open');
-    return 0;
+  const beta = /#\s*BETA-MERGE:\s*\S/.test(cmd);   // answers which systems were checked, nothing else
+  if (beta) console.error('merge-request-gate: merged as a beta (BETA-MERGE) - say in the PR which system was checked and which is open');
+  let deps, gone, deep;
+  try { deps = readDeps(t); } catch (e) {  // CHECK-OK: unread() holds the merge; a declared beta is the named way past a broken file
+    if (beta) return 0;
+    return unread(t, 'the dependencies.json (which systems must be checked)', e);
   }
-  let deps, gone;
-  try { deps = readDeps(t); } catch (e) { return unread(t, 'the dependencies.json (which systems must be checked)', e); }  // CHECK-OK: unread() holds the merge
-  try { gone = uncovered(pr, deps, t.repo, t.nr); } catch (e) {  // CHECK-OK: tooSlow() and unread() hold the merge
+  try { gone = beta ? [] : uncovered(pr, deps, t.repo, t.nr); if (!gone.length) deep = deepOpen(pr, deps, t, cmd); } catch (e) {  // CHECK-OK: tooSlow() and unread() hold the merge
     if (e instanceof OutOfTime) return tooSlow(t, pr);
     return unread(t, 'the commits (does the last one only merge the base?)', e);
   }
-  if (!gone.length) return 0;
+  if (!gone.length) return deep ? heldForDeep(t, pr, deep) : 0;
   console.error(
     `BLOCKED (merge-request-gate): ${t.repo}#${t.nr} is a suite or core PR, and no comment says OK at the head ` +
     `\`${String(pr.headRefOid).slice(0, 7)}\` on: ${gone.join(', ')}.\n` +
     'CONVENTIONS §11: a merge checked on one system only is a beta, labelled with that system. Either get the check on ' +
     'the missing system at this head (a PR comment naming the OS, "OK" and the short sha - an OK only in the shared ' +
-    'memory is not read here, so the checker posts it on the PR too), or merge it as a beta: add ' +
+    'memory is not read here, so the checker posts it on the PR too; the builder writes the line of its own system into the PR text with `pr-form.cjs body --ran`), or merge it as a beta: add ' +
     '`# BETA-MERGE: <system checked>, <other> open` to the call and say the same in the PR.\n' +
     'Why: 2026-10-26, two suite PRs were merged checked on Windows only; the rule stood in prose, nothing read it.');
   return 2;

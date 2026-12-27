@@ -674,7 +674,7 @@ function checkReviewComment(cmd, text, blk) {
   // ONE WRITER (2026-12-11): a content review block was written and checked by scripts/review-post.py - its findings are
   // a counted field and its four lines were checked at write time, so neither 3c nor 3b reads its prose. An OS-only
   // block is no content review: 3b still asks for the lines on another instance's PR (below).
-  if (blk && RB.CONTENT_KINDS.includes(blk.kind)) return 0;
+  if (blk && RB.LABEL_KINDS.includes(blk.kind)) return 0;
   // CHECK 3c - a review that counts findings writes each in the form the merge gate reads (Windows review of #591,
   // 2026-11-18: four first-round reviews that day said "One finding, measured" / "One finding, read from the code" and
   // would not have held a merge - none carried `**Finding (builder ...)`).
@@ -1152,4 +1152,4 @@ if (require.main === module) {
   process.stdin.resume();
 }
 
-module.exports = { RELEASE_BRANCH, memberVerdicts, gate, missing, reviewed, floor, declared, prRisk, tier, resolveSha, namesSha, latestByKey, verdictLine, negative, readPrs, answeredBy, KEY_RX, RISKS };
+module.exports = { RELEASE_BRANCH, memberVerdicts, gate, missing, reviewed, floor, declared, prRisk, tier, need, resolveSha, namesSha, latestByKey, verdictLine, negative, readPrs, answeredBy, KEY_RX, RISKS };

@@ -539,6 +539,41 @@ down "no answer still says to run the merge again (control)" gh-nodeps.js 2 "Run
 MB="$M"; M="$M # BETA-MERGE: macOS checked, Windows open"
 down "the named way out passes a broken file" gh-broken.js 0 ""; M="$MB"
 
+# FIFTH CHECK (2026-12-27): a high-risk suite PR waits for the building side's deep read at its head
+mkdir -p "$T/sm"
+OTHER="$(node -e 'console.log(require(process.argv[1]).keyFor("win"))' "$(native "$ROOT/helpers/instance-key-gate.cjs")")"
+printf '{"people": {"a": {"github": "a-gh", "devices": {"mac": {"os": "macos"}}}, "b": {"github": "b-gh", "devices": {"win": {"os": "windows"}}}}}\n' > "$T/sm/parties.json"
+export SHARED_MEMORY_REPO="$(native "$T/sm")"
+HD=abc1234def5678abc1234def5678abc1234def56; OLD=1111111def5678abc1234def5678abc1234def56
+deep() { # head verdict key [model] [kind]
+  printf 'read it\n<!-- review: kind=%s verdict=%s head=%s model=%s os=- findings=0 members=- -->\n<!-- instance-key: %s -->' "${5-deep}" "$2" "$1" "${4-claude-opus-5-5}" "$3"; }
+dpr() { # $1 risk line, $2 files (json), then login + comment pairs; both systems are OK at the head
+  node -e 'const [risk, files, key, head, base, headRef, ...c] = process.argv.slice(1);
+const comments = [{body: "macOS OK at head `abc1234`"}, {body: "Windows OK at head `abc1234`"}];
+for (let i = 0; i < c.length; i += 2) comments.push({author: {login: c[i]}, body: c[i + 1], createdAt: "2026-12-28T0" + i + ":00:00Z"});
+const f = JSON.parse(files);
+process.stdout.write(JSON.stringify({headRefOid: head, baseRefName: base, headRefName: headRef, author: {login: "a-gh"}, files: f.map((p) => ({path: p, changeType: "MODIFIED"})), changedFiles: f.length,
+  body: risk + "\n<!-- instance-key: " + key + " -->", comments}));' "$1" "$2" "$KEY" "$HD" "${BASE-main}" "${HEADREF-feat/x}" "${@:3}" > "$T/pr.json"; }
+HI='Risk: high - writes into the show file'; F='["src/a.ts"]'
+dpr "$HI" "$F"; sprobe "high risk without a deep read" "$M" block "$D" win32 "no deep read by the side that built it"
+sprobe "  ... in a repo that is no suite (control)" "$M" allow none
+sprobe "  ... as a beta: the label names the systems, not the depth" "$M # BETA-MERGE: macOS checked, Windows open" block "$D" win32 "deep read"
+sprobe "  ... with the operator's dated word" "$M # DEEP-READ-WAIVED: operator \"merge es so, passt\" 2026-12-27" allow "$D"
+sprobe "  ... with a waiver that quotes nobody" "$M # DEEP-READ-WAIVED: small change" block "$D"
+dpr 'Risk: medium - one tool answers wrongly' "$F"; sprobe "medium risk owes none (control)" "$M" allow "$D"
+dpr 'Risk: medium - one tool answers wrongly' '["hooks/x.cjs"]'; sprobe "medium said, high by its files" "$M" block "$D"
+dpr "$HI" '["docs/a.md"]'; sprobe "text only owes none" "$M" allow "$D"
+dpr "$HI" "$F" a-gh "$(deep $HD approve $KEY)"; sprobe "the deep read at the head" "$M" allow "$D"
+dpr "$HI" "$F" b-gh "$(deep $HD approve $KEY)"; sprobe "the author's key posted by another login" "$M" block "$D"
+dpr "$HI" "$F" b-gh "$(deep $HD approve $OTHER)"; sprobe "a deep read by the other side" "$M" block "$D"
+dpr "$HI" "$F" b-gh "$(deep $HD approve $OTHER claude-opus-5-5 content)"; sprobe "the other side's content review is not the deep read" "$M" block "$D"
+dpr "$HI" "$F" a-gh "$(deep $OLD approve $KEY)"; sprobe "the deep read of an older head" "$M" block "$D" win32 "not at this head"
+dpr "$HI" "$F" a-gh "$(deep $HD approve $KEY claude-haiku-4-5)"; sprobe "a deep read on a small model" "$M" block "$D" win32 "below what high risk"
+dpr "$HI" "$F" a-gh "$(deep $HD approve $KEY)" a-gh "$(deep $HD changes-requested $KEY)"; sprobe "the newest deep read decides: changes" "$M" block "$D" win32 "asks for changes"
+dpr "$HI" "$F" a-gh "$(deep $HD changes-requested $KEY)" a-gh "$(deep $HD approve $KEY)"; sprobe "the newest deep read decides: approve" "$M" allow "$D"
+BASE=train/next dpr "$HI" "$F"; sprobe "a member of the core train is asked at the train, not here" "$M" allow "$D"
+HEADREF=train/next dpr "$HI" "$F"; sprobe "the train itself is not asked here" "$M" allow "$D"
+
 echo
 [ "$fail" -eq 0 ] && echo "test-merge-request-gate: all checks passed" || echo "test-merge-request-gate: FAILURES"
 exit "$fail"
