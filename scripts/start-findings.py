@@ -121,11 +121,17 @@ AGE = re.compile(r"\d+(?:[.,]\d+)?\s*(?:s|sec|secs|seconds?|m|min|mins|minutes?|
                  re.I)
 
 
+# What a reused result says about its own run (ledger-reconcile.py, brain-check.sh --cached): when it was measured and how
+# many commits came since. It grows with every commit and is no content: a finding handled in between came back "changed"
+# at the next start (2026-12-27).
+RUN_NOTE = re.compile(r"\s*\((?:\d+ commit\(s\) since that result|[\w -]+: result of )")
+
+
 def fingerprint(line, sub):
     """The whole measured content: the line WITH its list and every sub-line, with dates, shas and ages normalised.
     A count stays in it (Windows review of this PR: "1 alpha past its date" marked handled, then "3 alpha", stayed
     done); an age that grows is no change of content; an item added to the list is."""
-    s = re.sub(r"^!!\s*", "", line.strip()) + "\n" + "\n".join(x.strip() for x in sub)
+    s = re.sub(r"^!!\s*", "", line.strip()) + "\n" + "\n".join(x.strip() for x in sub if not RUN_NOTE.match(x))
     s = re.sub(r"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?Z?)?", "<date>", s)
     s = re.sub(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b", "<sha>", s)
     s = AGE.sub("<age>", s)
