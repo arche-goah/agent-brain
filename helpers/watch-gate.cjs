@@ -838,7 +838,7 @@ function main(input) {
   // (c) the reply ends by asking the human for a reload, and nothing waits for it to arrive. Raw text,
   // not quote-stripped: the ask itself is usually written as code (`/mcp`).
   if (want('reload') && pats.reloadAsk.test(lastText) && !calls.some((c) => RELOAD_WATCH.test(c.cmd))) {
-    missing.push({ text: 'reload requested from the human — arm core/scripts/wait-mcp-reconnect.sh <boot-stamp-file> [timeout_s] '
+    missing.push({ text: 'reload requested from the human — arm core/scripts/wait-mcp-reconnect.sh --server <name as /mcp shows it> [timeout_s] '
       + '(Monitor or run_in_background) BEFORE asking, then say which reload you need', covered: null });
   }
   // (d) a push started a CI run and nothing in this turn watches it

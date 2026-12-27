@@ -70,7 +70,7 @@ these codes into text and ends with 0; any other end drops the text.
    the same random commands, and a hold the new one lost is red. The probe cannot see this - a finer rule that takes one
    form away leaves the gate working and its suite green (ten such losses in #1287 and #1291). Run it at the start of
    a change to a gate, not at the end. A gate joins by its entry in `scripts/gate-floor-worlds.cjs`; what may be let
-   go on purpose stands there under `free` with the reason; a pattern that fits every command or an entry without a reason is refused, a line is let go only when each lost call fits and the base holds none of the others, and what was let go is printed.
+   go on purpose stands there under `free` with the reason; a pattern that fits every command or an entry without a reason is refused, one the base's list has already lets nothing go, a line is let go only when each lost call fits and the base holds none of the others, and what was let go is printed.
 2. **Idiom lint** (`scripts/check-idiom-lint.py`, CI lint job): in check code, four idioms need `CHECK-OK: <reason>` on
    the line or the line above - `exit 0` on a missing subject, a catch/except that allows or returns empty, `|| true`,
    a block asserted by the gate's name. The sites that existed when the lint arrived are its baseline
