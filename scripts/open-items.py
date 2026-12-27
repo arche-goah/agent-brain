@@ -99,6 +99,7 @@ from merge_ready import merge_ready  # noqa: E402  (one answer for open-items an
 import request_done  # noqa: E402  (a request's `done:` condition, measured)
 from importlib import import_module  # noqa: E402
 _lint = import_module("shared-memory-lint")  # the one frontmatter parser of the shared memory
+_parties = import_module("shared-memory-parties")  # the one reader of an addressee
 OPTIONAL = re.compile(r"^optional: (.+?); unclaimed - (take it if you can and want)\s+—")
 LINE = re.compile(r"^\s*-\s+(\d{4}-\d{2}-\d{2})\s+\[([^\]]+)\]\s+([^:]+):\s+(.*?)\s*"
                   r"\(([^()]+\.md|(?:[\w.-]+/)?LOG@\d{4}-\d{2}-\d{2}#\d+)\)\s*$")
@@ -700,8 +701,6 @@ STANDING_KINDS = ("request", "PR", "ledger")
 QUOTE = re.compile(r'"[^"\n]{3,}"|„[^“”"\n]{3,}[“”"]|“[^”\n]{3,}”')
 DAY = re.compile(r"\b20\d{2}-\d{2}-\d{2}\b")
 AUDIENCE = re.compile(r"^\s+audience:\s*(.+?)\s*$", re.M)
-TOKEN = re.compile(r"(?:(?:os|person):)?[\w-]+")  # shared-memory-parties.py's audience tokens
-ADDRESSEES = re.compile(r"^(?:AN|An|an|TO|To)\s+([^:]+):")
 
 
 def standing_classes(root):
@@ -741,15 +740,15 @@ def standing_classes(root):
 
 def audience(it, repo):
     """Audience tokens of a request: its file's `audience:` field, or the `AN <who>:` of a LOG
-    heading. A PR has none."""
+    heading. A PR has none. One reader for both (shared-memory-parties.py): the copy that stood here
+    knew no `group:`."""
     if it["kind"] != "request":
         return set()
     if it.get("file"):
         m = AUDIENCE.search(front(it, repo))
-        return set(TOKEN.findall(m.group(1).lower())) if m else set()
+        return _parties.tokens(m.group(1)) if m else set()
     text = re.sub(r"^optional: .*?—\s*", "", it["text"])
-    m = ADDRESSEES.match(re.sub(r"\b(os|person):(?=[\w-])", "\\1\x00", text))
-    return set(TOKEN.findall(m.group(1).replace("\x00", ":").lower())) if m else set()
+    return _parties.tokens(_parties.addressees(text) or "")
 
 
 def standing_match(it, classes, repo):
