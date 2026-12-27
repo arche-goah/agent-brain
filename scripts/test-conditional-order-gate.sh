@@ -283,7 +283,7 @@ run_case cut-lift block Bash "{\"command\":\"$TAG  # CONDITION-MET: stop \\\"do 
 mk "$T/cut-same.jsonl" '"do not cut the release yet. No, wait: cut it now, all is in."' 0 ''
 met cut-same allow "cut it now"
 # his words, but no order for the release: they name none and answer no question about one (Windows review of #1326)
-mk "$T/cut-ok.jsonl" '"do not cut the release yet"' 0 '' '"ok"' '"go on"' '"> cut the release now\nwhat does he mean by that?"' '"publish 1.3.6 now"'
+mk "$T/cut-ok.jsonl" '"do not cut the release yet"' 0 '' '"ok\ngo on\n> cut the release now\nwhat does he mean by that?\npublish 1.3.6 now"'
 met cut-ok block "ok"
 met cut-ok block "go on"
 met cut-ok block "cut the release now"
