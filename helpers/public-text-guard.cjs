@@ -657,6 +657,17 @@ function gate(input, script) {
         { stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).toString().replace(/\s+\d+\s+[+-]\d{4}\s*$/, '');
       const who = 'the commit author - set git config --local user.name/user.email to the account and its noreply address';
       scanAuthor(ident, who);
+      // The advice above is already followed when the address is a noreply one: then the login is missing in the list, and
+      // the message says that (2026-12-27: a collaborator's clone was right, its brain's list had no `accounts`).
+      // Only for text that can be a login: a full name with a space in both fields is a person, not an account.
+      const login = (/<(?:\d+\+)?([a-z\d][a-z\d-]*(?:\[bot\])?)@users\.noreply\.github\.com>/i.exec(ident) || [])[1];
+      if (login && ident.startsWith(login + ' <') && !accounts.some((x) => x.toLowerCase() === login.toLowerCase())) {
+        for (const [w, where] of found) {
+          if (where === who) found.set(w, names.includes(login.toLowerCase())
+            ? `the commit author - the login "${login}" is itself a word of the watch list, \`accounts\` does not free it`
+            : `the commit author - the login "${login}" is missing under \`accounts\` in .claude/rules/leak-names.json; that list is this brain's own decision, only a login that is public anyway belongs there`);
+        }
+      }
     } catch (e) { /* no identity: git refuses the commit itself */ }
     // ...and an author the command names itself overrides the clone's: --author, -c user.name/user.email, a
     // GIT_AUTHOR_*/GIT_COMMITTER_* prefix or a PowerShell $env: assignment (review of #1051, Windows instance: each
