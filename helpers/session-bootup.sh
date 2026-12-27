@@ -442,7 +442,14 @@ sa_src=""; [[ "${HOOK_INPUT:-}" =~ \"source\"[[:space:]]*:[[:space:]]*\"([A-Za-z
 if [[ -z "$sa_src" || "$sa_src" == startup ]] && compgen -G "${SUITE_ALPHA_HOME:-$HOME/.agent-brain-suite-alpha}/*/.git" >/dev/null \
    && [[ "$(bash "$HERE/../scripts/core-update-hold.sh" 2>/dev/null | tr -d '\r')" == "-" ]]; then
   mkdir -p .claude-state
+  : > "$SA_LOG.tmp"
   ( bash "$HERE/../scripts/suite-alpha.sh" all update < /dev/null > "$SA_LOG.tmp" 2>&1; mv -f "$SA_LOG.tmp" "$SA_LOG" ) >/dev/null 2>&1 &
+  # The report built in the background keeps nobody waiting: it waits up to 20 s for the move and says which server of this start
+  # is older than the code it was started from (2026-12-27).
+  if [[ -n "${IS_BG_CHILD:-}" ]]; then
+    for ((sa_i = 0; sa_i < 40; sa_i++)); do [[ -f "$SA_LOG.tmp" ]] || break; sleep 0.5; done
+    [[ -f "$SA_LOG.tmp" ]] || grep -a ': /mcp needed' "$SA_LOG" 2>/dev/null | sed 's/^/!! /'
+  fi
 fi
 # end suite alphas (scripts/test-bootup-suite-alpha.sh runs the block from SA_LOG= to here)
 
