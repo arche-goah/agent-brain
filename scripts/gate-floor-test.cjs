@@ -86,6 +86,15 @@ check('an unknown gate is not measured', run('nosuch'), 2, 'unknown argument nos
   }
   gate('return word.test(c);');
   const list = (add) => fs.writeFileSync(W, `${text}${add}\n`);
+  // the head's own list says how a gate is asked: a wrong word there must not hide a loss (review of #1310)
+  gate('return word.test(c) && !/--thin/.test(c);');
+  list("push.held = () => ({ names: [], all: true });");
+  check('a list that calls everything held hides no loss', run('push'), 1, 'LOST the hold of the whole command', '--thin');
+  gate('return word.test(c) && (process.env.FLOOR_TEST_STRICT || !/--thin/.test(c));');
+  list("const envOf = push.env; push.env = (dir) => ({ ...envOf(dir), FLOOR_TEST_STRICT: 'held' });");
+  check('... nor does a setting only the list gives', run('push'), 1, 'LOST the hold of the whole command', '--thin');
+  gate('return word.test(c);'); check('control: the same list with a gate that holds', run('push'), 0, ' 0 lost');
+  fs.writeFileSync(W, text);
   fs.copyFileSync(path.join(T, 'helpers/core-merge-lint-gate.cjs'), path.join(T, 'helpers/push-gate.cjs')); list("push.file = 'helpers/push-gate.cjs';");
   check('a gate renamed with its entry is not measured', run(), 2, 'push: not measured: the base measures helpers/core-merge-lint-gate.cjs, here the entry names helpers/push-gate.cjs');
   check('... with --changed too', run('--changed'), 2, 'push: not measured');
@@ -107,6 +116,14 @@ check('an unknown gate is not measured', run('nosuch'), 2, 'unknown argument nos
   gate("if (/--thin/.test(c)) throw new Error('x'); return word.test(c);"); git('commit', '-qam', 'a base that breaks');
   gate('return word.test(c) && !/--thin/.test(c);');
   check('a base without an answer to many commands is no floor', run('push'), 2, ' 0 lost', /not measured: the base gave no answer to \d+ of 2000 random commands/);
+  const entry = (e) => fs.writeFileSync(W, text.replace(/free: \[(?:\n[^]*?\n  )?\],/, `free: [${e}],`));
+  gate('return word.test(c);'); entry("[/--thin/, 'the base crashes here']");
+  check('a base that crashes, repaired: an entry names the form', run('push'), 0, ' 0 lost', /[1-9]\d* without an answer of the base but named by an entry/, /FREE \/--thin\/[^\n]*\n[^\n]*--thin/);
+  gate("if (/--thin/.test(c)) throw new Error('y'); return word.test(c);");
+  check('... not while the new one crashes too', run('push'), 2, 'the base gave no answer');
+  gate('return word.test(c) && !/--tags/.test(c);'); check('... and a loss beside it is found', run('push'), 1, 'LOST the hold of the whole command', '--tags');
+  entry("[/--quiet-not-there/, 'another form']"); gate('return word.test(c);'); check('... an entry for another form names nothing', run('push'), 2, 'the base gave no answer');
+  fs.writeFileSync(W, text);
   gate("if (/--thin/.test(c) && /--tags/.test(c)) throw new Error('x'); return word.test(c);"); git('commit', '-qam', 'a base that breaks now and then'); gate('return word.test(c);');
   check('control: a few are named and pass', run('push'), 0, /, [1-9]\d* without an answer of the base/);
   gate("if (/my-own-form/.test(c)) throw new Error('x'); return word.test(c);"); git('commit', '-qam', 'a base that breaks on a past one'); gate('return word.test(c);');

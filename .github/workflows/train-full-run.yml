@@ -16,7 +16,8 @@
 #                left alone, it would cancel the newer one.
 # A run that `full-run` itself started ends without starting retry-infra: GitHub starts no workflow on what the workflow
 # token did (run 51219062331 stayed at attempt 1). For those `full-run` asks, every 3 h, and runs the failed jobs again;
-# after a real failure in any full run of the head it starts nothing more there. A cancelled run counts for nothing.
+# after a real failure in any full run of the head it starts nothing more there. A cancelled run counts for
+# nothing, unless a job of it reached its time limit.
 # By hand (workflow_dispatch of this workflow) only `full-run` runs, by the same rules.
 # The steps are scripts/train-full-run.sh; fixture scripts/test-train-full-run.sh.
 name: train-full-run
