@@ -78,6 +78,9 @@ check('an unknown gate is not measured', run('nosuch'), 2, 'unknown argument nos
   const line = (command) => `${JSON.stringify({ cwd: T, message: { content: [{ type: 'tool_use', name: 'Bash', input: { command } }] } })}\n`;
   fs.writeFileSync(path.join(tx, 'a.jsonl'), `${line('git -C /gone push my-own-form main')}{"cut off\n${line('ls main')}`);
   check('a past command shows what no random one has', run('push', '--transcripts', path.join(T, 'tx')), 1, 'and 1 past ones', 'and 1 held', 'my-own-form');
+  gate('return word.test(c);');
+  const none = path.join(T, 'tx-none'); fs.mkdirSync(none, { recursive: true });
+  check('a transcript folder without a past command is no pass', run('push', '--transcripts', none), 2, 'NOT compared with past commands');
 }
 {
   const W = path.join(T, 'scripts/gate-floor-worlds.cjs'); const text = fs.readFileSync(W, 'utf8');

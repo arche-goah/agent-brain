@@ -520,22 +520,31 @@ OS_DATE = re.compile(r"\b20\d\d-\d\d-\d\d\b")
 # an empty cell, a stand-in for one, or a cell that is one whole <placeholder>; `At Gel <book>.<n>` is a way, `< 5 ms` a value
 UNFILLED = re.compile(r"^\s*(-+|[—–?]|\.\.\.|…|tbd\.?|todo\.?|n/a|`?<[a-z].*>`?)?\s*$", re.I)
 CELL_SPLIT = re.compile(r"(?<!\\)\|")                    # a way is often a shell command: `a \| b`
-TICK_PATH = re.compile(r"`([^`\s<>*$~:{}]+\.(?:md|json|py|ps1|sh|cjs|mjs|js|ts|txt|ya?ml|toml|lua|xml))`")
+TICK_PATH = re.compile(r"`([^`\s<>*$~:{}]+\.(?:md|json|py|ps1|sh|cjs|mjs|js|ts|txt|ya?ml|toml|lua|xml)|(?!/)[^`\s<>*$~:{}]*/)`")   # a file, or a folder written with its slash
 MD_LINK = re.compile(r"\]\(([^)\s]{1,500})\)")
 
 
-def md_tables(text: str):
-    """(heading, header cells, rows) for every pipe table; heading = the last `##` line above it."""
-    heading, table = "", []
+def md_tables(text: str, wanted: tuple = ()):
+    """(heading, header cells, rows) for every pipe table; heading = the last `##` line above it, or a deeper one that
+    carries a `wanted` name (a register under `###` was counted to the table above it, #1151). A code fence shows a table."""
+    heading, table, fence = "", [], ""
     for line in text.splitlines() + [""]:
+        mark = re.match(r"\s*(```+|~~~+)", line)
+        if mark and (not fence or mark.group(1).startswith(fence)):
+            fence = "" if fence else mark.group(1)
+        if fence:
+            line = ""
         if line.lstrip().startswith("|"):
             table.append([c.strip() for c in CELL_SPLIT.split(line.strip().removeprefix("|").removesuffix("|"))])
             continue
         if len(table) >= 2:
             yield heading, table[0], table[2:]
         table = []
+        deeper = re.match(r"#{3,6}\s+(.*)", line)
         if line.startswith("## "):
             heading = line[3:].strip()
+        elif deeper and deeper.group(1).strip().lower().startswith(wanted):
+            heading = deeper.group(1).strip()
 
 
 def _there(path: Path) -> bool:
@@ -567,7 +576,7 @@ def context_index_findings(repo: Path, rel: str = CONTEXT_INDEX) -> list:
                          "templates/suite/" + CONTEXT_INDEX + ")")]
     text = doc.read_text(encoding="utf-8", errors="replace")
     out = []
-    tables = list(md_tables(text))
+    tables = list(md_tables(text, ("mandatory reading", *(r.lower() for r in REGISTERS))))
     reading = [t for t in tables if t[0].lower().startswith("mandatory reading")]
     if not reading:
         out.append(("WARN", f"{rel}: no `## Mandatory reading` table"))
