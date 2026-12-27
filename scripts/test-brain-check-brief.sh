@@ -88,6 +88,14 @@ age=$(( $(date +%s) - $(cat "$U/.claude-state/brain-check.stamp.epoch") ))
 [ "$age" -lt 60 ] && ok "control: an unchanged verdict holds as of now" || bad "unchanged: stamp is ${age}s old"
 [ "$(cut -c1-13 "$U/.claude-state/brain-check.stamp")" = "$(date '+%Y-%m-%d %H')" ] && ok "the readable stamp is written too" || bad "stamp: $(cat "$U/.claude-state/brain-check.stamp")"
 
+# a full run by hand is a result too: the next start shows IT, not the older red under the new time (2026-12-27)
+H="$T/byhand"; mkdir -p "$H/.claude-state"; echo "!! brain-check: needs a look (yesterday)" > "$H/.claude-state/brain-check.brief"
+printf 'fixtures (effect proof):\n  ok  test-one\n\nSELF-TEST: everything that has a proof passed it\n' > "$T/green.txt"
+full=$(CLAUDE_PROJECT_DIR="$(native "$H")" BRAIN_CHECK_STUB_SELF="$(native "$T/green.txt")" BRAIN_CHECK_STUB_RC=0 bash "$S" 2>&1)
+case "$full" in *'SELF-TEST: everything'*) ok "a run by hand prints the full output";; *) bad "full output: '$full'";; esac
+shown=$(BRAIN_CHECK_NO_RUN=1 CLAUDE_PROJECT_DIR="$(native "$H")" bash "$S" --cached 2>&1)
+case "$shown" in *yesterday*) bad "a run by hand left the old result standing: '$shown'";; *'machinery ok'*'1 fixture(s) green'*) ok "a run by hand is what the next start shows";; *) bad "after a run by hand: '$shown'";; esac
+
 # BRAIN_CHECK_NO_RUN (a compaction, session-bootup.sh): the stored result is shown and no run starts
 touch "$C/marker2"; sleep 1
 out=$(BRAIN_CHECK_NO_RUN=1 cached)

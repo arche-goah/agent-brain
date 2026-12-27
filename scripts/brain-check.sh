@@ -39,6 +39,7 @@ fi
 ROOT="${CLAUDE_PROJECT_DIR:-$DEFAULT_ROOT}"
 cd "$ROOT" || exit 1
 STAMP=".claude-state/brain-check.stamp"
+OUT=".claude-state/brain-check.brief"   # what the next session start shows
 
 # --cached: what the SESSION START runs. It prints the brief result of the previous run and
 # starts the next full run in the background, so the start pays a file read, not the run.
@@ -50,7 +51,6 @@ STAMP=".claude-state/brain-check.stamp"
 # brain-check by hand never gets this mode.
 if [ "${1:-}" = "--cached" ]; then
   mkdir -p .claude-state
-  OUT=".claude-state/brain-check.brief"
   next="the next run is measuring in the background"
   [ -n "${BRAIN_CHECK_NO_RUN:-}" ] && next="no new run started, this is no session start"
   if [ -s "$OUT" ]; then
@@ -68,9 +68,7 @@ if [ "${1:-}" = "--cached" ]; then
     echo "brain-check: first run measuring in the background — its result comes at the next session start"
   fi
   [ -n "${BRAIN_CHECK_NO_RUN:-}" ] && exit 0
-  # $$ in the temporary name: two sessions starting together must not write into one file.
-  ( BRAIN_SELFTEST_BG=1 bash "$HERE/brain-check.sh" --brief > "$OUT.$$" 2>/dev/null
-    mv -f "$OUT.$$" "$OUT" ) >/dev/null 2>&1 &
+  BRAIN_SELFTEST_BG=1 bash "$HERE/brain-check.sh" --brief >/dev/null 2>&1 &   # it stores its own result
   exit 0
 fi
 
@@ -107,11 +105,7 @@ else
   rm -f "$STAMP" "$STAMP.epoch"
 fi
 
-if [ "${1:-}" != "--brief" ]; then
-  printf '%s\n\n%s\n' "$self_out" "$fric_out"
-  exit "$rc"
-fi
-
+brief() {
 # --- brief: the numbers that change, not the list that does not ---------------
 # "mechanisms without a fixture" and "executables nothing calls" share the same
 # "  ??  " marker (brain-selftest.sh:193,252,255) — grepping that marker across the
@@ -132,7 +126,7 @@ fixtures=$(printf '%s' "$self_out" | sed -n '/^fixtures (effect proof)/,/^$/p' \
 if [ "$rc" -eq 0 ] && [ "${fric:-0}" -eq 0 ]; then
   echo "brain-check: machinery ok — ${fixtures} fixture(s) green, ${unproven:-0} without" \
        "an effect proof, ${untrig:-0} untriggered, ${accepted:-0} friction accepted"
-  exit 0
+  return 0
 fi
 
 # Something is off: the summary alone would be a shrug, so the detail follows.
@@ -159,4 +153,12 @@ fi
 # never been exercised: this branch only runs when a candidate exists.
 printf '%s\n' "$fric_out" | sed -n '/^[a-z-]* *([0-9]*):/,$p' | head -12
 echo "   full run: bash $HERE/brain-check.sh"
+}
+
+# EVERY run stores the short result beside the stamp, a run by hand too. That one renewed only the stamp: the next start
+# showed yesterday's red under the time of the green run just made (2026-12-27).
+# $$ in the temporary name: two runs ending together must not write into one file.
+short=$(brief)
+printf '%s\n' "$short" > "$OUT.$$" && mv -f "$OUT.$$" "$OUT"
+if [ "${1:-}" = "--brief" ]; then printf '%s\n' "$short"; else printf '%s\n\n%s\n' "$self_out" "$fric_out"; fi
 exit "$rc"
