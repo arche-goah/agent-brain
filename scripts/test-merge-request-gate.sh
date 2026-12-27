@@ -568,6 +568,21 @@ dpr "$HI" "$F" b-gh "$(deep $HD approve $KEY)"; sprobe "the author's key posted 
 dpr "$HI" "$F" b-gh "$(deep $HD approve $OTHER)"; sprobe "a deep read by the other side" "$M" block "$D"
 dpr "$HI" "$F" b-gh "$(deep $HD approve $OTHER claude-opus-5-5 content)"; sprobe "the other side's content review is not the deep read" "$M" block "$D"
 KEY2="$(node -e 'console.log(require(process.argv[1]).keyFor("mac2"))' "$(native "$ROOT/helpers/instance-key-gate.cjs")")"
+dpr "$HI" '["docs/a.md"]'; node -e 'const fs=require("fs"),f=process.argv[1],j=JSON.parse(fs.readFileSync(f,"utf8"));j.files[0].changeType="RENAMED";fs.writeFileSync(f,JSON.stringify(j))' "$(native "$T/pr.json")"
+sprobe "a file renamed to .md is no text" "$M" block "$D" win32 "deep read"
+# the builder's form in the body names one system; the prose around it is no OK of the other one
+obody() { node -e 'process.stdout.write(JSON.stringify({headRefOid: process.argv[1], baseRefName: "main", headRefName: "feat/x", author: {login: "a-gh"}, files: [{path: "src/a.ts", changeType: "MODIFIED"}], changedFiles: 1, comments: [], body: process.argv[2] + "\n<!-- instance-key: " + process.argv[3] + " -->"}))' "$HD" "$1" "$KEY" > "$T/pr.json"; }
+FORM="**macOS OK at head \`abc1234\`** (the building side): npm test 12 of 12
+<!-- os-review: os=macOS verdict=ok head=$HD -->"
+FIND="Finding of the Windows instance in the review: a crop that lies only partly on the window passes."
+obody "$HI
+$FORM
+$FIND
+- Not run on Windows."; sprobe "the form in the body, a sentence with 'Windows ... passes' beside it" "$M" block "$D" win32 "on: Windows"
+sprobe "  ... names the open deep read in the same round" "$M" block "$D" win32 "ask for both in one round"
+obody "Risk: low - a table row
+$FORM
+<!-- os-review: os=Windows verdict=ok head=$HD -->"; sprobe "a form for each system in the body (control)" "$M" allow "$D"
 dpr "$HI" "$F" a-gh "$(deep $HD approve $KEY2)"; sprobe "the deep read from the builder's second device" "$M" allow "$D"
 dpr "$HI" "$F" a-gh "$(deep $HD approve $KEY)" b-gh "$(deep $HD approve $OTHER claude-opus-5-5 content)"; sprobe "a deep read before the other side's review" "$M" block "$D" win32 "before the other side"
 dpr "$HI" "$F" b-gh "$(deep $HD approve $OTHER claude-opus-5-5 content)" a-gh "$(deep $HD approve $KEY)"; sprobe "the deep read after the other side's review" "$M" allow "$D"

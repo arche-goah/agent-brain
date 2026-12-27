@@ -210,6 +210,8 @@ function latestByKey(pr) {
       const key = k.toLowerCase();
       // ONE WRITER (operator 2026-12-11): a review block by another instance at this PR's head is a full content review
       // with its own verdict and model - the writer checked the four lines; no prose around it is read (helpers/review-block.cjs).
+      // the builder's own deep read, from whichever of its devices, is no review by another side - nor is its prose
+      if (RB.deepIn(c, pr)) return;
       const b = RB.trustedIn(c, pr);   // the comment object: its login must own the key (registry)
       if (b && RB.CONTENT_KINDS.includes(b.kind)) { full[key] = true; latest[key] = { t: RB.asProse(t, b), pos, c, block: b }; return; }
       // From `review_block_from` on, a prose review only holds: its negative verdict still counts, its OK no longer does.

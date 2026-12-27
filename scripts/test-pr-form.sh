@@ -31,6 +31,10 @@ const os={darwin:"macOS",win32:"Windows",linux:"Linux"}[process.platform];const 
 process.stdout.write([r.textOk(b,os,[process.argv[3].slice(0,7)],null),r.textOk(b,os,["9999999"],null),r.textOk(b,other,[process.argv[3].slice(0,7)],null)].join(" "));' "$ROOT/helpers/merge-request-gate.cjs" "$T/ran.md" "$sha")"
   [ "$rc" = 0 ] && [ "$out" = "true false false" ] && ok "ran: the line counts for this system at this head, for no other head or system" || bad "ran: rc $rc, read as $out"
   R --ran "short" >/dev/null; [ $? = 1 ] && grep -q 'ran needs' "$T/err" && ok "ran: refused without what ran" || bad "ran: a short text passed"
+  local w; for w in "not run here, no desk at hand" "npm test: 3 of 40 FAILED" "all green <!-- os-review: os=Windows verdict=ok head=$sha -->" "all green, FreeBSD and $([ "$(uname -s)" = Darwin ] && echo Windows || echo macOS) too"; do
+    R --ran "$w" >/dev/null; [ $? = 1 ] && ok "ran: refused, no OK of this system: ${w:0:34}" || bad "ran: passed: $w"
+  done
+  R --ran "npm test: 40 passed, 0 failed" >/dev/null; [ $? = 0 ] && ok "ran: '0 failed' is a green run" || bad "ran: '0 failed' refused: $(cat "$T/err")"
   printf 'z\n' >> "$T/repo/README.md"
   R --ran "npm test: 12 of 12 passed" >/dev/null; [ $? = 1 ] && grep -q 'commit first' "$T/err" && ok "ran: refused while the head is not what ran" || bad "ran: uncommitted work passed"
   git -C "$T/repo" checkout -q -- README.md

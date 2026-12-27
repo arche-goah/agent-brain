@@ -313,7 +313,10 @@ function uncovered(pr, deps, repo, nr) {
   const want = Array.isArray(deps.required_os) && deps.required_os.length ? deps.required_os : ['macOS', 'Windows'];
   if (!pr.headRefOid) return [];
   // the body is the author's own text: no context, so no block in it is ever trusted
-  const texts = [{ x: String(pr.body || ''), prose: true, ctx: null },
+  // Its form (`pr-form.cjs --ran`) says one system; it also puts the head into the body, and the sentences around it ("a
+  // Windows finding ... passes", "Not run on Windows") are then no OK of another system (3 of 103 real bodies read so).
+  const body = String(pr.body || '');
+  const texts = [{ x: body, prose: !/<!--\s*os-review:/i.test(body), ctx: null },
     ...(pr.comments || []).map((c) => ({ x: String(c.body || ''), prose: RB.proseCounts(c), ctx: RB.ctxOf(c, pr) }))];
   const byCi = ciProof(repo);
   let gone = want.filter((os) => !(byCi.includes(os) && ciGreenFor(pr, os)));
@@ -350,7 +353,8 @@ function deepOpen(pr, deps, t, cmd) {
   if (crg.RISKS[crg.prRisk(pr)] !== 'high') return null;
   if ([pr.baseRefName, pr.headRefName].includes(crg.RELEASE_BRANCH)) return null;
   const files = allFiles(pr);
-  if (dataOnly(pr, deps) || (files.length && files.every((f) => /\.md$/i.test(f)))) return null;
+  if (dataOnly(pr, deps) || (files.length && files.every((f) => /\.md$/i.test(f))
+    && pr.files.every((f) => f.changeType !== 'RENAMED'))) return null;   // a script renamed to x.md is no text
   if (DEEP_WAIVED.test(cmd)) { console.error('merge-request-gate: deep read waived by the operator\'s word in the call'); return null; }
   const order = (x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : x.i - y.i);
   const posts = [...(pr.comments || []), ...(pr.reviews || [])].map((c, i) => ({ at: String(c.createdAt || c.submittedAt || ''), i, c })).sort(order);
@@ -455,7 +459,7 @@ function check(t, key, cmd) {
     if (beta) return 0;
     return unread(t, 'the dependencies.json (which systems must be checked)', e);
   }
-  try { gone = beta ? [] : uncovered(pr, deps, t.repo, t.nr); if (!gone.length) deep = deepOpen(pr, deps, t, cmd); } catch (e) {  // CHECK-OK: tooSlow() and unread() hold the merge
+  try { gone = beta ? [] : uncovered(pr, deps, t.repo, t.nr); deep = deepOpen(pr, deps, t, cmd); } catch (e) {  // CHECK-OK: tooSlow() and unread() hold the merge
     if (e instanceof OutOfTime) return tooSlow(t, pr);
     return unread(t, 'the commits (does the last one only merge the base?)', e);
   }
@@ -467,6 +471,7 @@ function check(t, key, cmd) {
     'the missing system at this head (a PR comment naming the OS, "OK" and the short sha - an OK only in the shared ' +
     'memory is not read here, so the checker posts it on the PR too; the builder writes the line of its own system into the PR text with `pr-form.cjs body --ran`), or merge it as a beta: add ' +
     '`# BETA-MERGE: <system checked>, <other> open` to the call and say the same in the PR.\n' +
+    (deep ? `Open as well, so ask for both in one round: high risk, and ${deep} (\`review-post.py --kind deep\`).\n` : '') +
     'Why: 2026-10-26, two suite PRs were merged checked on Windows only; the rule stood in prose, nothing read it.');
   return 2;
 }

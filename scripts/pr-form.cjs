@@ -134,8 +134,15 @@ function body(o) {
   let proof = '';
   if (o.ran) {
     if (ran.length < 10 || /\n/.test(ran)) return refuse('--ran needs one line of 10 characters or more: what ran on this machine and its result');
+    const others = { macOS: /\bmac\s?os\b/i, Windows: /\bwindows\b/i, Linux: /\blinux\b/i };
     const os = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }[process.platform];
     if (!os) return refuse(`--ran: no system name for ${process.platform}`);
+    // the line is written as an OK, so its text must not say otherwise, nor speak for another system
+    if (/<!--/.test(ran) || /\bnot\s+(?:run|tested|checked|measured)\b|\b(?:fail(?:s|ed|ure|ures)?|red)\b/i.test(ran.replace(/\b(?:0|no|none)\s+(?:fail(?:ed|ures?)?|red)\b/gi, ''))) {
+      return refuse('--ran writes an OK line: its text says a failure or a check that did not run. Put that into ## Tests, and leave --ran out until it is green');
+    }
+    const foreign = Object.keys(others).find((k) => k !== os && others[k].test(ran));
+    if (foreign) return refuse(`--ran speaks for this machine (${os}) only; what is known of ${foreign} belongs into ## Tests`);
     let sha, open;
     try { sha = git(repo, ['rev-parse', 'HEAD']); open = git(repo, ['status', '--porcelain', '--untracked-files=no']); }
     catch (e) { return refuse(`--ran: the head of ${repo} is unreadable`); }
