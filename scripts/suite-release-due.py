@@ -7,6 +7,10 @@ of type feat, fix, data, perf or revert that touches a path a user of the plugin
 test and ci never count. The newest tag is the newest STABLE one: a beta tag carries nothing to its users.
 Ran for two weeks as one instance's own script at every session start.
 
+Content alone is due from the first change after a tag. So nothing is proposed while work is under way (operator 2026-12-27,
+translated: "wait until an end is in sight; while PRs keep coming you cannot just cut versions"; a patch had been proposed
+half an hour after the last cut): an open PR that moved within a day, or a tag cut today, says "collecting", exit 1.
+
 It says that a release has something to carry, not that it is ready: whether each change was checked on every OS the suite
 supports is step 2 of skill pr-watchdog, and who may cut is the instance's release rule.
 
@@ -17,6 +21,7 @@ supports is step 2 of skill pr-watchdog, and who may cut is the instance's relea
 <brain> = $CLAUDE_PROJECT_DIR, else the working directory.
 """
 import argparse
+import datetime as dt
 import json
 import os
 import re
@@ -61,6 +66,25 @@ def user_facing(repo, rng):
     return hits
 
 
+def under_way(repo, tag):
+    """(why a cut has to wait or "", a note on what could not be read). SUITE_RELEASE_PRS = a file in place of gh, for the test."""
+    if git(repo, "for-each-ref", "--format=%(creatordate:short)", f"refs/tags/{tag}") == dt.date.today().isoformat():
+        return f"{tag} was cut today", ""
+    seam = os.environ.get("SUITE_RELEASE_PRS")
+    try:
+        if seam:
+            prs = json_file.load(seam, None)
+        else:
+            r = subprocess.run([os.environ.get("GH_BIN", "gh"), "pr", "list", "--state", "open", "--limit", "100", "--json",
+                                "number,updatedAt"], cwd=str(repo), capture_output=True, text=True, encoding="utf-8", timeout=20)
+            prs = json.loads(r.stdout) if r.returncode == 0 else None
+        since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        moving = [f"#{p['number']}" for p in prs if p["updatedAt"] >= since]
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, json_file.Unreadable):  # CHECK-OK: said in the note
+        return "", "open PRs not read"
+    return ("open PR(s) in work: " + " ".join(moving[:5]) if moving else ""), ""
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("repo")
@@ -92,6 +116,10 @@ def main(argv=None):
             print(f"suite-release-due: {name} deferred - {len(hits)} change(s) since {tag}, none after the operator's "
                   f"\"{held.get('why')}\"")
             return 1
+        wait, note = under_way(a.repo, tag) if hits else ("", "")
+        if wait:
+            print(f"suite-release-due: {name} collecting - {len(hits)} change(s) since {tag}; {wait}")
+            return 1
     except (subprocess.CalledProcessError, json_file.Unreadable, OSError, AttributeError, KeyError, TypeError) as e:
         said = (getattr(e, "stderr", "") or str(e)).strip()
         if "No names found" in said or "No tags can describe" in said:
@@ -101,7 +129,8 @@ def main(argv=None):
     if not hits:
         print(f"suite-release-due: {name} not due - nothing a user runs changed since {tag}")
         return 1
-    print(f"suite-release-due: {name} DUE - {len(hits)} change(s) a user runs since {tag}; next patch {next_patch(tag)}")
+    print(f"suite-release-due: {name} DUE - {len(hits)} change(s) a user runs since {tag}; next patch {next_patch(tag)}"
+          + (f" ({note})" if note else ""))
     if not a.quiet:
         print("\n".join(f"  {h}" for h in hits))
     return 0

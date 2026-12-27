@@ -81,6 +81,8 @@ out=$(aged "4242 01:00 node $(printf '%s' "$D" | tr / '\\')" status); case "$out
 printf '#!/usr/bin/env bash\nexit 1\n' > "$T/nops"; chmod +x "$T/nops"
 out=$(PS_BIN="$T/nops" run demo-suite update); rc=$?
 [ "$rc" = 0 ] && case "$out" in *"not checked here"*) true ;; *) false ;; esac && ok "no process list: update stays green and says it was not checked" || bad "no process list: rc=$rc $out"
+out=$(PS_BIN="$T/ps" FAKE_PS="4242 ?? node $D" run demo-suite update); rc=$?
+[ "$rc" = 0 ] && ok "a row without a readable start time does not fail the update" || bad "etime ??: rc=$rc $out"
 sleep 1; out=$(aged "4242 00:00 node $D" status); [ -z "$out" ] && ok "a server started after it is none (control)" || bad "current server named: $out"
 out=$(aged "4242 01:00 node /elsewhere/mcp/src/index.ts" status); [ -z "$out" ] && ok "a server from another folder is none (control)" || bad "foreign server named: $out"
 out=$(aged "4242 01:00 node $D

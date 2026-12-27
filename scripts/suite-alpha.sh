@@ -164,6 +164,8 @@ for row in sys.stdin.buffer.read().decode("utf-8", "replace").splitlines():
     f = row.split(None, 2)
     if len(f) < 3 or os.environ["DIR"] not in f[2].replace(chr(92), "/") or not f[0].isdigit():
         continue
+    if not f[1].replace("-", "").replace(":", "").isdigit():   # `??`: a start time nobody knows
+        continue
     days, _, clock = f[1].rpartition("-")
     sec = 0
     for x in clock.split(":"):

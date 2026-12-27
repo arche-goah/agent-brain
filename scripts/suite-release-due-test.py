@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """covers: suite-release-due
 Fixture: a throwaway suite repo with an origin, every verdict in both directions. Exit 0 = all green."""
+import datetime as dt
+import json
 import os
 import subprocess
 import sys
@@ -22,7 +24,9 @@ def check(cond, what):
 with tempfile.TemporaryDirectory() as t:
     t = Path(t)
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env.update(CLAUDE_PROJECT_DIR=str(t / "brain"), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+    env.update(CLAUDE_PROJECT_DIR=str(t / "brain"), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
+               GIT_COMMITTER_DATE="2026-01-02T10:00:00 +0000", SUITE_RELEASE_PRS=str(t / "prs.json"))   # tags of another day
+    (t / "prs.json").write_text("[]", encoding="utf-8")
     work, origin = t / "my-suite", t / "origin.git"
 
     def git(*a, cwd=work):
@@ -61,6 +65,30 @@ with tempfile.TemporaryDirectory() as t:
     commit("hooks/guard.cjs", "fix(guard): holds the right call")
     rc, out = run()
     check(rc == 0 and "1 change(s)" in out and "next patch v1.2.10" in out and "fix(guard)" in out, f"a fix in a hook makes it due ({out!r})")
+    # while work is under way nothing is proposed (operator 2026-12-27)
+    now = dt.datetime.now(dt.timezone.utc)
+    prs = lambda *ages: (t / "prs.json").write_text(json.dumps([{"number": 7 + n, "updatedAt": (now - dt.timedelta(hours=h)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ")} for n, h in enumerate(ages)]), encoding="utf-8")
+    prs(2)
+    rc, out = run()
+    check(rc == 1 and "collecting" in out and "#7" in out, f"an open PR that moved today: collecting, no proposal ({out!r})")
+    prs(24 * 9)
+    check(run()[0] == 0, "an open PR nobody touched for days holds nothing")
+    (t / "prs.json").write_text("{broken", encoding="utf-8")
+    rc, out = run()
+    check(rc == 0 and "open PRs not read" in out, "unreadable PRs: due, and said")
+    prs()
+    old_day = env.pop("GIT_COMMITTER_DATE")
+    git("tag", "-a", "v1.2.9-x", "-m", "x")   # control: another tag of today changes nothing
+    check(run()[0] == 0, "a beta tag of today is no cut")
+    git("tag", "-d", "v1.2.9-x")
+    git("tag", "-f", "-a", "v1.2.9", "-m", "x", "v1.2.9^{}")
+    git("push", "-q", "-f", "origin", "v1.2.9")
+    rc, out = run()
+    check(rc == 1 and "cut today" in out, f"the stable tag is of today: collecting ({out!r})")
+    env["GIT_COMMITTER_DATE"] = old_day
+    git("tag", "-f", "v1.2.9", "v1.2.9^{}")
+    git("push", "-q", "-f", "origin", "v1.2.9")
     rc, out = run("--quiet")
     check(rc == 0 and "fix(guard)" not in out, "--quiet names no commit")
     rc, out = run("--defer", "wait for more")
