@@ -10,7 +10,7 @@ for (const k of Object.keys(process.env)) if (/^GIT_/.test(k)) delete process.en
 const T = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-floor-test-')));
 process.on('exit', () => fs.rmSync(T, { recursive: true, force: true }));   // after a crash too
 const git = (...a) => execFileSync('git', ['-C', T, '-c', 'user.name=t', '-c', 'user.email=t@example.org', '-c', 'core.hooksPath=/dev/null', ...a], { stdio: 'ignore' });
-const gate = (body) => fs.writeFileSync(path.join(T, 'helpers/core-merge-lint-gate.cjs'), `const word = require('./word.cjs');\nexports.judge = (i) => { const c = i.tool_input.command; ${body} };\n`);
+const gate = (body) => fs.writeFileSync(path.join(T, 'helpers/core-merge-lint-gate.cjs'), `const word = require('./word.cjs');\nexports.judge = (i) => { const c = i.tool_input.command; const said = (() => { ${body} })(); return said === true ? 'held' : said === false ? null : said; };\n`);   // a text or null, as the gate itself answers
 fs.mkdirSync(path.join(T, 'helpers')); fs.mkdirSync(path.join(T, 'tmp')); fs.mkdirSync(path.join(T, 'scripts'));
 for (const f of ['gate-floor.cjs', 'gate-floor-worlds.cjs']) fs.copyFileSync(path.join(__dirname, f), path.join(T, 'scripts', f));
 fs.writeFileSync(path.join(T, 'helpers/word.cjs'), 'module.exports = /main/;\n');
@@ -76,6 +76,39 @@ check('an unknown gate is not measured', run('nosuch'), 2, 'unknown argument nos
   const line = (command) => `${JSON.stringify({ cwd: T, message: { content: [{ type: 'tool_use', name: 'Bash', input: { command } }] } })}\n`;
   fs.writeFileSync(path.join(tx, 'a.jsonl'), `${line('git -C /gone push my-own-form main')}{"cut off\n${line('ls main')}`);
   check('a past command shows what no random one has', run('push', '--transcripts', path.join(T, 'tx')), 1, 'and 1 past ones', 'and 1 held', 'my-own-form');
+}
+{
+  const W = path.join(T, 'scripts/gate-floor-worlds.cjs'); const text = fs.readFileSync(W, 'utf8');
+  for (const [what, body] of [['an object', 'return word.test(c) ? {} : null;'], ['a promise', "return Promise.resolve(word.test(c) ? 'held' : null);"], ['nothing', "return word.test(c) ? 'held' : undefined;"]]) {
+    gate(body); check(`an answer that is ${what} ends the run`, run('push'), 2, 'not measured: the changed gate answered with');
+  }
+  gate('return word.test(c);');
+  const list = (add) => fs.writeFileSync(W, `${text}${add}\n`);
+  fs.copyFileSync(path.join(T, 'helpers/core-merge-lint-gate.cjs'), path.join(T, 'helpers/push-gate.cjs')); list("push.file = 'helpers/push-gate.cjs';");
+  check('a gate renamed with its entry is not measured', run(), 2, 'push: not measured: the base measures helpers/core-merge-lint-gate.cjs, here the entry names helpers/push-gate.cjs');
+  check('... with --changed too', run('--changed'), 2, 'push: not measured');
+  list('delete module.exports.push;'); check('a world taken out is not measured', run('--changed'), 2, 'push: not measured', 'the entry is gone');
+  list('module.exports = {};'); check('an empty list is not measured', run('--changed'), 2, 'push: not measured', 'the entry is gone');
+  list("module.exports.more = { ...push, file: 'helpers/push-gate.cjs' };");
+  check('control: a gate the base does not have yet has no floor', run('--commands', '200'), 0, 'more: helpers/push-gate.cjs is new');
+  fs.writeFileSync(W, text); fs.rmSync(path.join(T, 'helpers/push-gate.cjs'));
+  git('rm', '-q', '--cached', 'scripts/gate-floor-worlds.cjs'); git('commit', '-qm', 'a base without a list');
+  check('control: a base from before the list is measured', run('push'), 0, ' 0 lost');
+  list('module.exports = {};'); check('... but not with an empty list', run(), 2, 'names no gate');
+  // an entry that came with an earlier change: what it lets go now is in no diff of the list
+  fs.writeFileSync(W, text.replace(/free: \[(?:\n[^]*?\n  )?\],/, "free: [[/--thin/, 'a test form']],")); git('add', '-A', 'scripts'); git('commit', '-qm', 'an entry on the base');
+  gate('return word.test(c) && !(/--thin/.test(c) && !/[;|&\\n$`]/.test(c.trim().replace(/^cd \\S+ && /, "")));');
+  check('a free entry the base has already lets nothing go', run('push'), 1, 'push: free entry /--thin/ is on the base already, lets nothing go here', 'LOST the hold of the whole command', '--thin');
+  check('control: against a base further back it does', run('push', '--base', 'HEAD~1'), 0, /[1-9]\d* let go on purpose/, 'FREE /--thin/ (a test form)');
+  fs.writeFileSync(W, text);
+  // the base throws for the very form the change loses: every loss of it is a command without an answer of the base
+  gate("if (/--thin/.test(c)) throw new Error('x'); return word.test(c);"); git('commit', '-qam', 'a base that breaks');
+  gate('return word.test(c) && !/--thin/.test(c);');
+  check('a base without an answer to many commands is no floor', run('push'), 2, ' 0 lost', /not measured: the base gave no answer to \d+ of 2000 random commands/);
+  gate("if (/--thin/.test(c) && /--tags/.test(c)) throw new Error('x'); return word.test(c);"); git('commit', '-qam', 'a base that breaks now and then'); gate('return word.test(c);');
+  check('control: a few are named and pass', run('push'), 0, /, [1-9]\d* without an answer of the base/);
+  gate("if (/my-own-form/.test(c)) throw new Error('x'); return word.test(c);"); git('commit', '-qam', 'a base that breaks on a past one'); gate('return word.test(c);');
+  check('past commands are counted for themselves', run('push', '--transcripts', path.join(T, 'tx')), 2, 'no answer to 1 of 1 past commands');
 }
 console.log(`RESULT ${n - bad}/${n}`);
 process.exitCode = bad ? 1 : 0;
