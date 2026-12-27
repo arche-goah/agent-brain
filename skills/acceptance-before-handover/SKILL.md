@@ -57,7 +57,7 @@ core brain"; and: "find out why you do not really follow my word".
 8. **Write the acceptance.** `python3 core/scripts/acceptance.py write <result> --inventory ... --facts ...
    --fresh-eyes-report <file> --answer "1: done: ..." --answer "2: rejected: ..." [--claims <file>]` (claims: one
    `statement || source` per line), then `python3 core/scripts/acceptance.py open <result>` (opens only when accepted;
-   browser, not the OS image viewer). The record goes to the instance's `.claude-state/acceptance/`, never next to the
+   browser, not the OS image viewer, or the `opener` of the instance's `.claude/rules/acceptance.json`). The record goes to the instance's `.claude-state/acceptance/`, never next to the
    result: a record in a repo carried a home path into it.
 9. **Report in the operator's words and order:** each quoted word from step 1 -> done / not done / substituted, and
    where it can be seen.
