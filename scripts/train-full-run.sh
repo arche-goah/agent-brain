@@ -42,9 +42,10 @@ EOF
 
 head=$(ask api "repos/$R/commits/train/next" -q .sha) || exit 1
 [ -n "$head" ] || { echo "::error::GitHub named no head of train/next" >&2; exit 1; }
-# Full runs, newest first: "<id> <attempt> <status> <conclusion>"; `--commit <sha>` for those of one head
+# Full runs, newest first: "<id> <attempt> <status> <conclusion>"; `--commit <sha>` for those of one head.
+# 100: gh lists 20 by itself, and an older run started again keeps its old place in the list
 full_runs() {
-  ask run list -R "$R" --workflow CI --branch train/next --event workflow_dispatch "$@" --json databaseId,attempt,status,conclusion -q '.[] | "\(.databaseId) \(.attempt) \(.status) \(.conclusion)"'
+  ask run list -R "$R" --workflow CI --branch train/next --event workflow_dispatch -L 100 "$@" --json databaseId,attempt,status,conclusion -q '.[] | "\(.databaseId) \(.attempt) \(.status) \(.conclusion)"'
 }
 # May this step start something? $1 = the run it is about ("" = none), which is not asked about itself. 0 = yes, 1 = no (says
 # why), 2 = not readable. All full runs of the branch share one concurrency group: starting one cancels another, of any head.
