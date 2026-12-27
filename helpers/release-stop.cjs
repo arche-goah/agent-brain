@@ -136,7 +136,7 @@ function standingStop(transcriptPath, cwd, strip, split) {
       const own = operatorWords(text);
       const said = split(strip(own));
       const at = said.findLastIndex((x) => stops.test(x) && !/\?\s*$/.test(x.replace(/^cut: /, '')));
-      if (at >= 0) { stop = said[at].replace(/^cut: /, ''); later = raw ? [] : [said.slice(at + 1).join(' ')]; } else if (stop) later.push(raw || own);
+      if (at >= 0) { stop = raw || said[at]; later = raw ? [] : [said.slice(at + 1).join(' ')]; } else if (stop) later.push(raw || own);
     }
   };
   const fd = fs.openSync(transcriptPath, 'r');
@@ -162,13 +162,13 @@ const flatten = (t) => String(t || '').normalize('NFC').toLowerCase().replace(/[
  *  looked up, whole words, in what he wrote after the stop - never in the question he was asked. The stop itself may be
  *  quoted, but whole: a piece of it is no order. A line that does not name him names an event: nothing is looked up. */
 function quoteCheck(met, { stop, later }) {
-  const line = String(met || '');
-  if (!/\boperator\b/i.test(line)) return '';
+  const line = (/\boperator\b.*/i.exec(String(met || '')) || [''])[0];   // the first quote behind his name
+  if (!line) return '';
   const said = [/["“„”]([^"“”„\n]{2,})["“”]/, /[«»‹›]([^«»‹›\n]{2,})[«»‹›]/, /(?:^|[\s(:])['‘]([^\n]{2,}?)['’](?=[\s,.;:)—–-]|$)/].map((rx) => rx.exec(line)).find(Boolean);
   if (!said) return 'The line calls on the operator without his words in quotes';
   const q = flatten(said[1]);
   const whole = (t) => { const text = flatten(t); for (let i = text.indexOf(q); q && i >= 0; i = text.indexOf(q, i + 1)) if (!/[\p{L}\p{N}]$/u.test(text.slice(0, i)) && !/^[\p{L}\p{N}]/u.test(text.slice(i + q.length))) return true; return false; };
-  return later.some(whole) || q === flatten(stop) ? '' : `"${said[1].slice(0, 80)}" stands in nothing he wrote after the stop`;
+  return later.some(whole) || q === flatten(stop) ? '' : `"${said[1].slice(0, 80)}" stands in nothing he wrote after the stop (a sentence that is the stop itself: quote it whole)`;
 }
 
 module.exports = { cutCall, standingStop, quoteCheck, forms };
