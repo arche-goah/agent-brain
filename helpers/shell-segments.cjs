@@ -79,7 +79,7 @@ const looksPath = (w) => PATHLIKE.test(w) && (w.includes('/') || /\.[A-Za-z0-9]{
 const CODE_WRITES = /open\s*\([^)]*,\s*["'][wax]b?\+?["']|\.write_text\s*\(|\.write_bytes\s*\(|writeFileSync\s*\(|appendFileSync\s*\(|shutil\.(copy|move)|os\.(remove|rename|replace)\s*\(/;
 // open("x", "r+") and every other mode that writes, for the path written there alone: in CODE_WRITES these modes would make
 // every literal beside them a target (review of #1317)
-const LITERAL_WRITE = /(?<![\w.])open\s*\(\s*["']([^"'\n]+)["']\s*,\s*(?:mode\s*=\s*)?["'][rbt]*[wax+][bt+]*["']/g;
+const LITERAL_WRITE = /(?<![\w.])open\s*\(\s*[rbu]*["']([^"'\n]+)["']\s*,\s*(?:mode\s*=\s*)?["'][rbt]*[wax+][bt+]*["']/g;
 // open(sys.argv[N], "w"), its path at most lengthened by a literal
 const ARGV_WRITE = /(?<![\w.])open\s*\(\s*(?:(?:sys\.)?argv\s*\[\s*(\d+)\s*\](?:\s*\+\s*["']([^"'\n]*)["'])?|os\.path\.join\s*\(\s*(?:sys\.)?argv\s*\[\s*(\d+)\s*\]\s*,\s*["']([^"'\n]*)["']\s*\))\s*,\s*(?:mode\s*=\s*)?["'][rbt]*[wax+][bt+]*["']/g;
 const CODE_LITERALS = /["']([^"'\n]{2,300})["']/g;
@@ -256,12 +256,13 @@ function codeTargets(code, add, python, args = []) {
     const a = args[(m[1] || m[3]) - 1];
     if (a) add(m[3] ? `${a}/${m[4]}` : a + (m[2] || ''));
   }
-  if (python) for (const m of code.matchAll(LITERAL_WRITE)) add(m[1]);
-  if (!CODE_WRITES.test(code)) return;
   // a path put together from constants names its file: the other literals are read, or are text (2026-12-17: a script that
   // read a claimed file and wrote `S + 'copy.js'` in a scratch folder was held, every literal in it counted as a target)
   const proven = python && constantWrites(code);
   if (proven) { proven.forEach((p) => add(p, true)); return; }
+  // behind the constant reader, which blanks strings and comments: before it, a call only printed was a target
+  if (python) for (const m of code.matchAll(LITERAL_WRITE)) add(m[1]);
+  if (!CODE_WRITES.test(code)) return;
   // a literal written directly (open("x", "w"), writeFileSync("x")) names the target; only when the code writes
   // through a variable are all its path-like literals taken (the replay incident: p="..."; open(p, "w"))
   const direct = [...code.matchAll(/(?:open|writeFileSync|appendFileSync)\s*\(\s*[rbuf]?["\x27]([^"\x27\n]+)["\x27]\s*,\s*["\x27]?[wax]?/g)]

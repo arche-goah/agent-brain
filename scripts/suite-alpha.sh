@@ -159,12 +159,13 @@ older_servers() {
   at=$(git -C "$CLONE" log -g -1 --date=unix --format=%gd 2>/dev/null | sed 's/.*{\([0-9]*\)}.*/\1/')
   printf '%s\n' "$list" | AT="${at:-0}" DIR="$(native "$CLONE")/" MAX="${1:-}" NAME="$SUITE" "$PY" -c '
 import os, sys, time
-at, now, old = int(os.environ["AT"]), time.time(), []
+at, now, old, dark = int(os.environ["AT"]), time.time(), [], []
 for row in sys.stdin.buffer.read().decode("utf-8", "replace").splitlines():
     f = row.split(None, 2)
     if len(f) < 3 or os.environ["DIR"] not in f[2].replace(chr(92), "/") or not f[0].isdigit():
         continue
     if not f[1].replace("-", "").replace(":", "").isdigit():   # `??`: a start time nobody knows
+        dark.append(f[0])
         continue
     days, _, clock = f[1].rpartition("-")
     sec = 0
@@ -175,7 +176,9 @@ for row in sys.stdin.buffer.read().decode("utf-8", "replace").splitlines():
         old.append(time.strftime("%d.%m. %H:%M:%S", time.localtime(now - sec)) + " (pid " + f[0] + ")")
 if old:
     print("suite-alpha " + os.environ["NAME"] + ": /mcp needed - started before the clone moved at "
-          + time.strftime("%H:%M:%S", time.localtime(at)) + ", so on the older code: " + ", ".join(old))'
+          + time.strftime("%H:%M:%S", time.localtime(at)) + ", so on the older code: " + ", ".join(old))
+if dark:
+    print("suite-alpha " + os.environ["NAME"] + ": start time not readable, not checked: pid " + ", ".join(dark))'
 }
 
 case "$CMD" in
