@@ -152,13 +152,17 @@ print({True: "enabled", False: "disabled", None: "not set"}[v])'
 # is already starting the servers: 2026-12-27 one started at 18:09:58, the clone moved at 18:10:01, and `status` said "0 behind"
 # while a fixed tool still counted wrong. $1 = only servers younger than that many minutes (the ones of a start), empty = all.
 older_servers() {
-  local at; at=$(git -C "$CLONE" log -g -1 --date=unix --format=%gd 2>/dev/null | sed 's/.*{\([0-9]*\)}.*/\1/')
-  "${PS_BIN:-ps}" -axo pid=,etime=,command= 2>/dev/null | AT="${at:-0}" DIR="$CLONE/" MAX="${1:-}" NAME="$SUITE" "$PY" -c '
+  local at list
+  # Git Bash's ps knows neither -x nor these columns: say so and go on, `update` must not end red for it (Windows review of #1322)
+  list=$("${PS_BIN:-ps}" -axo pid=,etime=,command= 2>/dev/null) || {
+    echo "suite-alpha $SUITE: not checked here whether a server is older than the clone (no process list with start times)"; return 0; }
+  at=$(git -C "$CLONE" log -g -1 --date=unix --format=%gd 2>/dev/null | sed 's/.*{\([0-9]*\)}.*/\1/')
+  printf '%s\n' "$list" | AT="${at:-0}" DIR="$(native "$CLONE")/" MAX="${1:-}" NAME="$SUITE" "$PY" -c '
 import os, sys, time
 at, now, old = int(os.environ["AT"]), time.time(), []
 for row in sys.stdin.buffer.read().decode("utf-8", "replace").splitlines():
     f = row.split(None, 2)
-    if len(f) < 3 or os.environ["DIR"] not in f[2] or not f[0].isdigit():
+    if len(f) < 3 or os.environ["DIR"] not in f[2].replace(chr(92), "/") or not f[0].isdigit():
         continue
     days, _, clock = f[1].rpartition("-")
     sec = 0

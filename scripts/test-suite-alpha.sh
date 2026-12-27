@@ -74,9 +74,13 @@ cat > "$T/ps" <<'EOF'
 printf '%s\n' "$FAKE_PS"
 EOF
 chmod +x "$T/ps"
-D="$T/alpha/demo-suite/mcp/src/index.ts"
+D="$(native "$T/alpha/demo-suite")/mcp/src/index.ts"
 aged() { PS_BIN="$T/ps" FAKE_PS="$1" run demo-suite "$2" | grep -a '/mcp needed'; }
 out=$(aged "4242 01:00 node $D" status); case "$out" in *"(pid 4242)"*) ok "status names a server older than the clone's last move" ;; *) bad "older server not named: $out" ;; esac
+out=$(aged "4242 01:00 node $(printf '%s' "$D" | tr / '\\')" status); case "$out" in *"(pid 4242)"*) ok "  ... also when its command line carries backslashes" ;; *) bad "backslash form not named: $out" ;; esac
+printf '#!/usr/bin/env bash\nexit 1\n' > "$T/nops"; chmod +x "$T/nops"
+out=$(PS_BIN="$T/nops" run demo-suite update); rc=$?
+[ "$rc" = 0 ] && case "$out" in *"not checked here"*) true ;; *) false ;; esac && ok "no process list: update stays green and says it was not checked" || bad "no process list: rc=$rc $out"
 sleep 1; out=$(aged "4242 00:00 node $D" status); [ -z "$out" ] && ok "a server started after it is none (control)" || bad "current server named: $out"
 out=$(aged "4242 01:00 node /elsewhere/mcp/src/index.ts" status); [ -z "$out" ] && ok "a server from another folder is none (control)" || bad "foreign server named: $out"
 out=$(aged "4242 01:00 node $D
