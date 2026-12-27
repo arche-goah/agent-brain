@@ -66,6 +66,15 @@ out="$(STUB_OUT="$SAME1" pre s-long2 "$WHY Tools for the field node: which do yo
 [ -z "$out" ] && ok "control: the explanation in front of the question counts with it" || bad "text before the question left out: $out"
 out="$(STUB_OUT="$SAME1" pre s-long3 "Field node: which colour? $WHY")"
 [ -z "$out" ] && ok "control: a short question that shares two words asks no model" || bad "two shared words are enough: $out"
+# 7c. hits of the question alone stand beside the whole-text hits, they take no place from one (Windows replay of #1282)
+node -e '
+const { candidates } = require(process.argv[1]);
+const e = (question) => ({ question, answer: "yes" });
+const why = "Background: humidity readings, shipping dates, supplier replies, invoice numbers, calendar entries, transport boxes.";
+const list = [e("humidity readings shipping dates supplier replies invoice"), ...["alpha", "bravo", "delta"].map((w) => e(`ladder bracket spacer ${w}`)), ...Array.from({ length: 30 }, (_, i) => e(`filler${i} padding${i}`))];
+const got = candidates(`Ladder bracket spacer? ${why}`, list, 0.22, 3, true).map((c) => list.findIndex((x) => x.question === c.question));
+if (got.join() !== "0,1,2,3") { console.error(got.join()); process.exit(1); }
+' "$(native "$H")" && ok "the whole-text hit keeps its place beside three hits of the question alone" || bad "a hit of the question alone took the place of a whole-text hit"
 # 8. model unreadable -> fail open (no deny)
 out="$(STUB_OUT='garbage' pre s-new3 "$NEWQ")"
 case "$out" in *'"deny"'*) bad "unreadable model denied";; *) ok "unreadable model fails open";; esac

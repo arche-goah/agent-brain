@@ -21,6 +21,7 @@ printf '{"names":[]}' > "$T/names.json"
 run() { CORE_PUSH_LINT_STAMPS="$T/stamps" CORE_PUSH_LINT_LOCK="$T/stamps/.lock" CORE_PUSH_LINT_NAMES="$T/names.json" bash "$HERE/core-push-lint.sh" "$@" "$W" 2>&1; }
 ran() { [ -f "$T/ran" ] && wc -l < "$T/ran" | tr -d ' ' || echo 0; }
 
+PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python   # OS-17
 git -C "$W" checkout -q -b fix/member; git -C "$W" commit -q --allow-empty -m m1
 out=$(run --fast); rc=$?
 [[ $rc == 3 && $out == *"NOT LINTED"* && $(ran) == 0 && -z $(ls "$T/stamps" 2>/dev/null) ]] \
@@ -50,6 +51,12 @@ g=$(gate train/next)
 out=$(run --fast --to train/next); rc=$?
 [[ $rc == 0 && $out == *"GREEN"* && -f $mark.fast.ok ]] && ok "... and that lints and stamps" || bad "--to: rc=$rc $out"
 g=$(gate train/next); [[ $g != *CORE-PUSH-LINT* ]] && ok "... and the push goes out" || bad "gate after the stamp: $g"
+# the stamp names a commit only: its target and age are said when it is reused, and it counts for every target (review of #1286)
+"$PY" -c 'import os, sys, time; t = time.time() - 40 * 86400; os.utime(sys.argv[1], (t, t))' "$(nat "$mark.fast.ok")"
+n0=$(ran); out=$(run --fast --to main); rc=$?
+[[ $rc == 0 && $(ran) == "$n0" && $out == *"linted for train/next, 2"*"stamp is 40 days old"* ]] && ok "a reused stamp says its target and its age" || bad "reused: rc=$rc ran=$(ran)/$n0 $out"
+: > "$mark.fast.ok"; out=$(run --fast --to main)
+[[ $out == *"already stamped (target not recorded; stamp is 0 h old)"* ]] && ok "... and one that names no target says that" || bad "old stamp: $out"
 n0=$(ran); git -C "$W" commit -q --allow-empty -m again; out=$(run --fast --to fix/other); rc=$?
 [[ $rc == 3 && $(ran) == "$n0" ]] && ok "control: a member pushed to a feature branch owes none" || bad "--to feature: rc=$rc $out"
 for to in origin/main +main refs/heads/main; do
@@ -57,7 +64,6 @@ for to in origin/main +main refs/heads/main; do
   [[ $rc == 0 && $(ran) == $((n0 + 1)) ]] && ok "--to $to is main: linted" || bad "--to $to: rc=$rc $out"
 done
 # another run stamps the commit between the first look and the lock: a stand-in python3 does it where the lock is taken
-PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python   # OS-17
 mkdir -p "$T/bin"; BIN=$(cd "$T/bin" && pwd)   # not $T: PATH splits at the colon of C:/ (Windows review of #1291)
 real="$(command -v "$PY")"
 printf '#!/usr/bin/env bash\ncase "$*" in *os.mkdir*) bash "%s/window.sh";; esac\nexec "%s" "$@"\n' "$T" "$real" > "$T/bin/python3"; chmod +x "$T/bin/python3"
