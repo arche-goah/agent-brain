@@ -212,24 +212,45 @@ function constantWrites(code) {
   return proven && readsOnly(text) ? targets : null;
 }
 
-// `p = sys.argv[1]` read as what it stands for, when p is bound once: `s=open(p).read(); open(q,"w")` reads p, writes q.
-function argvNames(code) {
-  const bound = code.split(/[;\n]/).map((st) => {
-    const eq = st.search(/=(?!=)/), left = (eq < 0 ? '' : st.slice(0, eq)).replace(/^[\s([]+|[\s)\]]+$/g, '');
-    return new Set([...(/[()]/.test(left) ? [] : left.match(/\w+/g) || []), ...(/\b(?:for|as|global|def|class|lambda|import)\b/.test(st) ? st.match(/\w+/g) : [])]);
-  });
-  let out = code;
-  for (const m of code.matchAll(/(?:^|[;\n])[ \t]*(\w+)[ \t]*=[ \t]*((?:sys\.)?argv[ \t]*\[[ \t]*\d+[ \t]*\])[ \t]*(?=[;\n]|$)/g)) {
-    if (bound.filter((b) => b.has(m[1])).length !== 1) continue;
-    out = out.replace(m[0], '\n').replace(new RegExp(`(?<![\\w.])${m[1]}\\b`, 'g'), m[2]);
+// The names one statement binds, word by word: a pattern with an open end here took 29 s on 120 kB of blanks, and a gate that
+// answers late passes the call (deep read of #1317).
+function boundIn(st) {
+  const t = st.match(/\w+|:=|==|[=(),]/g) || [], out = new Set();
+  if (/\b(?:global|nonlocal|def|class|lambda|import)\b/.test(st)) return new Set(t);
+  const left = t.slice(0, Math.max(0, t.indexOf('=')));
+  if (!left.some((w, k) => w === '(' && k && /\w/.test(left[k - 1]))) left.forEach((w) => out.add(w));   // f(x=1) binds nothing
+  for (let k = 0; k < t.length; k++) {
+    if (t[k] === ':=' && k) out.add(t[k - 1]);
+    else if (t[k] === 'for') for (; k < t.length && t[k] !== 'in'; k++) out.add(t[k]);
+    else if (t[k] === 'as') for (k++; k < t.length; k++) { out.add(t[k]); if (t[k] !== '(' && t[k] !== ',' && t[k + 1] !== ',') break; }
   }
   return out;
 }
 
+// `p = sys.argv[1]` read as what it stands for, when p is bound once: `s=open(p).read(); open(q,"w")` reads p, writes q.
+// Read up to where a script moves its arguments along (`sys.argv.pop(1)`, `del sys.argv[1]`, `sys.argv = ...`).
+function argvNames(code) {
+  if (!/\bargv\b/.test(code)) return '';
+  const count = new Map(), names = new Map();
+  for (const st of code.split(/[;\n]/)) for (const w of boundIn(st)) count.set(w, (count.get(w) || 0) + 1);
+  for (const st of code.split(/[;\n]/)) {
+    const m = /^\s*(\w+)\s*=\s*(?:sys\.)?argv\s*\[\s*(\d{1,4})\s*\]\s*$/.exec(st);
+    if (m && count.get(m[1]) === 1) names.set(m[1], `argv[${m[2]}]`);
+  }
+  const moved = code.search(/\bargv\s*(?:\.|=(?!=))|\bdel\s+(?:sys\.)?argv\b/), kept = moved < 0 ? code : code.slice(0, moved);
+  return names.size ? kept.replace(/(?<![\w.])\w+/g, (w) => names.get(w) || w) : kept;
+}
+
 // The literal paths inline code writes (python -c / node -e, or an interpreter reading its script from a heredoc).
 function codeTargets(code, add, python, args = []) {
-  const named = python ? argvNames(code) : code;
-  if (!CODE_WRITES.test(code) && !(python && named.search(ARGV_WRITE) >= 0)) return;
+  // `open(sys.argv[1],"w")` writes the argument (2026-12-27: it was in no list). Beside the literals, never in place of them: two
+  // versions of #1317 left a literal out that looked only read, and both let real writes through (a path put together, a
+  // delete, an argument from a shell variable). A read file is still held now and then: 1 of 95822 commands in 30 days.
+  for (const m of python ? argvNames(code).matchAll(ARGV_WRITE) : []) {
+    const a = args[(m[1] || m[3]) - 1];
+    if (a) add(m[3] ? `${a}/${m[4]}` : a + (m[2] || ''));
+  }
+  if (!CODE_WRITES.test(code)) return;
   // a path put together from constants names its file: the other literals are read, or are text (2026-12-17: a script that
   // read a claimed file and wrote `S + 'copy.js'` in a scratch folder was held, every literal in it counted as a target)
   const proven = python && constantWrites(code);
@@ -239,13 +260,6 @@ function codeTargets(code, add, python, args = []) {
   const direct = [...code.matchAll(/(?:open|writeFileSync|appendFileSync)\s*\(\s*[rbuf]?["\x27]([^"\x27\n]+)["\x27]\s*,\s*["\x27]?[wax]?/g)]
     .filter((m) => !/open\s*\(\s*[rbuf]?["\x27][^"\x27]+["\x27]\s*\)/.test(m[0]) && (/writeFileSync|appendFileSync/.test(m[0]) || /["\x27][wax]/.test(m[0].slice(m[0].lastIndexOf(',')))))
     .map((m) => m[1]);
-  // `open(sys.argv[1],"w")` writes the argument (2026-12-27: it was in no list). Beside the literals, never in place of them: two
-  // versions of #1317 left a literal out that looked only read, and both let real writes through (a path put together, a
-  // delete, an argument from a shell variable). A read file is still held now and then: 1 of 95822 commands in 30 days.
-  for (const m of python ? named.matchAll(ARGV_WRITE) : []) {
-    const a = args[(m[1] || m[3]) - 1];
-    if (a) add(m[3] ? `${a}/${m[4]}` : a + (m[2] || ''));
-  }
   if (direct.length) direct.forEach(add);
   else for (const m of code.matchAll(CODE_LITERALS)) if (looksPath(m[1])) add(m[1]);
 }
@@ -302,7 +316,7 @@ function writeTargets(cmd, cwd) {
   for (const d of interpHeredocs(cmd)) {
     base = cwd || '';
     // the folder of a `cd` in front is not known here: a relative argument then names nothing
-    codeTargets(d.body, add, !d.node, /(?:^|[\s;&|(])cd\s/.test(cmd) ? d.args.map((a) => (path.isAbsolute(a) ? a : '')) : d.args);
+    codeTargets(d.body, add, !d.node, /(?:^|[\s;&|(])(?:cd|pushd)\s/.test(cmd) ? d.args.map((a) => (path.isAbsolute(a) ? a : '')) : d.args);
   }
   return [...out];
 }
