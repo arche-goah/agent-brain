@@ -287,7 +287,7 @@ def main():
         if body is None:
             print(f"review-post: the body of {a.repo}#{a.pr} is unreadable - not checked whether this is your own PR", file=sys.stderr)
     author = None if author in (None, "", "none") else author.lower()
-    if key and a.kind == "deep" and author != key:
+    if key and a.kind == "deep" and author != key and not (author and node_cli(["same-party", key, author], "")):
         errs.append(f"{a.repo}#{a.pr} is not your own PR - the deep read of a high-risk PR is the building side's; yours is --kind content")
     if key and author == key and a.kind in CONTENT_KINDS:
         errs.append(f"{a.repo}#{a.pr} carries your own instance key - a content review of your own PR is not counted; "

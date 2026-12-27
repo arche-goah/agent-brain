@@ -342,7 +342,7 @@ const DEEP_WAIVED = /#\s*DEEP-READ-WAIVED:\s*operator\s+"[^"]{8,}"\s+20\d\d-\d\d
  * and nothing more; one of HIGH risk also needs the deep read of the side that built it, by a fresh agent, after that
  * review. In the core the train carries it (docs/content-review.md, "The release path"), so `train/next` is not asked here.
  * Read from a `deep` review block (scripts/review-post.py --kind deep) at the head or behind merges of the base alone;
- * the newest one decides. Text, data and release-only changes owe none. Returns why it is held, or null.
+ * the newest one decides, and one older than the other side's first content review does not count. Text, data and release-only changes owe none. Returns why it is held, or null.
  */
 function deepOpen(pr, deps, t, cmd) {
   if (!deps) return null;
@@ -352,14 +352,17 @@ function deepOpen(pr, deps, t, cmd) {
   const files = allFiles(pr);
   if (dataOnly(pr, deps) || (files.length && files.every((f) => /\.md$/i.test(f)))) return null;
   if (DEEP_WAIVED.test(cmd)) { console.error('merge-request-gate: deep read waived by the operator\'s word in the call'); return null; }
-  const at = (c) => String(c.createdAt || '');
-  const reads = (pr.comments || []).map((c, i) => ({ at: at(c), i, b: RB.deepIn(c, pr) })).filter((x) => x.b)
-    .sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : x.i - y.i)).map((x) => x.b);
+  const order = (x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : x.i - y.i);
+  const posts = [...(pr.comments || []), ...(pr.reviews || [])].map((c, i) => ({ at: String(c.createdAt || c.submittedAt || ''), i, c })).sort(order);
+  const author = RB.authorKey(pr.body);
+  const other = posts.findIndex(({ c }) => { const b = RB.parse(c.body); return b && RB.CONTENT_KINDS.includes(b.kind) && !RB.sameParty(b.key, author); });
+  const early = posts.slice(0, Math.max(other, 0)).some(({ c }) => RB.deepIn(c, pr));
+  const reads = posts.slice(other + 1).map(({ c }) => RB.deepIn(c, pr)).filter(Boolean);
   let last = null;
   if (reads.length) for (const sha of headShas(pr, t)) if ((last = reads.filter((b) => b.head.startsWith(sha)).pop())) break;
   if (last && last.verdict === 'approve' && crg.tier(last.model) >= crg.need('high', 'review')) return null;
   if (!last && releaseOnly(t.nr, t.repo)) return null;
-  return !last ? (reads.length ? `the deep read there is stands at \`${reads[reads.length - 1].head.slice(0, 7)}\`, not at this head` : 'no deep read by the side that built it')
+  return !last ? (reads.length ? `the deep read there is stands at \`${reads[reads.length - 1].head.slice(0, 7)}\`, not at this head` : early ? 'the deep read there is stands before the other side\'s review' : 'no deep read by the side that built it')
     : last.verdict === 'approve' ? `the deep read ran on ${last.model}, below what high risk asks for` : 'the deep read asks for changes';
 }
 
