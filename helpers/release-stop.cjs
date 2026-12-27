@@ -50,8 +50,8 @@ const BUILTIN = {
     '\\bno\\s+(?:more\\s+|new\\s+|next\\s+)?(?:beta|version)s?\\s+(?:yet|today|for\\s+now|until|before|without)\\b',
     '^cut:\\s+(?:no|nope|not|never|later|wait|hold|stop|don[\'’]?t)\\b',
   ],
-  // `until the next release` names a time, it asks for no waiting
-  ask_wait_words: ['\\b(?:hold|wait|stop|skip|cancel|postpone|delay|pause|later|not\\s+(?:yet|now))\\b', `\\buntil\\b(?!\\s+(?:(?:the|a|our|your)\\s+)?(?:(?:next|new|coming)\\s+)?${CUT})`],
+  // `until the next release` names a time, it asks for no waiting - unless a release is what waits (Windows review of #1336)
+  ask_wait_words: ['\\b(?:hold|wait|stop|skip|cancel|postpone|delay|pause|later|not\\s+(?:yet|now))\\b', `\\buntil\\b(?!\\s+(?:(?:the|a|our|your)\\s+)?(?:(?:next|new|coming)\\s+)?${CUT})`, `\\b${CUT}[^\\n?]*\\buntil\\b`],
   answer_wait_words: ['\\b(?:hold|wait|postpone|delay|pause|later|until|not|don[’\']?t|after|once|when|if|before|first|unless|tomorrow|tonight|as\\s+soon\\s+as)\\b'],
 };
 const ALTERNATIVE = /\s(?:or|oder)\s/i;
@@ -131,8 +131,8 @@ function standingStop(transcriptPath, cwd, strip, split) {
   const ask = { cutWords: forms(cwd, 'cut_words'), askWait: forms(cwd, 'ask_wait_words'), answerWait: forms(cwd, 'answer_wait_words') };
   const stops = forms(cwd, 'stop_patterns');
   const answered = questionAnswers();
-  const names = new RegExp(`${ask.cutWords.source}|\\bpublish\\w*|\\bv?\\d+\\.\\d+`, 'iu');
-  const kept = (list, onCut) => list.map((t) => ({ text: t, onCut: Boolean(onCut) || names.test(t) }));
+  const names = new RegExp(`${ask.cutWords.source}|\\bpublish\\w*|\\bv\\d+\\.\\d+|\\b\\d+\\.\\d+\\.\\d+|\\b(?:${CUT}|ship)\\s+${OBJECT}`, 'iu');
+  const kept = (list, onCut) => list.map((t) => ({ text: t, onCut: Boolean(onCut) || (names.test(t) && !/\?\s*$/.test(t)) }));   // a question of his is no order
   let stop = '', later = [];
   const read = (line) => {
     // a line that can be neither the operator's word nor the question tool's call is not parsed

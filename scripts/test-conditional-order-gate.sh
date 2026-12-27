@@ -283,11 +283,14 @@ run_case cut-lift block Bash "{\"command\":\"$TAG  # CONDITION-MET: stop \\\"do 
 mk "$T/cut-same.jsonl" '"do not cut the release yet. No, wait: cut it now, all is in."' 0 ''
 met cut-same allow "cut it now"
 # his words, but no order for the release: they name none and answer no question about one (Windows review of #1326)
-mk "$T/cut-ok.jsonl" '"do not cut the release yet"' 0 '' '"ok\ngo on\n> cut the release now\nwhat does he mean by that?\npublish 1.3.6 now"'
+mk "$T/cut-ok.jsonl" '"do not cut the release yet"' 0 '' '"ok\ngo on\n> cut the release now\nwhat does he mean by that?\nwhat did he say about the release?\nwake me at 14.30\npublish 1.3.6 now\ntag it"'
 met cut-ok block "ok"
 met cut-ok block "go on"
 met cut-ok block "cut the release now"
+met cut-ok block "what did he say about the release?"
+met cut-ok block "wake me at 14.30"
 met cut-ok allow "publish 1.3.6 now"
+met cut-ok allow "tag it"
 # the line stands in the call it is meant for: one written for another call of the turn lifts nothing
 mk "$T/cut-otherline2.jsonl" '"do not cut the release yet"' 0 "\"CONDITION-MET: his review of the docs PR - approve, today 19:22\""
 run_case cut-otherline2 block Bash "{\"command\":\"$TAG\"}"
@@ -337,6 +340,10 @@ require("fs").appendFileSync(f,L.map((x)=>JSON.stringify(x)).join("\n")+"\n")' "
 stop_qa qa-hold block "Should I hold the release until the feedback is in?" "Yes"
 stop_qa qa-untilnext allow "Shall I apply the fix locally until the next release?" "Yes, apply locally"
 stop_qa qa-until block "Leave the release until he has answered?" "Yes"
+stop_qa qa-until2 block "Leave the release until the tag of the core is out?" "Yes"
+stop_qa qa-until3 block "Leave the tag until the next release of the suite?" "Yes, leave it"
+stop_qa qa-until4 block "No release until the next cut of the core?" "Yes"
+stop_qa qa-until5 allow "Keep the alpha wired until the release?" "Yes"
 stop_qa qa-hold2 block "Should I hold the release until the feedback is in?" "Yes, hold it"
 stop_qa qa-but block "Cut the release now?" "Yes, but wait for the feedback first"
 stop_qa qa-day allow "Welcher Tag passt dir?" "Ok, Dienstag"
