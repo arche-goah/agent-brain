@@ -102,14 +102,14 @@ const withoutNames = (t) => t.replace(/(?<![\w./\\-])(?:[\w.-]+[/\\])*[\w.-]*[A-
  *  word list (review of #1328). */
 function greenRun(text) {
   const t = withoutNames(text);
-  const rest = t.replace(/\b(?:0|no|none)\s+(?:(?:of|out\s+of)\s+\d+\s+)?(?:(?:tests?|cases?|checks?)\s+)?(?:fail(?:ed|ures?|ing|s)?|errors?|red)\b|\b(?:fail(?:ed|ures?|s)?|errors?)\s*[:=]?\s*0\b/gi, ' ');
+  const rest = t.replace(/\b(?:0|no|none)\s+(?:(?:of|out\s+of)\s+\d+\s+)?(?:(?:tests?|cases?|checks?)\s+)?(?:fail(?:ed|ures?|ing|s)?|errors?|red)\b|(?<!\d\s+(?:\w+\s+)?)\b(?:fail(?:ed|ures?|s)?|errors?)\s*[:=]?\s*0\b/gi, ' ');
   // a date, a version pair and the number of a shard are no count
   const counts = rest.replace(/\b\d+\/\d+\/\d+\b|\b(?:shards?|node|python|part)\s+\d+\/\d+(?:\s+and\s+\d+\/\d+)*/gi, ' ');
   const pairs = [...counts.matchAll(/\b(\d+)\s*(?:\/|\s(?:out\s+of|of|von)\s)\s*(\d+)\b/gi)];
   const codes = [...rest.matchAll(/\b(?:rc|exit(?:ed)?|returned)(?:\s+(?:with|code|status))*\s*[:=]?\s*(-?\d+)\b/gi)];
   const passed = [...rest.matchAll(/\b(\d+)\s+(?:(?:tests?|cases?|checks?)\s+)?(?:passed|ran|green)\b|\bran\s+(\d+)\s+(?:tests?|cases?|checks?)\b/gi)].map((m) => Number(m[1] || m[2]));
   if (/<!--/.test(text) || pairs.some((m) => m[1] !== m[2]) || codes.some((m) => Number(m[1]) !== 0) || passed.includes(0)
-    || /n't\b|\b(?:not|never)\s+(?:yet\s+)?(?:run|ran|execut\w*|test\w*|check\w*|measur\w*|finish\w*|complet\w*)\b|\ball\s+(?:\d+\s+)?(?:\w+\s+)?skipped\b/i.test(rest)
+    || /n['’]t\b|\b(?:not|never)\s+(?:yet\s+)?(?:run|ran|execut\w*|test\w*|check\w*|measur\w*|finish\w*|complet\w*)\b|\ball\s+(?:\d+\s+)?(?:\w+\s+)?skipped\b/i.test(rest)
     || /\b(?:fail\w*|errors?|red|broken|abort\w*|crash\w*|interrupted|time(?:d\s+|-)?out)\b/i.test(rest)) return false;
   return pairs.some((m) => Number(m[1]) > 0) || codes.length > 0 || passed.length > 0 || rest !== t ? true : null;
 }

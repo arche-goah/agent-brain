@@ -305,7 +305,7 @@ function substitutionSpans(cmd, ps, comments) {
 }
 /** The PowerShell command without its comments, a blank for a block comment: what stands in one never runs, sets nothing and
  *  names nothing. A `#` or `<#` in a quoted text, a here-string or a word is none. With `--%` or a typographic quote this reader is not
- *  sure, nor with a `#` inside a word that has a quote behind it in its line, and the command comes back as it stands. Behind a quote or a comment that never closes nothing is taken out (a parse
+ *  sure, nor with a `<#` or `$(` inside a word, or a `#` there that has a quote behind it in its line, and the command comes back as it stands. Behind a quote or a comment that never closes nothing is taken out (a parse
  *  error, nothing runs). */
 function withoutCommentsPs(cmd) {
   if (!cmd.includes('#') || /--%|[\u2018-\u201f]/.test(cmd)) return cmd;
@@ -341,8 +341,9 @@ function withoutCommentsPs(cmd) {
       while (i + 1 < cmd.length && !/[\r\n]/.test(cmd[i + 1])) i++;
       continue;
     }
-    // inside a word: a comment in an expression, a letter in an argument. Only a quote in it would turn the ones behind it round
-    if (/^(?:#[^\r\n"']*["']|<#(?:(?!#>)[^"'])*["'])/.test(cmd.slice(i, i + 2000))) return cmd;
+    // inside a word: `5<# x #>` holds a comment, `5#x` is one in an expression and a letter in an argument, and in `?$(#x)` PowerShell
+    // 5.1 sees none (measured by the Windows instance, review of #1334). `#` is let stand; where it could mislead, the whole command
+    if (!start && (cmd.startsWith('<#', i) || cmd.startsWith('$(', i) || /^#[^\r\n"']*["']/.test(cmd.slice(i, i + 2000)))) return cmd;
     if (c === "'" || c === '"') q = c;
     else if (c === '(') depth++;
     else if (c === ')' && depth) depth--;
