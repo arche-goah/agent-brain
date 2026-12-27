@@ -57,26 +57,54 @@ notify() {  # macOS notification + log; Telegram deliberately NOT wired (rig cha
 # .claude/rules/loop-watchdog.json {"issue_repo": "<owner>/<repo>"}; without it nothing is
 # opened. launchd starts this script without the shell's PATH, so gh is also looked for at the
 # usual install places. Every outcome is a log line — a failed issue is never silent.
-issue_alarm() {  # $1 title, $2 optional body
-  local cfg repo gh="" c body="${2:-Raised by core/scripts/loop-watchdog.sh check at $(date '+%Y-%m-%d %H:%M'): the session that armed the loop stopped writing its heartbeat. The next session start reports it as well and names the command that clears it.}"
+# An alarm that was cleared, or whose session armed again, is answered: its issue is closed with it. Until 2026-12-23 it
+# stayed open for the operator (macOS instance: three open issues, one from a hand probe, none needing anybody).
+ISSUE_URL=""
+find_gh() {
+  local gh c
+  if [ -n "${LOOP_WATCHDOG_GH:-}" ]; then printf '%s' "$LOOP_WATCHDOG_GH"; return 0; fi
+  gh=$(command -v gh 2>/dev/null || true)
+  for c in /opt/homebrew/bin/gh /usr/local/bin/gh /usr/bin/gh; do
+    [ -z "$gh" ] && [ -x "$c" ] && gh="$c"
+  done
+  printf '%s' "$gh"
+}
+raised() {  # the alarm is out: the state becomes .stale (only ONE notification, no spam) and keeps its issue
+  mv "$STATE" "$STATE.stale"
+  [ -z "$ISSUE_URL" ] || printf 'issue %s\n' "$ISSUE_URL" >> "$STATE.stale"
+}
+drop_stale() {
+  [ -f "$STATE.stale" ] || return 0
+  local url gh
+  url=$(sed -n 's/^issue //p' "$STATE.stale" | tail -1)
+  rm -f "$STATE.stale"
+  [ -n "$url" ] || return 0
+  gh=$(find_gh)
+  if [ -n "$gh" ] && "$gh" issue close "$url" --comment "Cleared: the watchdog state was disarmed, or its session is working again." \
+      >> "$STATE_DIR/loop-watchdog.log" 2>&1; then
+    echo "$(date '+%Y-%m-%d %H:%M:%S') issue closed: $url" >> "$STATE_DIR/loop-watchdog.log"
+  else
+    echo "$(date '+%Y-%m-%d %H:%M:%S') issue NOT closed: $url" >> "$STATE_DIR/loop-watchdog.log"
+  fi
+}
+issue_alarm() {  # $1 title, $2 optional body; ISSUE_URL = the issue it opened, or empty
+  local cfg repo gh out body="${2:-Raised by core/scripts/loop-watchdog.sh check at $(date '+%Y-%m-%d %H:%M'): the session that armed the loop stopped writing its heartbeat. The next session start reports it as well and names the command that clears it.}"
+  ISSUE_URL=""
   cfg="$(dirname "$STATE_DIR")/.claude/rules/loop-watchdog.json"
   [ -f "$cfg" ] || return 0
   repo=$(sed -n 's/.*"issue_repo"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$cfg" | head -1)
   [ -n "$repo" ] || return 0
-  gh=$(command -v gh 2>/dev/null || true)
-  for c in "${LOOP_WATCHDOG_GH:-}" /opt/homebrew/bin/gh /usr/local/bin/gh /usr/bin/gh; do
-    [ -z "$gh" ] && [ -n "$c" ] && [ -x "$c" ] && gh="$c"
-  done
-  [ -n "${LOOP_WATCHDOG_GH:-}" ] && gh="$LOOP_WATCHDOG_GH"
+  gh=$(find_gh)
   if [ -z "$gh" ]; then
     echo "$(date '+%Y-%m-%d %H:%M:%S') issue NOT opened in $repo: gh not found (PATH and the usual places)" >> "$STATE_DIR/loop-watchdog.log"
     return 0
   fi
-  if "$gh" issue create -R "$repo" --title "loop-watchdog: $1" \
-      --body "$body" \
-      >> "$STATE_DIR/loop-watchdog.log" 2>&1; then
+  if out=$("$gh" issue create -R "$repo" --title "loop-watchdog: $1" --body "$body" 2>&1); then
+    printf '%s\n' "$out" >> "$STATE_DIR/loop-watchdog.log"
+    ISSUE_URL=$(printf '%s\n' "$out" | tr -d '\r' | grep -aoE 'https://[^ ]+/issues/[0-9]+' | tail -1 || true)   # CHECK-OK: no address in gh's answer = nothing to close later
     echo "$(date '+%Y-%m-%d %H:%M:%S') issue opened in $repo" >> "$STATE_DIR/loop-watchdog.log"
   else
+    printf '%s\n' "$out" >> "$STATE_DIR/loop-watchdog.log"
     echo "$(date '+%Y-%m-%d %H:%M:%S') issue NOT opened in $repo: gh failed (line above)" >> "$STATE_DIR/loop-watchdog.log"
   fi
 }
@@ -98,6 +126,7 @@ hm() {  # epoch -> HH:MM. `date -r` means TWO things: BSD takes seconds, GNU tak
 # DONE and is still running anyway.
 case "$CMD" in
   arm)
+    drop_stale
     dur="${3:-0}"                      # minimum runtime in minutes, 0 = no deadline
     now=$(date +%s)
     dl=0; [ "$dur" -gt 0 ] 2>/dev/null && dl=$(( now + dur * 60 ))
@@ -165,9 +194,9 @@ case "$CMD" in
       else echo "disarmed"; fi
       rm -f "$STATE"
     elif [ -f "$STATE.stale" ]; then
-      echo "cleared the alarm of '$(sed -n 1p "$STATE.stale")'"; rm -f "$STATE.stale"
+      echo "cleared the alarm of '$(sed -n 1p "$STATE.stale")'"
     else echo "no loop armed"; fi
-    rm -f "$STATE.stale" ;;
+    drop_stale ;;
   check)
    for f in "$STATE_DIR"/loop-watchdog*.state; do
     [ -f "$f" ] || continue
@@ -179,13 +208,13 @@ case "$CMD" in
     silent=$(( ( $(date +%s) - last ) / 60 ))
     if [ "$silent" -ge "$maxmin" ]; then
       notify "Loop '$name'$LABEL silent for ${silent} min (limit ${maxmin}) — session presumably dead."
-      mv "$STATE" "$STATE.stale"   # only ONE notification, no spam (lesson netwatch v2)
+      raised
     elif [ "$dl" -gt 0 ] && [ "$(date +%s)" -ge "$dl" ] \
          && [ "$(sed -n 6p "$STATE" 2>/dev/null || echo 0)" = "1" ]; then
       # second alarm class: minimum time up, CORE reported DONE — and still running
       # anyway. With an OPEN core, overrunning is correct and deliberately stays quiet.
       notify "Loop '$name'${LABEL}: minimum time up and core done, but still running — check."
-      mv "$STATE" "$STATE.stale"
+      raised
     fi
    done ;;
   status)

@@ -7,6 +7,10 @@ finds a mention, not a delivery. Now the work names the entry instead of the ent
     Part-of: <id>                 a part of it: read by people, closes nothing (this reader does not look for it)
 The line is its author's statement that the work is delivered. It is no run and says nothing about the effect.
 
+A TICKED entry has a second witness: its exit line, `exit: done <date> - <core repo>#N`, with every named PR merged. Measured
+2026-12-23 on a macOS instance: six entries were ticked that way, their PRs merged before anyone knew the line belonged in
+the body; the session start called all six gone back. An OPEN entry that names a PR stays open: a mention.
+
 A line counts at the start of a line, outside code fences and HTML comments, holding ids only. An id counts whole.
 """
 import json
@@ -74,20 +78,51 @@ def committed(root, timeout):
     return ids_in(r.stdout) if r.returncode == 0 else None
 
 
+DONE_EXIT = re.compile(r"^[\s>*-]*`?exit:\s*`?done\b(.*)$", re.M)
+FORMER = re.compile(r"\s(?:\u2014|\u2013|-+)\s(?:war|was):")   # what an exit line keeps of its former exits
+PR_REF = re.compile(r"([\w.-]+)#(\d+)")
+MERGE = re.compile(r"^Merge pull request #(\d+)\b|\(#(\d+)\)$", re.M)
+
+
+def core_merges(pin):
+    """(repo name, numbers of the PRs merged on any fetched branch of the pinned core), read from its git, no network."""
+    def git(*a):
+        r = subprocess.run(["git", "-C", str(pin), *a], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=20)
+        return r.stdout if r.returncode == 0 else ""
+    try:
+        name = re.sub(r"\.git$", "", git("remote", "get-url", "origin").strip().rstrip("/")).replace("\\", "/")
+        log = git("log", "--remotes=origin", "--format=%s")
+    except (OSError, subprocess.SubprocessError):
+        return "", set()   # CHECK-OK: no witness = the entry is named, never passed
+    return re.split(r"[/:]", name)[-1], {a or b for a, b in MERGE.findall(log)}
+
+
 class Deliveries:
     """The answers of one run: each repo and the history are asked once."""
 
     def __init__(self, root, pin):
-        self.root, self.pin, self.prs, self.own = root, pin, {}, None
+        self.root, self.pin, self.prs, self.own, self.core = root, pin, {}, None, None
 
     def read(self, repos, timeout):
         self.own = committed(self.root, timeout)
         for repo in repos:
             self.prs[repo] = merged(repo, self.pin or self.root, timeout)
 
-    def verdict(self, ident, repo):
-        """'pass' | 'fail' | 'error' (not measurable: neither open nor done)."""
+    def shipped(self, text):
+        """Does the entry's current exit say `done` and name PRs of the pinned core, all of them merged?"""
+        done = DONE_EXIT.findall(text)
+        refs = PR_REF.findall(FORMER.split(done[-1])[0]) if done and self.pin else []
+        if not refs:
+            return False
+        if self.core is None:
+            self.core = core_merges(self.pin)
+        named = [n for name, n in refs if name == self.core[0]]
+        return bool(named) and all(n in self.core[1] for n in named)
+
+    def verdict(self, ident, repo, ticked=""):
+        """'pass' | 'fail' | 'error' (not measurable: neither open nor done). `ticked`: the text of a ticked entry."""
         got = self.prs.get(repo)
-        if ident in (self.own or ()) or (got and ident in got[0]):
+        if ident in (self.own or ()) or (got and ident in got[0]) or (ticked and not repo and self.shipped(ticked)):
             return "pass"
         return "error" if self.own is None or not got or not got[1] else "fail"

@@ -322,4 +322,27 @@ function isHeadlessTranscript(file) {
   } catch (e) { return false; }
 }
 
-module.exports = { isHeadlessTranscript, projectTranscriptDir, isTurnEnd, isNotification, isSkillExpansion, isTypedSkill, typedCommand, isPeerMessage, isScheduledPrompt, isAgentOrigin, isTranscriptRecord, queuedHumanPrompt, operatorPrompt, operatorWords, questionAnswers, turnWindows, answerText, settleByAnswer, FRAMES, LOCAL };
+/** The lines of a transcript, read once per process while the file stays the same. A check asks several questions of one
+ *  transcript, and each question read it whole: autonomous-idle-gate seven times, 7.8 s on a session of 406 MB, with the
+ *  dispatcher's limit at 10 s (2026-12-23, macOS instance). Read in parts, because one string ends at 512 MB. Throws where
+ *  the file cannot be read, as readFileSync did. The array is shared: a caller does not change it. */
+let held = null;
+function transcriptLines(file) {
+  const fs = require('fs');
+  const st = fs.statSync(file); const key = `${file}|${st.size}|${st.mtimeMs}`;
+  if (held && held.key === key) return held.lines;
+  const buf = fs.readFileSync(file); const lines = [];
+  for (let at = 0; at < buf.length;) {
+    let end = Math.min(at + PART, buf.length);
+    if (end < buf.length) { const nl = buf.lastIndexOf(10, end - 1); end = nl >= at ? nl + 1 : (buf.indexOf(10, end) + 1 || buf.length); }
+    for (const l of buf.toString('utf8', at, end).split('\n')) lines.push(l);
+    if (end < buf.length) lines.pop();   // the part ends with its newline: the empty rest is the next part's first line
+    at = end;
+  }
+  if (!lines.length) lines.push('');
+  held = { key, lines };
+  return lines;
+}
+const PART = Number(process.env.TRANSCRIPT_PART_BYTES) || 64 * 1024 * 1024;   // the variable is for the fixture
+
+module.exports = { transcriptLines, isHeadlessTranscript, projectTranscriptDir, isTurnEnd, isNotification, isSkillExpansion, isTypedSkill, typedCommand, isPeerMessage, isScheduledPrompt, isAgentOrigin, isTranscriptRecord, queuedHumanPrompt, operatorPrompt, operatorWords, questionAnswers, turnWindows, answerText, settleByAnswer, FRAMES, LOCAL };

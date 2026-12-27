@@ -142,6 +142,10 @@ try:
     rc, out = ds("report", "--dry-run")
     check("alpha-mac" in out and "not reported" not in out,
           "device id read from the brain's settings env when the env var is unset")
+    settings = brain / ".claude" / "settings.json"
+    settings.write_bytes(b"\xef\xbb\xbf" + settings.read_bytes())
+    rc, out = ds("report", "--dry-run")
+    check("alpha-mac" in out and "not reported" not in out, "... with a byte order mark too")
 
     print("brief")
     write(shared / "devices" / "alpha-box.json", {**doc, "device": "alpha-box"})

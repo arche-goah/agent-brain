@@ -23,10 +23,23 @@
     "rest stays at 300 s, because every own machine polls under ONE account (5000 API calls an",
     "hour). The repo watch slows itself when that budget runs low (WATCH_RATE_FLOOR_PCT).",
     "",
+    "wake_filter     which events wake the session (scripts/collab-watch-wake.cjs). This instance's own",
+    "                comments, PRs and pushes are left out; `drop` lines too; `hold` lines wait up to",
+    "                hold_s and are told together; the rest wakes at once. events.log keeps every line.",
+    "                clone_roots = folders holding this machine's clones, extra_clones = repo -> path",
+    "                from the brain's root. Drop the block to be woken by everything.",
+    "",
     "review_duty     scripts/review-duty.cjs: owed reviews run headless when no session watches.",
     "                Off by default; enabled true plus a schedule (skill collab-watch, Review duty)."
   ],
   "review_duty": { "enabled": false, "max_runs_per_day": 4, "grace_minutes": 30 },
+  "wake_filter": {
+    "hold_s": 300,
+    "drop": ["^SESSIONS:", "^NOTE: .* readable again", "^NOTE: gh reachable again"],
+    "hold": ["^MERGED ", "^PUSH ", "^PR ", "^OVERLAP:"],
+    "clone_roots": [],
+    "extra_clones": { "<owner>/<core-repo>": "core" }
+  },
   "shared_memory": { "repo": "~/Projects/<shared-memory-repo>", "interval": 30 },
   "repo_watches": [
     { "tag": "core", "repos": ["<owner>/<core-repo>"], "interval": 60 },

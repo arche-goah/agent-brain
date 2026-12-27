@@ -8,11 +8,15 @@
 set -u
 . "$(dirname "$0")/fixture-lib.sh"   # ok/bad, need_subject, RESULT line (fixture-lib.sh)
 need_subject MP scripts/mutation-probe.py
-# The probe refuses Windows (docs/os-traps.md OS-14); its cases would pass there on the refusal line alone
-# (Windows review of #722, 2026-12-02: 9 of 29 passed vacuously). fixture-counts.json holds Windows at 0.
-case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*)
-  echo "  --  the probe does not run on Windows (docs/os-traps.md OS-14)"; echo "RESULT 0/0 skipped: probe refuses Windows"; exit 0;; esac
 PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python
+# The probe runs on Windows when the bash Python starts is Git Bash and refuses where it is WSL's or none
+# (docs/os-traps.md OS-14). Where it refuses, its cases would pass on the refusal line alone (Windows review of #722,
+# 2026-12-02: 9 of 29 passed vacuously), so the suite ends there - and it asks the probe, not the system's name: until
+# 2026-12-24 it skipped on every Windows, and a new case (the entry with its folder, #1296) ran on no Windows machine
+# while the probe itself ran there. Measured on Windows 11 with Git Bash: 42 of 42.
+refusal=$("$PY" "$MP" --list 2>&1 >/dev/null)
+case "$refusal" in *"the probe refuses"*)
+  echo "  --  the probe refuses here: the bash Python starts is not Git Bash (docs/os-traps.md OS-14)"; echo "RESULT 0/0 skipped: probe refuses here"; exit 0;; esac
 # absent out needle ok-text bad-text : an absence counts only in output where the probe really ran
 absent() {
   case "$1" in *"$2"*) bad "$4: $1";; *"mutation-probe: "*" pair(s)"*) ok "$3";;
@@ -27,10 +31,11 @@ printf '%s\n' '#!/usr/bin/env bash' '# covers: demo-gate' 'G="$(dirname "$0")/..
   '[ -f "$G" ] || { echo "FAIL gate missing"; exit 1; }' \
   'out=$(echo bad | node "$G"); case "$out" in *'"'"'"decision":"block"'"'"'*) ;; *) echo "FAIL bad not blocked"; exit 1;; esac' \
   'out=$(echo good | node "$G"); [ -z "$out" ] || { echo "FAIL good blocked"; exit 1; }' 'echo "RESULT 2/2"' > "$R/scripts/test-demo-gate.sh"
-printf '%s\n' '#!/usr/bin/env bash' '# covers: demo-gate' 'G="$(dirname "$0")/../helpers/demo-gate.cjs"' \
+# its entry names the folder too; the second entry names a file of that name in a folder where it does not stand
+printf '%s\n' '#!/usr/bin/env bash' '# covers: helpers/demo-gate.cjs, helpers/demo-check.py' 'G="$(dirname "$0")/../helpers/demo-gate.cjs"' \
   '[ -f "$G" ] || { echo "  --  demo-gate not in this layout"; exit 0; }  # CHECK-OK: the deliberately weak suite of the negative control' \
   'out=$(echo good | node "$G"); [ -z "$out" ] && echo "OK good allows" || exit 1' > "$R/scripts/test-weak-demo.sh"
-printf '%s\n' '#!/usr/bin/env bash' '# covers: demo-gate' 'echo "broken setup"; exit 1' > "$R/scripts/test-broken-demo.sh"
+printf '%s\n' '#!/usr/bin/env bash' '# covers: demo-gate' 'echo "  FAIL the red case: why"; echo one; echo two; echo; echo "broken: FAILURES"; exit 1' > "$R/scripts/test-broken-demo.sh"
 printf '%s\n' 'import sys' 'print("FOUND 1" if "x" in sys.argv[1:] else "FOUND 0")' > "$R/scripts/demo-check.py"
 printf '%s\n' 'import subprocess, sys, os' 'here = os.path.dirname(os.path.abspath(__file__))' \
   'out = subprocess.run([sys.executable, os.path.join(here, "demo-check.py"), "x"], capture_output=True, text=True).stdout' \
@@ -47,12 +52,19 @@ absent "$out" "<- scripts/test-demo-gate.sh (rc=0" "the strong suite kills both 
 absent "$out" "<- scripts/demo-check-test.py (rc=0" "a python subject is stubbed in python and its suite kills it" "the python suite was reported - the .py stub is not language-aware"
 case "$out" in *"NOT MEASURED  scripts/test-broken-demo.sh"*) ok "a suite red without a mutant is reported as not measured";;
   *) bad "the broken suite is not reported: $out";; esac
-case "$out" in *"4 pair(s)"*) ok "four pairs discovered (three by covers:, one by name)";; *) bad "pair count: $out";; esac
+case "$out" in *"test-broken-demo.sh: red without a mutant (rc=1) - FAIL the red case: why"*) ok "... and its red case is named, not its last lines";; *) bad "the red case is not named: $out";; esac
+case "$out" in *"4 pair(s)"*) ok "four pairs discovered (three by covers:, one of them with its folder, one by name)";; *) bad "pair count: $out";; esac
 
 out=$(run --gate demo-check); rc=$?
 case "$rc:$out" in "0:"*"1 pair(s), 3 mutant(s): 3 killed"*) ok "--gate: fast mode probes one subject only, three mutants (stub, delete, invert)";; *) bad "--gate rc=$rc: $out";; esac
 out=$(run --gate no-such-gate); rc=$?
 [ "$rc" = 2 ] && ok "--gate on a subject no suite covers is a usage error, never green" || bad "--gate unknown rc=$rc: $out"
+
+# copies of a killed run (2026-12-22: 718 MB left on a full disk): old ones go, a running neighbor's stay
+W="$T/tmpdir"; mkdir -p "$W/mutation-probe-old/w0" "$W/mutation-probe-young/w0"; touch -t 202001010000 "$W/mutation-probe-old"
+NW="$W"; command -v cygpath >/dev/null 2>&1 && NW="$(cygpath -m "$W")"
+TMPDIR="$NW" TEMP="$NW" TMP="$NW" run --gate demo-check >/dev/null
+[ "$(ls "$W" | grep mutation-probe)" = "mutation-probe-young" ] && ok "an old copy is cleared, a young one and nothing else stays" || bad "copies left: $(ls "$W")"
 
 # declared survivors: reason + until + ref, all three; past its day or new against main declares nothing
 rm "$R/scripts/test-broken-demo.sh"

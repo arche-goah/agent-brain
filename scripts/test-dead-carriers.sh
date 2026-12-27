@@ -38,6 +38,12 @@ out2=$("$PY" "$(native "$S")" --repo "$(native "$B2")" 2>&1)
 case "$out2" in *"names gone-measure.py"*) ok "a bare script name that exists nowhere is named";; *) bad "bare missing script: $out2";; esac
 case "$out2" in *"found-gate.cjs"*|*"tool.py"*|*"a-scan"*) bad "a present bare script / workflow was reported: $out2";;
   *) ok "bare scripts in the script folders, a skill's own script and a workflow are present";; esac
+# 2026-12-23: a suite comes as a plugin, its scripts lie in no folder of the brain
+export CLAUDE_CONFIG_DIR="$T/cfg"; mkdir -p "$T/cfg/plugins" "$T/suite/.claude-plugin" "$T/suite/hooks"
+printf '{"name":"a-suite"}\n' > "$T/suite/.claude-plugin/plugin.json"; : > "$T/suite/hooks/gone-measure.py"
+printf '{"enabledPlugins":{"a-suite@m":true}}\n' > "$T/cfg/settings.json"
+printf '{"plugins":{"a-suite@m":[{"scope":"user","installPath":"%s"}]}}\n' "$(native "$T/suite")" > "$T/cfg/plugins/installed_plugins.json"
+case "$("$PY" "$(native "$S")" --repo "$(native "$B2")" 2>&1)" in *"gone-measure.py"*) bad "a script of an installed suite was reported";; *"4 named, 0 missing"*) ok "a script an installed suite ships is present";; *) bad "suite script: no summary";; esac
 echo
 [ "$fail" -eq 0 ] && echo "dead-carriers: all cases pass" || echo "dead-carriers: FAILURES"
 exit "$fail"

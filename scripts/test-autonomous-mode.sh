@@ -148,7 +148,8 @@ f="$T/7b.jsonl"; { user "weiter autonom"; user "irgendwas offen?"; } > "$f"
 mode "the operator's ask wording from instance data ends it" "$f" "$DE" window
 f="$T/7c.jsonl"; { user "weiter autonom"; user "irgendwas offen?"; answer '"Weiter autonom?"="Ja, weiter autonom"'; } > "$f"
 mode "the operator's yes from instance data sets it again" "$f" "$DE" autonomous
-mode "missing transcript fails toward interactive" "$T/none.jsonl" "$EN" interactive
+got="$(node -e 'process.stdout.write(String(require(process.argv[1]).autonomousMode(process.argv[2], process.argv[3])))' "$(native "$M")" "$(native "$T/none.jsonl")" "$(native "$EN")")"
+[ "$got" = false ] && ok "a gate reading a missing transcript gets interactive" || bad "missing transcript in the reader: $got"
 # Pasted text is not the operator's word (turn-kind.cjs operatorWords, measured 2026-10-28): an ON, OFF or
 # ASK word inside <pasted_content id="…">…</pasted_content id="…"> switches nothing; outside it, it does.
 PA=$'<pasted_content id="81eb">\nThe agent then works autonomously through the backlog.\n</pasted_content id="81eb">'
@@ -400,6 +401,14 @@ f="$T/aw1.jsonl"; { userAt "2026-01-01T10:00:00Z" "autonomous, please"; userAt "
 got="$(node "$M" "$(native "$f")" "$(native "$NONE")" --why)"
 [ "$(printf '%s\n' "$got" | head -1)" = autonomous ] && printf '%s' "$got" | grep -aq '^last switch: .* -> autonomous ' \
   && ok "--why after a question answered in the ask window ends like the value (the mode stands, #672)" || bad "--why ask window: $got"
+
+# 2026-11-23, macOS instance: `autonomous-mode.cjs status` printed the start state as if measured.
+mkdir -p "$T/a-folder.jsonl"   # a folder of that name is no transcript (review of #1255)
+for miss in status "$(native "$T/not-there.jsonl")" "$(native "$T/a-folder.jsonl")" ""; do
+  got="$(node "$M" "$miss" "$(native "$NONE")" 2>&1)"; rc=$?
+  { [ "$rc" = 2 ] && printf '%s' "$got" | grep -aq 'not measured' && ! printf '%s\n' "$got" | grep -aqxE 'autonomous|interactive'; } \
+    && ok "no transcript at '${miss##*/}': no verdict, exit 2" || bad "missing transcript '$miss': rc=$rc $got"
+done
 
 # Release review 2.1.13 (Windows instance, finding on #728): a presence word ("I'm back", "ask me now") cancelled the off-word of
 # the SAME prompt, so the operator's switch OFF was dropped and the run stayed autonomous. Presence opens the window and

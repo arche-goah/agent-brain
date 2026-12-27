@@ -35,11 +35,13 @@ Exit 0 = no new site, 1 = a new unmarked site, 2 = usage / unreadable input.
 """
 import argparse
 import fnmatch
+import io
 import json
 import os
 import re
 import subprocess
 import sys
+import tokenize
 
 BASELINE = "scripts/check-idiom-baseline.json"
 SELF = ("scripts/check-idiom-lint.py", "scripts/test-check-idiom-lint.sh")   # they carry the idioms as data
@@ -110,11 +112,25 @@ def code_files(root):
     return out
 
 
+def no_comments(text):
+    """Python text without its comments: a file named in one is not loaded (2026-12-22: one mention made a file check code)."""
+    try:
+        for t in reversed([t for t in tokenize.generate_tokens(io.StringIO(text).readline) if t.type == tokenize.COMMENT]):
+            lines = io.StringIO(text).readlines()   # the tokenizer's lines: splitlines() also breaks at a form feed
+            row, col = t.start[0] - 1, t.start[1]
+            lines[row] = lines[row][:col] + lines[row][col + len(t.string):]
+            text = "".join(lines)
+    except (tokenize.TokenError, SyntaxError):
+        pass  # CHECK-OK: unreadable Python keeps its comments, so the file set is wider, never narrower
+    return text
+
+
 def imports(rel, text, by_base):
     """The code files `rel` loads into its own process: require('./x'), import x, a loader call naming x.py."""
     out = set()
     d = os.path.dirname(rel)
     if rel.endswith(".py"):
+        text = no_comments(text)
         loader = bool(PY_LOADER.search(text))
         for base, target in by_base.items():
             if not base.endswith(".py") or target == rel:

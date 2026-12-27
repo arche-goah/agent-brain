@@ -137,9 +137,16 @@ while IFS=$'\t' read -r n job name why; do
       grep -E '^[[:space:]]*note: .*NOT checked' "$T/$n.log" | sed 's/^ */       /'
       partial=$((partial+1))
     fi
-  elif [[ $? -eq 127 ]] && miss=$(sed -n 's/.*: \([^:]*\): command not found.*/\1/p' "$T/$n.log" | head -1) && [[ -n "$miss" ]]; then
+  elif [[ $? -eq 127 ]] && miss=$(grep -aF -- "$T/$n.sh: line " "$T/$n.log" | sed -n 's/.*: line [0-9]*: \([^:]*\): command not found.*/\1/p' | head -1) && [[ -n "$miss" ]]; then
     # A tool the step needs is not installed here (the runner installs it): not checked, said so —
-    # never a finding, never a silent pass.
+    # never a finding, never a silent pass. Only a name the STEP ITSELF calls is such a tool, and bash says who called:
+    # its message starts with the file that ran the line. A script the step runs that calls a helper the change renamed
+    # or removed ends 127 with the same words under its OWN name - a red, as in CI (second read of agent-brain#1218: it
+    # read "not installed here: <the removed helper>"; a test for the name as a word of the step's text still let a
+    # helper pass that is named like a part of the script's path, `lint` in `bash scripts/skill-lint.sh`).
+    # Two limits, both on the safe or the old side: a name the step's own text calls cannot be told from a helper the
+    # change removed (steps call scripts, not shell helpers), and a tool that only a script of the step calls reads
+    # FAIL here although the runner has it - none in the workflow on 2026-12-23; call or probe the tool in the step.
     echo "  NOT CHECKED $job / $name (not installed here: $miss)"
     ran=$((ran-1)); skipped=$((skipped+1)); unchecked=$((unchecked+1))
   else

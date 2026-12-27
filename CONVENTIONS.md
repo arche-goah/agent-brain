@@ -233,7 +233,7 @@ zero: a field it cannot read is said as "not countable", never as 0. Measured on
 instance 2026-11-02 (audit-audit): three recorders reported 0 blocks over 31 real ones and two
 unreadable logs, seven fixtures were run by no loop, and a missing stop-check file was skipped
 without a word — each passed every existing fixture, because no fixture provoked the case.
-The contract every check meets — the design rules W1-W10 and the three mechanical guarantees CI holds (mutation
+The contract every check meets — the design rules W1-W10 and the mechanical guarantees CI holds (mutation
 probe, idiom lint, `RESULT` counts against main) — stands in `docs/check-design.md`; a new gate, lint or fixture is
 built against it, a shell fixture on `scripts/fixture-lib.sh`.
 
@@ -414,6 +414,9 @@ falls through the table above. Rules, in the order they bite:
     required system. A PR whose every file matches one of the suite's `data_paths` globs in
     `dependencies.json` (e.g. `"releases/*.md"`; `*` inside one path segment, `**` across) is a
     data change and needs no OS check (operator decision 2026-11-15; `helpers/merge-request-gate.cjs`).
+    A PR of `.md` files only that another instance approved at its head (review block) needs none
+    either: no system runs text, the review is its check. Where the text holds a command a session runs or claims
+    what a tool does on one system, the reviewer asks for that system's check instead of approving.
 
 ## 12. Staying compatible — and how anyone can check it
 

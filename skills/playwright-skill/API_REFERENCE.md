@@ -36,7 +36,7 @@ Before using this skill, ensure Playwright is available:
 npm list playwright 2>/dev/null || echo "Playwright not installed"
 
 # Install (if needed)
-cd ~/.claude/skills/playwright-skill
+cd "$SKILL_DIR"   # the folder the harness names when it loads the skill
 npm run setup
 ```
 

@@ -14,18 +14,23 @@
 # (mechanism-rules.json row: a full run outside a train head is held).
 # Run it detached (Working Rule #13); exit 0 = green and stamped, 1 = red, 2 = could not run, 3 = not linted: a member
 # of the release branch owes no stamp (`releaseMember` in the push gate, operator 2026-12-10), its PR CI is its check.
-# The commit scan below still runs for it. --member lints it anyway. Until 2026-12-22 only the push itself said so:
+# The commit scan below still runs for it. --member lints it anyway, --to <branch> says where the push goes when that is not
+# the branch of the checkout: a push to main or the release branch owes the stamp whatever the local branch is called. Until 2026-12-22 only the push itself said so:
 # six member branches of three sessions stood in this queue for a stamp nobody asks, one run for over 23 minutes.
+# A stamp counts for its commit, whatever target it was linted for: --to decides only whether a member owes one, the lint
+# itself reads the same files against the same base with or without it. It has no age limit either: the commit does not
+# change. Both are written into the stamp and said when it is reused (Windows review of #1286), so the reader can judge.
 # A red with FAIL lines (or a watch-listed identity) leaves <sha>.red, which the push gate reads for a train member;
-# a run that could not check (a missing tool, NOT CHECKED) leaves none - there is nothing to fix in the branch.
+# a run that could not check (a missing tool, NOT CHECKED) leaves none - there is nothing to fix in the branch; its
+# verdict line says NOT CHECKED and it exits 2, with the line that names the tool (until 2026-12-23: RED, exit 1).
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/project-dir.sh"
 PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python   # Windows: python3 can be the Store stub (OS-17)
-FAST=0; MEMBER=0
-while :; do case "${1:-}" in --fast) FAST=1; shift ;; --member) MEMBER=1; shift ;; *) break ;; esac; done
+FAST=0; MEMBER=0; TO=""
+while :; do case "${1:-}" in --fast) FAST=1; shift ;; --member) MEMBER=1; shift ;; --to) TO="${2:?--to needs a branch}"; TO="${TO#+}"; TO="${TO#refs/remotes/}"; TO="${TO#origin/}"; shift 2 ;; *) break ;; esac; done
 DIR="${1:-}"
-[ -n "$DIR" ] && [ -f "$DIR/scripts/ci-lint-local.sh" ] || { echo "usage: core-push-lint.sh [--fast] [--member] <core-worktree>" >&2; exit 2; }
+[ -n "$DIR" ] && [ -f "$DIR/scripts/ci-lint-local.sh" ] || { echo "usage: core-push-lint.sh [--fast] [--member] [--to <branch>] <core-worktree>" >&2; exit 2; }
 ROOT="$(resolve_project_dir "$HERE")"
 STAMPS="${CORE_PUSH_LINT_STAMPS:-$ROOT/.claude-state/core-push-lint}"
 mkdir -p "$STAMPS"
@@ -33,9 +38,17 @@ head="$(git -C "$DIR" rev-parse HEAD)" || exit 2
 [ -z "$(git -C "$DIR" status --porcelain --untracked-files=no)" ] || { echo "core-push-lint: uncommitted changes in $DIR — commit first, the stamp names a commit"; exit 2; }
 # One run per machine at a time (2026-11-02, measured: load 57, eleven parallel runs from three sessions, 5-15 min each
 # instead of ~15 s — every run slowed every other). A commit already stamped is not linted again.
+linted_for="linted for ${TO:-the target of a plain push (no --to)}, $(date -u +%Y-%m-%dT%H:%MZ)"
+# What a stamp says, and how old its file is; one from before 2026-12-26 names no target.
+stamp_said() {
+  local said age
+  said="$(cat "$1")"; case "$said" in *"linted for "*) ;; *) said="${said:+$said; }target not recorded" ;; esac
+  age="$("$PY" -c 'import os, sys, time; h = int((time.time() - os.path.getmtime(sys.argv[1])) // 3600); print("%d h" % h if h < 48 else "%d days" % (h // 24))' "$1" 2>/dev/null | tr -d '\r')"
+  printf '%s; stamp is %s old' "$said" "${age:-an unknown time}"
+}
 want="$STAMPS/$head.ok"; [ "$FAST" -eq 1 ] && want="$STAMPS/$head.fast.ok"
 if [ -f "$STAMPS/$head.ok" ] || [ -f "$want" ]; then
-  echo "core-push-lint: GREEN ${head:0:7} — already stamped ($(cat "$STAMPS/$head.ok" 2>/dev/null || cat "$want"))"
+  echo "core-push-lint: GREEN ${head:0:7} — already stamped ($(if [ -f "$STAMPS/$head.ok" ]; then stamp_said "$STAMPS/$head.ok"; else stamp_said "$want"; fi))"
   exit 0
 fi
 # The commits themselves, with the brain's watch list (2026-11-04, measured: two PRs from a fresh clone went red in the
@@ -55,9 +68,9 @@ if [ -f "$NAMES" ] && git -C "$DIR" rev-parse --verify -q origin/main >/dev/null
 fi
 # The gate that would ask for the stamp says whether it does (one reader); no node, no answer = lint as before.
 # A head marked red is linted: the push gate refuses it until a green run stamps it, so "push it" would be a loop.
-if [ "$MEMBER" -eq 0 ] && [ ! -f "$STAMPS/$head.red" ] && node -e 'process.exit(require(require("path").resolve(process.argv[1])).releaseMember(process.argv[2], process.argv[3], "") ? 0 : 1)' \
-    "$HERE/../helpers/core-merge-lint-gate.cjs" "$DIR" "$head" 2>/dev/null; then
-  echo "core-push-lint: NOT LINTED ${head:0:7} — built on the release branch, it owes no stamp: push it, its PR CI is its check (--member lints it anyway)"
+if [ "$MEMBER" -eq 0 ] && [ ! -f "$STAMPS/$head.red" ] && node -e 'process.exit(require(require("path").resolve(process.argv[1])).releaseMember(process.argv[2], process.argv[3], process.argv[4]) ? 0 : 1)' \
+    "$HERE/../helpers/core-merge-lint-gate.cjs" "$DIR" "$head" "${TO:+origin HEAD:$TO}" 2>/dev/null; then
+  echo "core-push-lint: NOT LINTED ${head:0:7} — built on the release branch, it owes no stamp: push it, its PR CI is its check (--member lints it anyway; a push to ANOTHER branch, main or the release branch, owes one: --to <branch>)"
   exit 3
 fi
 # A full run is keyed by the TREE too (2026-12-07; release review 2026-12-03, runs to delete): a train rebuilt with the
@@ -67,7 +80,7 @@ fi
 tree="$(git -C "$DIR" rev-parse 'HEAD^{tree}')" || exit 2
 if [ "$FAST" -eq 0 ] && [ -f "$STAMPS/tree-$tree.ok" ]; then
   printf 'inherited by tree %s from %s\n' "${tree:0:7}" "$(cat "$STAMPS/tree-$tree.ok")" > "$STAMPS/$head.ok"
-  echo "core-push-lint: GREEN ${head:0:7} — same tree as a full run already green ($(cat "$STAMPS/tree-$tree.ok"))"
+  echo "core-push-lint: GREEN ${head:0:7} — same tree as a full run already green ($(stamp_said "$STAMPS/tree-$tree.ok"))"
   exit 0
 fi
 LOCK="${CORE_PUSH_LINT_LOCK:-$STAMPS/.lock}"
@@ -116,6 +129,8 @@ busy_tree_mark "$DIR" "core-push-lint ${head:0:7}"
 # 20 min while two commits landed in its worktree — it would have stamped the old sha for the new files).
 moved() { [ "$(git -C "$DIR" rev-parse HEAD)" != "$head" ] || [ -n "$(git -C "$DIR" status --porcelain --untracked-files=no)" ]; }
 if moved; then echo "core-push-lint: HEAD of $DIR moved while queued (was ${head:0:7}) — run again for the new commit"; exit 2; fi
+# Asked again with the lock in hand: another run may have stamped this commit between the first look and here
+if [ -f "$want" ]; then echo "core-push-lint: GREEN ${head:0:7} — stamped by the run ahead"; exit 0; fi
 # The fixtures a fast run owes: every changed fixture, and every fixture that names a changed file - its readers.
 # Measured 2026-11-26 on the macOS instance: a change to hooks/hooks.json ran no fixture (none of the 8 suites that read
 # it was in the diff); the stamp said GREEN and CI python-floor went red in check-catalog-test. The rule lives in ONE
@@ -247,17 +262,27 @@ else
 fi
 if moved; then echo "core-push-lint: HEAD of $DIR moved during the run (was ${head:0:7}) — no stamp, run again"; exit 2; fi
 if [ "$rc" -eq 0 ]; then
-  printf '%s\n' "$summary" > "$stamp"
-  [ "$FAST" -eq 1 ] || printf '%s %s\n' "${head:0:7}" "$summary" > "$STAMPS/tree-$tree.ok"
+  printf '%s; %s\n' "$summary" "$linted_for" > "$stamp"
+  [ "$FAST" -eq 1 ] || printf '%s %s; %s\n' "${head:0:7}" "$summary" "$linted_for" > "$STAMPS/tree-$tree.ok"
   echo "core-push-lint: GREEN ${head:0:7} — $summary"
   exit 0
 fi
-printf '%s\n' "$out" | grep -aE '^ *FAIL|^      \| |ci-lint-local:'
+printf '%s\n' "$out" | grep -aE '^ *FAIL|^ *NOT CHECKED|^      \| |ci-lint-local:'
 # A measured red is written down (2026-12-12): a train member owes no stamp, so without this record the push gate could
 # not tell "not linted" from "linted red", and a red head read in the same call as its push went out.
 # Only FAIL lines are a measured red (content review of #1029, 2026-12-12: a stub exiting 3 - a missing tool, NOT
 # CHECKED - left a .red, and the gate then held a member push with "fix it" when there was nothing to fix).
 fails="$(printf '%s\n' "$out" | grep -aE '^ *FAIL')"
 [ -n "$fails" ] && printf '%s\n' "$fails" > "$STAMPS/$head.red"
+# The same case said as what it is (2026-12-23): a step that could not run here and no FAIL line is NOT CHECKED, exit 2
+# (could not run) - before, it read RED with the line naming the tool left out. What counts is read in ONE place,
+# lint_not_checked() in reader-fixtures.sh, for this script and core-merge-lint.sh.
+if why="$(lint_not_checked "$rc" "$out")"; then
+  [ "$rc" -eq 2 ] && lint_tail "$out"
+  echo "core-push-lint: NOT CHECKED ${head:0:7} - no stamp: $why"
+  exit 2
+fi
+# a red without a FAIL line: the lint script itself broke - show its last lines, or the red has no visible cause
+[ -n "$fails" ] || lint_tail "$out"
 echo "core-push-lint: RED ${head:0:7}"
 exit 1

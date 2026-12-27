@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# covers: instance-key-gate instance_key
+# covers: instance-key-gate instance_key pr-repo
 # test-instance-key-gate.sh — a GitHub text an AI posts carries its instance key, or it is
 # not sent; the reading side (instance_key.py) computes the SAME key. Both directions, no
 # network: the gate only reads the command and the files it hands over.
@@ -20,6 +20,15 @@ mkdir -p "$T/brain/.claude"
 KEY="$(node -e 'console.log(require(process.argv[1]).keyFor("mac"))' "$(native "$GATE")")"
 PYKEY="$(PYTHONPATH="$(native "$ROOT/scripts")" "$PY" -c 'import instance_key as k; print(k.key_for("mac"))')"
 [ -n "$KEY" ] && [ "$KEY" = "$PYKEY" ] && ok "gate and reader compute the same key ($KEY)" || bad "key mismatch: js=$KEY py=$PYKEY"
+
+# one settings file, one id: every form json_file.py reads, the gate reads too (review of #1274)
+for form in utf-8 utf-8-sig utf-16 utf-16-be; do
+  "$PY" -c 'import codecs,sys; f,p=sys.argv[1:]; b="{\"env\":{\"SHARED_MEMORY_SELF\":\"mac\"}}".encode(f); open(p,"wb").write((codecs.BOM_UTF16_BE if f=="utf-16-be" else b"")+b)' "$form" "$(native "$T/brain/.claude/settings.json")"
+  js="$(env -u SHARED_MEMORY_SELF node -e 'process.stdout.write(require(process.argv[1]).selfId(process.argv[2]))' "$(native "$GATE")" "$(native "$T/brain")")"
+  py="$(PYTHONPATH="$(native "$ROOT/scripts")" "$PY" -c 'import json_file,sys; print(json_file.load(sys.argv[1])["env"]["SHARED_MEMORY_SELF"])' "$(native "$T/brain/.claude/settings.json")" | tr -d '\r')"
+  [ "$js" = mac ] && [ "$py" = mac ] && ok "settings in $form: gate and Python reader find the same id" || bad "settings in $form: js='$js' py='$py'"
+done
+rm -f "$T/brain/.claude/settings.json"
 
 probe() { # $1 label, $2 command, $3 block|allow, [$4 SELF value, default mac]
   local out rc

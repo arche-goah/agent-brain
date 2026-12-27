@@ -48,6 +48,8 @@ CFG='{"domains":[
  {"name":"net","tools":["^mcp__nettool__"],
   "bash":["(?:^|[;&|(]\\s*)(?:\\S*/)?(ping|nc|ssh)\\b[^\\n;&|]*\\b192\\.0\\.2\\.\\d+\\b","(?:^|[;&|(]\\s*)(?:bash\\s+)?(?:\\S*/)?net-ssh(\\.sh)?(\\s|$)"],
   "required":[{"path":"docs/net/ledger.md","label":"first"},{"path":"MEMO","label":"second"}]},
+ {"name":"handed","paths":["docs/net/blocks/.*\\.rsc$"],
+  "required":[{"path":"docs/net/long.md","label":"before a block"}]},
  {"name":"long","tools":["^mcp__longtool__"],"bash":[],
   "required":[{"path":"docs/net/long.md","label":"the long one"}]}
 ]}'
@@ -196,6 +198,105 @@ check "18e control: a cat whose output carries the whole file" allow "$T/t18e.js
 out18=$(raw "$GATE" "$T/t18a.jsonl" mcp__nettool__health '{}')
 case "$out18" in *"output did not carry the whole file"*) ok "18f the reason says the cat's output was partial";; *) bad "18f reason: ${out18:0:200}";; esac
 printf 'memo\n' > "$T/memo.md"
+
+# 19. a file written for the operator's hand (2026-12-23): held until the reading is whole, on the path alone
+W19="{\"file_path\":\"$NT/docs/net/blocks/x.rsc\",\"content\":\"/ip firewall\"}"
+check "19a a block file with nothing read" deny "$T/t1.jsonl" Write "$W19"
+check "19b the same through Edit" deny "$T/t1.jsonl" Edit "$W19"
+{ line Read "{\"file_path\":\"$NT/docs/net/long.md\"}"; res docs/net/long.md 1 426 1468; } > "$T/t19p.jsonl"
+check "19c the reading in part" deny "$T/t19p.jsonl" Write "$W19"
+{ cat "$T/t19p.jsonl"; res docs/net/long.md 427 1042 1468; } > "$T/t19w.jsonl"
+check "19d the reading whole" allow "$T/t19w.jsonl" Write "$W19"
+check "19e another file" allow "$T/t1.jsonl" Write "{\"file_path\":\"$NT/docs/net/notes.md\",\"content\":\"docs/net/blocks/x.rsc\"}"
+check "19f a command that only names the file" allow "$T/t1.jsonl" Bash "{\"command\":\"cat docs/net/blocks/x.rsc\"}"
+check "19g a Windows path" deny "$T/t1.jsonl" Write '{"file_path":"C:\\b\\docs\\net\\blocks\\x.rsc","content":"x"}'
+check "19h a path that goes round a folder" deny "$T/t1.jsonl" Write "{\"file_path\":\"$NT/docs/net/other/../blocks/x.rsc\",\"content\":\"x\"}"
+check "19i a path relative to the call's folder" deny "$T/t1.jsonl" Write '{"file_path":"docs/net/blocks/x.rsc","content":"x"}'
+check "19j a path that only passes through the folder" allow "$T/t1.jsonl" Write "{\"file_path\":\"$NT/docs/net/blocks/../x.rsc\",\"content\":\"x\"}"
+#     ... the folder under another name (a link; on Windows also an 8.3 short name), and a name Windows trims to this file
+mkdir -p "$T/docs/net/blocks"
+node -e 'require("fs").symlinkSync(process.argv[1], process.argv[2], "junction")' "$NT/docs/net/blocks" "$NT/other-name"
+check "19n the folder under another name" deny "$T/t1.jsonl" Write "{\"file_path\":\"$NT/other-name/x.rsc\",\"content\":\"x\"}"
+check "19o ... with a new folder below it" deny "$T/t1.jsonl" Write "{\"file_path\":\"$NT/other-name/new/x.rsc\",\"content\":\"x\"}"
+for end in ' ' '.' ':s'; do
+  check "19p a name ending in '$end'" deny "$T/t1.jsonl" Write "{\"file_path\":\"$NT/docs/net/blocks/x.rsc$end\",\"content\":\"x\"}"
+done
+check "19q control: the other name with another file" allow "$T/t1.jsonl" Write "{\"file_path\":\"$NT/other-name/x.md\",\"content\":\"x\"}"
+#     ... a link whose target is not there yet (2026-12-23, second read of #1263): the write creates it in the guarded folder
+node -e 'const l=(a,b)=>require("fs").symlinkSync(a,b,"junction"),[t]=process.argv.slice(1);l(t+"/docs/net/blocks/later",t+"/later-name");l(t+"/later-name",t+"/later-two");l(t+"/loop-b",t+"/loop-a");l(t+"/loop-a",t+"/loop-b")' "$NT"
+check "19r a link to a folder that is not there yet" deny "$T/t1.jsonl" Write "{\"file_path\":\"$NT/later-name/x.rsc\",\"content\":\"x\"}"
+check "19s ... through a second link" deny "$T/t1.jsonl" Write "{\"file_path\":\"$NT/later-two/new/x.rsc\",\"content\":\"x\"}"
+check "19t control: links in a circle end" allow "$T/t1.jsonl" Write "{\"file_path\":\"$NT/loop-a/x.rsc\",\"content\":\"x\"}"
+if ln -s docs/net/blocks/y.rsc "$T/plain.txt" 2>/dev/null && [ -L "$T/plain.txt" ]; then
+  check "19u a file link by a relative text, its target not there yet" deny "$T/t1.jsonl" Write "{\"file_path\":\"$NT/plain.txt\",\"content\":\"x\"}"
+else echo "  SKIP a file link: this system makes none"; fi
+#     ... the required file read under another name of its folder, or of itself, is read (Windows review of #1263)
+node -e 'require("fs").symlinkSync(process.argv[1], process.argv[2], "junction")' "$NT/docs/net" "$NT/NET~1"
+res "NET~1/long.md" 1 1468 1468 > "$T/t19v.jsonl"
+check "19v the reading under another name of its folder" allow "$T/t19v.jsonl" Write "$W19"
+{ line Bash "{\"command\":\"ls\"}"; res "NET~1/long.md" 1 426 1468; } > "$T/t19w2.jsonl"
+check "19w ... in part" deny "$T/t19w2.jsonl" Write "$W19"
+if ln -s docs/net/long.md "$T/LONG~1.MD" 2>/dev/null && [ -L "$T/LONG~1.MD" ]; then
+  res "LONG~1.MD" 1 1468 1468 > "$T/t19x.jsonl"
+  check "19x the reading under another name of the file" allow "$T/t19x.jsonl" Write "$W19"
+fi
+res "docs/net/ledger.md" 1 1468 1468 > "$T/t19y.jsonl"
+check "19y control: another file read" deny "$T/t19y.jsonl" Write "$W19"
+#     ... the disk is asked for the written name only when a domain has `paths` (second read of #1263)
+printf '%s\n' 'const fs = require("fs"), f = fs.realpathSync.native; fs.realpathSync.native = (p, ...a) => { fs.appendFileSync(process.env.ASKED, p + "\n"); return f(p, ...a); };' > "$T/asked.cjs"
+asked() { : > "$T/asked.log"; printf '{"tool_name":"Write","tool_input":{"file_path":"%s"},"cwd":"%s","transcript_path":"%s"}' "$NT/docs/net/notes.md" "$NT" "$NT/t1.jsonl" | ASKED="$NT/asked.log" CLAUDE_PROJECT_DIR="$NT" node -r "$NT/asked.cjs" "$GATE" >/dev/null; wc -l < "$T/asked.log" | tr -d ' '; }
+n=$(asked); if [ "$n" -gt 0 ]; then ok "19z control: a domain with paths asks the disk for the written name"; else bad "19z control: the disk was not asked"; fi
+cp "$T/.claude/rules/live-read.json" "$T/keep.json"
+printf '{"domains":[{"name":"net","tools":["^mcp__nettool__"],"required":[{"path":"docs/net/long.md"}]}]}\n' > "$T/.claude/rules/live-read.json"
+n=$(asked); if [ "$n" = 0 ]; then ok "19z no domain with paths: a write asks the disk nothing"; else bad "19z the disk was asked $n times for nothing"; fi
+cp "$T/keep.json" "$T/.claude/rules/live-read.json"
+#     ... and the dispatcher really asks this gate for every file tool (the cases above call it directly)
+if [ -f "$ROOT/hooks/pretool-gates.json" ] && [ -f "$ROOT/helpers/pretool-dispatcher.cjs" ]; then
+  miss=$(cd "$ROOT" && node -e '
+    const D=require("./helpers/pretool-dispatcher.cjs"),g=JSON.parse(require("fs").readFileSync("hooks/pretool-gates.json","utf8"));
+    const has=(t)=>D.dueGates(g,t,{CLAUDE_PROJECT_DIR:"/b"}).some((x)=>x.name==="live-read-gate.cjs");
+    process.stdout.write(["Bash","mcp__x__y","Write","Edit","MultiEdit","NotebookEdit"].filter((t)=>!has(t)).concat(has("Read")?["Read is asked"]:[]).join(" "))' 2>&1)
+  if [ -z "$miss" ]; then ok "19k the dispatcher asks the gate for commands and for every file tool, not for Read"; else bad "19k not asked for: $miss"; fi
+fi
+#     ... a pattern that is no regex is written to the log, not dropped in silence
+printf '{"domains":[{"name":"handed","paths":["(broken"],"required":[{"path":"docs/net/long.md"}]}]}\n' > "$T/.claude/rules/live-read.json"
+check "19l a pattern that is no regex holds nothing" allow "$T/t1.jsonl" Write "$W19"
+if grep -q "BAD-REGEX (broken" "$T/.claude-state/live-read-gate.log"; then ok "19m ... and the log names it"; else bad "19m the log does not name the broken pattern"; fi
+
+# 19x a transcript line cut off inside an escape, or with a raw backslash path: no read, and no end of the gate
+# (second read of #1269, 2026-12-23: the parse error ended it, every live tool passed for the rest of the session)
+printf '{"domains":[{"name":"nettool","tools":["^mcp__nettool__"],"required":[{"path":"docs/net/long.md"}]}]}\n' > "$T/.claude/rules/live-read.json"
+printf '%s\n' '{"type":"user","toolUseResult":{"file":{"filePath":"C:\\Users\{"type":"user"}' > "$T/torn1.jsonl"
+printf '%s\n' '{"type":"user","toolUseResult":{"file":{"filePath":"C:\Users\q\a.md","startLine":1}}}' > "$T/torn2.jsonl"
+check "19x a transcript line cut off inside an escape" deny "$T/torn1.jsonl" mcp__nettool__health '{}'
+printf '%s\n' '{"message":{"role":"assistant","content":[null,{"type":"text","text":"long.md"}]}}' > "$T/torn3.jsonl"
+check "19z a record of an unknown shape that names the file" deny "$T/torn3.jsonl" mcp__nettool__health '{}'
+if [[ "$(raw "$GATE" "$T" mcp__nettool__health '{}')" == *'"permissionDecision":"ask"'* ]]; then ok "19za a transcript that cannot be read at all: ask"; else bad "19za an unreadable transcript passes in silence"; fi
+check "19y ... and one with single backslashes" deny "$T/torn2.jsonl" mcp__nettool__health '{}'
+
+# follow-ups of #1269 (2026-12-23)
+#     ... on a disk that tells letter case apart another case is another file. The disk is a stand-in: it gives every
+#     name back as it was asked, on a system whose names count without case
+printf '%s\n' 'Object.defineProperty(process, "platform", { value: "darwin" }); require("fs").realpathSync.native = (p) => p;' > "$T/exact.cjs"
+exact() { printf '{"tool_name":"mcp__nettool__health","tool_input":{},"cwd":"%s","transcript_path":"%s"}' "$NT" "$NT/$1" | CLAUDE_PROJECT_DIR="$NT" node -r "$NT/exact.cjs" "$GATE"; }
+res "docs/net/LONG.md" 1 1468 1468 > "$T/case1.jsonl"; res "docs/net/long.md" 1 1468 1468 > "$T/case2.jsonl"
+if [[ "$(exact case1.jsonl)" == *'"deny"'* ]]; then ok "19zb a disk that tells case apart: LONG.md is no read of long.md"; else bad "19zb another file opened the gate"; fi
+if [ -z "$(exact case2.jsonl)" ]; then ok "19zc control: ... and long.md is"; else bad "19zc the read does not count"; fi
+#     ... a sub-agent transcript that cannot be read asks only while a read is missing
+mkdir -p "$T/case2/subagents/agent-dir1.jsonl" "$T/case1/subagents/agent-dir1.jsonl"
+AGENT_ID=dir1; if [ -z "$(raw "$GATE" "$T/case2.jsonl" mcp__nettool__health '{}')" ]; then ok "19zd the main transcript proves the read, the sub-agent's cannot be read: no word"; else bad "19zd asked although the read is proven"; fi
+: > "$T/none.jsonl"; mkdir -p "$T/none/subagents/agent-dir1.jsonl"
+if [[ "$(raw "$GATE" "$T/none.jsonl" mcp__nettool__health '{}')" == *'"permissionDecision":"ask"'* ]]; then ok "19ze ... and with no read at all: ask"; else bad "19ze an unreadable transcript is not said"; fi
+unset AGENT_ID
+#     ... `paths` that is no pattern names no file: a write stays free (second read of #1277)
+for p in '{"a":1}' '[{"a":1}]' '7'; do
+  printf '%s\n' "{\"domains\":[{\"name\":\"handed\",\"paths\":$p,\"required\":[{\"path\":\"docs/net/long.md\"}]}]}" > "$T/.claude/rules/live-read.json"
+  check "19zh paths given as $p" allow "$T/none.jsonl" Write "$W19"
+done
+#     ... a `paths` pattern written with backslashes matches
+printf '%s\n' '{"domains":[{"name":"handed","paths":["docs\\\\net\\\\blocks\\\\.*\\.rsc$"],"required":[{"path":"docs/net/long.md"}]}]}' > "$T/.claude/rules/live-read.json"
+check "19zf a pattern with backslash separators holds" deny "$T/none.jsonl" Write "$W19"
+check "19zg control: ... a file beside the folder passes" allow "$T/none.jsonl" Write "{\"file_path\":\"$NT/docs/net/x.rsc\",\"content\":\"x\"}"
 
 # 10. broken instance file → fail-open, logged
 printf '{"domains": [' > "$T/.claude/rules/live-read.json"

@@ -77,10 +77,12 @@ const PATHLIKE = /^[^\s$`*?{}]+$/;
 const looksPath = (w) => PATHLIKE.test(w) && (w.includes('/') || /\.[A-Za-z0-9]{1,6}$/.test(w));
 // inline code that writes a file (python -c / node -e): the literal paths in it are its targets
 const CODE_WRITES = /open\s*\([^)]*,\s*["'][wax]b?\+?["']|\.write_text\s*\(|\.write_bytes\s*\(|writeFileSync\s*\(|appendFileSync\s*\(|shutil\.(copy|move)|os\.(remove|rename|replace)\s*\(/;
+// open(sys.argv[N], "w"), its path at most lengthened by a literal
+const ARGV_WRITE = /(?<![\w.])open\s*\(\s*(?:(?:sys\.)?argv\s*\[\s*(\d+)\s*\](?:\s*\+\s*["']([^"'\n]*)["'])?|os\.path\.join\s*\(\s*(?:sys\.)?argv\s*\[\s*(\d+)\s*\]\s*,\s*["']([^"'\n]*)["']\s*\))\s*,\s*(?:mode\s*=\s*)?["'][wax][bt]?\+?["']/g;
 const CODE_LITERALS = /["']([^"'\n]{2,300})["']/g;
 // interpreter names: python, python3, python3.12, the Windows launcher py, node, perl, ruby (an .exe suffix too)
 const INTERP = /^(?:py|python[\d.]*|node|perl|ruby)(?:\.exe)?$/i;
-// The interpreters reading their script from a heredoc: [{ node, body }]. Line by line, an end line looked up by its first
+// The interpreters reading their script from a heredoc: [{ args, node, body }]. Line by line, an end line looked up by its first
 // word: the one pattern this was took 247 s on 20 kB of a text that repeats `node <<` (review of #1174, 2026-12-22).
 function interpHeredocs(cmd) {
   const lines = String(cmd).split('\n'), ends = new Map(), out = [];
@@ -92,7 +94,9 @@ function interpHeredocs(cmd) {
     for (const m of rest.matchAll(/<<-?\s*(['"]?)(\w+)\1/g)) {
       const end = m.index < at[0].length ? undefined : (ends.get(m[2]) || []).find((k) => k > i + 1);
       if (end === undefined) continue;
-      out.push({ node: /(?:^|[\s;&|(\/])node(?:\.exe)?\s/.test(rest.slice(0, m.index)), body: lines.slice(i + 1, end).join('\n') });
+      const ws = words(segments(rest.replace(/^[\s;&|(\/]/, '').replace(m[0], ' '))[0] || ''), args = [];
+      for (let k = 0; k < ws.length; k++) { if (ws[k].redirect) { k++; continue; } args.push(ws[k].w); }
+      out.push({ args: args.includes('-') ? args.slice(args.indexOf('-') + 1) : [], node: /(?:^|[\s;&|(\/])node(?:\.exe)?\s/.test(rest.slice(0, m.index)), body: lines.slice(i + 1, end).join('\n') });
       i = end - 1; break;   // the end line may open the next one
     }
   }
@@ -208,8 +212,44 @@ function constantWrites(code) {
   return proven && readsOnly(text) ? targets : null;
 }
 
+// The names one statement binds, word by word: a pattern with an open end here took 29 s on 120 kB of blanks, and a gate that
+// answers late passes the call (deep read of #1317).
+function boundIn(st) {
+  const t = st.match(/\w+|:=|==|[=(),]/g) || [], out = new Set();
+  if (/\b(?:global|nonlocal|def|class|lambda|import)\b/.test(st)) return new Set(t);
+  const left = t.slice(0, Math.max(0, t.indexOf('=')));
+  if (!left.some((w, k) => w === '(' && k && /\w/.test(left[k - 1]))) left.forEach((w) => out.add(w));   // f(x=1) binds nothing
+  for (let k = 0; k < t.length; k++) {
+    if (t[k] === ':=' && k) out.add(t[k - 1]);
+    else if (t[k] === 'for') for (; k < t.length && t[k] !== 'in'; k++) out.add(t[k]);
+    else if (t[k] === 'as') for (k++; k < t.length; k++) { out.add(t[k]); if (t[k] !== '(' && t[k] !== ',' && t[k + 1] !== ',') break; }
+  }
+  return out;
+}
+
+// `p = sys.argv[1]` read as what it stands for, when p is bound once: `s=open(p).read(); open(q,"w")` reads p, writes q.
+// Read up to where a script moves its arguments along (`sys.argv.pop(1)`, `del sys.argv[1]`, `sys.argv = ...`).
+function argvNames(code) {
+  if (!/\bargv\b/.test(code)) return '';
+  const count = new Map(), names = new Map();
+  for (const st of code.split(/[;\n]/)) for (const w of boundIn(st)) count.set(w, (count.get(w) || 0) + 1);
+  for (const st of code.split(/[;\n]/)) {
+    const m = /^\s*(\w+)\s*=\s*(?:sys\.)?argv\s*\[\s*(\d{1,4})\s*\]\s*$/.exec(st);
+    if (m && count.get(m[1]) === 1) names.set(m[1], `argv[${m[2]}]`);
+  }
+  const moved = code.search(/\bargv\s*(?:\.|=(?!=))|\bdel\s+(?:sys\.)?argv\b/), kept = moved < 0 ? code : code.slice(0, moved);
+  return names.size ? kept.replace(/(?<![\w.])\w+/g, (w) => names.get(w) || w) : kept;
+}
+
 // The literal paths inline code writes (python -c / node -e, or an interpreter reading its script from a heredoc).
-function codeTargets(code, add, python) {
+function codeTargets(code, add, python, args = []) {
+  // `open(sys.argv[1],"w")` writes the argument (2026-12-27: it was in no list). Beside the literals, never in place of them: two
+  // versions of #1317 left a literal out that looked only read, and both let real writes through (a path put together, a
+  // delete, an argument from a shell variable). A read file is still held now and then: 1 of 95822 commands in 30 days.
+  for (const m of python ? argvNames(code).matchAll(ARGV_WRITE) : []) {
+    const a = args[(m[1] || m[3]) - 1];
+    if (a) add(m[3] ? `${a}/${m[4]}` : a + (m[2] || ''));
+  }
   if (!CODE_WRITES.test(code)) return;
   // a path put together from constants names its file: the other literals are read, or are text (2026-12-17: a script that
   // read a claimed file and wrote `S + 'copy.js'` in a scratch folder was held, every literal in it counted as a target)
@@ -268,14 +308,15 @@ function writeTargets(cmd, cwd) {
     }
     else if (INTERP.test(prog)) {
       const ci = rest.findIndex((w) => w === '-c' || w === '-e');
-      codeTargets(ci >= 0 ? rest[ci + 1] || '' : '', add, /^py/i.test(prog));
+      codeTargets(ci >= 0 ? rest[ci + 1] || '' : '', add, /^py/i.test(prog), ci >= 0 ? rest.slice(ci + 2) : []);
     }
   }
   // an interpreter reading its script from a heredoc (`python3 - <<X`, allowed since 2026-12-06) writes what that script
   // writes; the body lines above were split into segments of their own and read as nothing (2026-12-15)
   for (const d of interpHeredocs(cmd)) {
     base = cwd || '';
-    codeTargets(d.body, add, !d.node);
+    // the folder of a `cd` in front is not known here: a relative argument then names nothing
+    codeTargets(d.body, add, !d.node, /(?:^|[\s;&|(])(?:cd|pushd)\s/.test(cmd) ? d.args.map((a) => (path.isAbsolute(a) ? a : '')) : d.args);
   }
   return [...out];
 }

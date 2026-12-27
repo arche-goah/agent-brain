@@ -4,8 +4,8 @@ WHY (weak-checks audit 2026-11-29, measured on copies): the scripts opened these
 try/except whose fallback is "no file". A UTF-8 byte order mark - what Windows PowerShell 5.1 writes with
 `Out-File -Encoding utf8` - makes `json.loads` raise, so a BOM'd stop-checks.json was reported as if it were absent
 (hook-coverage.py said nothing about a registered check the core does not ship, template-drift.py named no missing
-stop check). One comma too many did the same, without a word. The Node helpers get the same reader in
-helpers/read-rules.cjs; this is its Python half.
+stop check). One comma too many did the same, without a word. The Node helpers have no
+shared reader: most take the mark off in their own JSON.parse line.
 
     load(path, missing=None)            the value; `missing` when the file is absent; raises Unreadable when the file
                                         is there but cannot be read as JSON (bad bytes, bad JSON, a folder, no access)

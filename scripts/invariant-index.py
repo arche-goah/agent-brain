@@ -26,7 +26,7 @@ try:
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     sys.stderr.reconfigure(encoding="utf-8")
 except (AttributeError, ValueError):
-    pass
+    pass  # CHECK-OK: the console encoding only; the index is written as UTF-8 either way
 
 STATUS_CHARS = 90
 

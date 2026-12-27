@@ -332,6 +332,56 @@ with tempfile.TemporaryDirectory() as d:
            f"{flag}: a Stop check below the per-session threshold is listed with its total, sessions and most in one", out)
         ok("Stop check suite-guard | 21 turn ends held in 2 session(s), at most 11 in one" in out,
            f"{flag}: the total counts the sessions below the threshold too", out)
+    # what a hold led to: a tool call before the next hold or prompt, or only another wording
+    act = json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "a", "name": "Bash", "input": {}}]}}) + "\n"
+    say = json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "a \"tool_use\" in words"}]}}) + "\n"
+    fed = json.dumps({"type": "user", "isMeta": True, "message": {"role": "user", "content": "Stop hook feedback: x"}}) + "\n"
+    nxt = json.dumps({"type": "user", "origin": {"kind": "human"}, "message": {"role": "user", "content": "go on"}}) + "\n"
+    H = hold(DISP, "IDLE — missing") + fed
+    # a local slash command is a user record without an origin; the tool call after it answers the command, not the hold
+    slash = json.dumps({"type": "user", "message": {"role": "user", "content": "<command-name>/status</command-name>"}}) + "\n"
+    back = json.dumps({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "a", "content": "x"}]}}) + "\n"
+    three = d / "v"
+    three.mkdir()
+    (three / "s-a.jsonl").write_text(H + say + slash + act + H + back + act + H + say, encoding="utf-8")
+    out = subprocess.run([sys.executable, str(HERE / "gate-health.py"), "--dir", str(three), "--no-cache", "--root", str(sroot), "--all"],
+                         capture_output=True, text=True, encoding="utf-8", env=env).stdout
+    ok("Stop check IDLE | 3 turn ends held in 1 session(s), at most 3 in one, 2 answered with text only" in out,
+       "a hold followed by a local slash command was answered with text only, a tool result ends no answer", out)
+    two = d / "u"
+    two.mkdir()
+    (two / "s-a.jsonl").write_text(H + say + act + H + say + nxt + act + H + H + act + H + say, encoding="utf-8")
+    out = subprocess.run([sys.executable, str(HERE / "gate-health.py"), "--dir", str(two), "--no-cache", "--root", str(sroot), "--all"],
+                         capture_output=True, text=True, encoding="utf-8", env=env).stdout
+    ok("Stop check IDLE | 5 turn ends held in 1 session(s), at most 5 in one, 3 answered with text only" in out,
+       "holds are split by what followed: two led to a tool call; a prompt, another hold and the end of the file came before "
+       "one in the other three", out)
+
+    # reviews of agent-brain 1266: what is no part of the conversation ends no answer, an odd record stops no report
+    compact = json.dumps({"type": "user", "isCompactSummary": True, "message": {"role": "user", "content": "This session is being continued"}}) + "\n"
+    side = json.dumps({"type": "user", "isSidechain": True, "message": {"role": "user", "content": "a sub-agent's brief"}}) + "\n"
+    cut = json.dumps({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "[Request interrupted by user]"}]}}) + "\n"
+    odd = "".join(json.dumps(r) + "\n" for r in (
+        {"type": "assistant", "message": "\"user\" as a string"}, {"type": "assistant", "message": {"content": 7, "role": "user"}}, ["user"]))
+    odd = odd.replace('["user"]', '["x", "user"]')
+    four = d / "w"
+    four.mkdir()
+    (four / "s-a.jsonl").write_text(H + say + compact + act + H + side + act + H + cut + nxt + H + odd + act, encoding="utf-8")
+    r = subprocess.run([sys.executable, str(HERE / "gate-health.py"), "--dir", str(four), "--no-cache", "--root", str(sroot), "--all"],
+                       capture_output=True, text=True, encoding="utf-8", env=env)
+    ok("Stop check IDLE | 4 turn ends held in 1 session(s), at most 4 in one, 0 answered with text only" in r.stdout,
+       "a compaction summary, a sub-agent's record, an interrupt and records of an odd shape are no answer with text only", r.stdout + r.stderr)
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("gate_health", HERE / "gate-health.py")
+    gh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gh)
+    recs = [json.loads(x) for x in (compact, nxt, act, back, slash, hold(DISP, "x"), '{"message": {}}', '{"type": "api-request-blob"}')]
+    js = subprocess.run(["node", "-e", "const t=require(process.argv[1]);process.stdout.write(JSON.stringify(JSON.parse("
+                         "require('fs').readFileSync(0,'utf8')).map(t.isTranscriptRecord)))",
+                         str(HERE.parent / "helpers" / "turn-kind.cjs")], input=json.dumps(recs), capture_output=True, text=True, encoding="utf-8")
+    ok(js.stdout and json.loads(js.stdout) == [gh.in_conversation(x) for x in recs],
+       "parity: turn-kind.cjs calls the same records conversation", js.stdout + js.stderr)
+    ok(not gh.in_conversation(json.loads(side)), "a sub-agent's record is left out here, turn-kind.cjs does not look at it")
 
 # --- audit-audit 2026-12-14 (AA-9): a marker pass was looked for in the next 8 calls only; a marker re-issue that ANOTHER
 # gate held again and again fell out of that window (measured 2026-12-13: PR-OVERLAP 27 of 27 passed by its marker,

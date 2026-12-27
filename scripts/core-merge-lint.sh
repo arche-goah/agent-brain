@@ -18,7 +18,8 @@
 # The repo is the origin of the core checkout this script lives in (in a brain: its core/ submodule);
 # CORE_LINT_REPO=<owner/name> overrides. Clone cache: CORE_MERGE_LINT_CLONE (default
 # ~/.cache/agent-brain/core-merge-lint). Leak watch list: <brain>/.claude/rules/leak-names.json.
-# Run it detached (Working Rule #13); exit 0 = green and stamped, 1 = red, 2 = could not run.
+# Run it detached (Working Rule #13); exit 0 = green and stamped, 1 = red, 2 = could not run - also when a lint step
+# could not run on this machine (a tool not installed): the verdict line then says NOT CHECKED, never RED, no stamp.
 #
 # One tree per run (2026-12-15, measured on the macOS instance): every run used to check out its merged state in the
 # ONE shared clone (`checkout --force` + `clean`, no lock). Runs started side by side swapped each other's tree
@@ -51,6 +52,18 @@ if [ ! -d "$CLONE/.git" ]; then
   [ -d "$CLONE/.git" ] || exit 2
 fi
 G() { git -C "$CLONE" -c gc.auto=0 -c maintenance.auto=false "$@"; }   # no auto gc under a parallel run's objects
+# Two runs at once: fetch and worktree add read every other run's worktree entry and give up on one that is just being
+# written ("failed to read .git/worktrees/<other>/commondir: Success", CI 2026-12-23). It is whole a moment later, so
+# that one message is tried again, three tries in all; git's reason stays in $gerr. LC_ALL=C: the message is matched.
+G_retry() {
+  local try
+  for try in 1 2 3; do
+    gerr="$(LC_ALL=C G "$@" 2>&1)" && return 0
+    gerr="${gerr:-git gave no reason}"
+    case "$gerr" in *"failed to read "*commondir*) [ "$try" = 3 ] || sleep 1 ;; *) return 1 ;; esac
+  done
+  return 1
+}
 # ... and none from a git call this script does not make itself (a run's worktree, a hand call into the store): the
 # store's own config says it once (review of #1091: the -c flags reached only G's calls)
 [ "$(git -C "$CLONE" config --get gc.auto)" = 0 ] || git -C "$CLONE" config gc.auto 0
@@ -79,7 +92,8 @@ IFS="|" read -r branch base < <(gh pr view "$PR" -R "$REPO" --json headRefName,i
 base="${base:-main}"   # an unreadable base keeps the old reading: main
 src="${branch:+refs/heads/$branch}"; src="${src:-pull/$PR/head}"
 # Into the run's own refs: two runs never take one ref lock. FETCH_HEAD is one file for all runs - not written.
-G fetch --quiet --no-write-fetch-head origin "+refs/heads/$base:refs/merge-lint/$RUN/base" "+$src:refs/merge-lint/$RUN/head" || exit 2
+G_retry fetch --quiet --no-write-fetch-head origin "+refs/heads/$base:refs/merge-lint/$RUN/base" "+$src:refs/merge-lint/$RUN/head" \
+  || { echo "core-merge-lint: PR #$PR - nothing fetched: $gerr" >&2; exit 2; }
 head="$(G rev-parse "refs/merge-lint/$RUN/head")"
 basesha="$(G rev-parse "refs/merge-lint/$RUN/base")"
 # ci-lint-local.sh reads origin/main (its PR-view stand-ins); a lost race on this one shared ref only skips the update.
@@ -92,8 +106,8 @@ if G merge-base --is-ancestor "$basesha" "$head"; then
   exit 0
 fi
 # git's own reason is kept: a bare exit 2 said nothing about a locked index, a full disk or a stale path (review of #1091)
-if ! wterr="$(G worktree add --quiet --detach "$WT" "$head" 2>&1)"; then
-  echo "core-merge-lint: PR #$PR - no worktree for head ${head:0:7}: ${wterr:-git gave no reason}" >&2; exit 2
+if ! G_retry worktree add --quiet --detach "$WT" "$head"; then
+  echo "core-merge-lint: PR #$PR - no worktree for head ${head:0:7}: $gerr" >&2; exit 2
 fi
 busy_tree_mark "$WT" "core-merge-lint PR #$PR"   # the mark sits in this worktree's own git dir: it names this tree
 # The merged state's leak scan with the brain's watch list (2026-11-04: a local scan without the list said 0
@@ -104,7 +118,7 @@ if ! git -C "$WT" -c gc.auto=0 -c maintenance.auto=false -c user.email=lint@loca
     merge --quiet --no-edit "$basesha" >/dev/null 2>&1; then
   echo "core-merge-lint: PR #$PR head ${head:0:7} does not merge cleanly with $base ${basesha:0:7}"; exit 1
 fi
-out="$(bash "$WT/scripts/ci-lint-local.sh" 2>&1)"; rc=$?
+out="$(bash "$WT/scripts/ci-lint-local.sh" 2>&1)"; rc=$?; lint_rc=$rc
 summary="$(printf '%s\n' "$out" | grep -a 'ci-lint-local:' | tail -1)"
 
 # The neighbours' fixtures on the merged state: ci-lint-local runs the lint jobs only; the fixtures live in the
@@ -136,6 +150,20 @@ if [ "$rc" -eq 0 ]; then
   echo "core-merge-lint: GREEN PR #$PR head ${head:0:7} + $base ${basesha:0:7} — $summary"
   exit 0
 fi
-printf '%s\n' "$out" | grep -aE '^ *FAIL|ci-lint-local:'
+printf '%s\n' "$out" | grep -aE '^ *FAIL|^ *NOT CHECKED|ci-lint-local:'
+# A step that could not run on this machine is no red: nothing in the PR is to fix, the machine lacks a tool. Measured
+# 2026-12-23 on a Windows machine without shellcheck: 16 steps passed, the verdict said RED, and the one line naming
+# the tool was not printed (another machine recorded on 2026-12-09 that core-push-lint.sh could not turn green there
+# until shellcheck was installed). What counts as "not checked" is read in ONE place, lint_not_checked() in
+# reader-fixtures.sh, for this script and core-push-lint.sh: never with a FAIL line in the output, and the lint's exit 2
+# only with its own line about an unread step list. A failed fixture above has set rc to 1.
+if why="$(lint_not_checked "$rc" "$out")"; then
+  [ "$rc" -eq 2 ] && lint_tail "$out"
+  echo "core-merge-lint: NOT CHECKED PR #$PR head ${head:0:7} + $base ${basesha:0:7} - no stamp: $why"
+  exit 2
+fi
+# A red of the lint without a FAIL line: the lint script itself broke (bash ends with 2 on a syntax error) - show its
+# last lines, or the red has no visible cause.
+case "$lint_rc" in 0|3) ;; *) printf '%s\n' "$out" | grep -aqE '^ *FAIL' || lint_tail "$out" ;; esac
 echo "core-merge-lint: RED PR #$PR head ${head:0:7} + $base ${basesha:0:7}"
 exit 1

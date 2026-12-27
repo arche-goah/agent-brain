@@ -108,11 +108,12 @@ import json, os, sys
 try:
     with open(os.path.join(sys.argv[1], "plugins", "installed_plugins.json"), encoding="utf-8") as f:
         d = json.load(f)
-    e = (d.get("plugins") or {}).get(sys.argv[2]) or []
-    print(e[0].get("version", "") if e else "")
+    sys.path.insert(0, sys.argv[4])
+    from plugin_records import own_record
+    print((own_record((d.get("plugins") or {}).get(sys.argv[2]), sys.argv[3]) or {}).get("version", ""))
 except Exception:
     print("")
-' "$CFG" "$1" | tr -d '\r'
+' "$CFG" "$1" "$BRAIN" "$SELF" | tr -d '\r'
 }
 
 recorded_sha() { # $1 = plugin id -> one "scope sha" line PER install record.

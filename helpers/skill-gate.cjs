@@ -56,6 +56,7 @@ const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const os = require('os');
 const path = require('path');
+const { same } = require('./same-path.cjs');
 const { isShell } = require('./shell-tools.cjs');   // Bash AND PowerShell, one list
 
 const ROOT = process.env.CLAUDE_PROJECT_DIR || process.cwd();
@@ -85,10 +86,6 @@ function log(line) {
 }
 function readJson(p) { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch (_) { return null; } }
 function rx(s) { try { return s ? new RegExp(String(s), 'i') : null; } catch (_) { log(`BAD-REGEX ${s}`); return null; } }
-function same(a, b) {
-  const r = (p) => path.resolve(String(p));
-  return process.platform === 'win32' ? r(a).toLowerCase() === r(b).toLowerCase() : r(a) === r(b);
-}
 
 /** The two metadata keys, read from the frontmatter without a YAML library. */
 function declared(text) {
@@ -144,9 +141,8 @@ function skillFiles() {
   const installed = (readJson(path.join(HOME, '.claude', 'plugins', 'installed_plugins.json')) || {}).plugins || {};
   for (const [id, entries] of Object.entries(installed)) {
     if (on[id] !== true) continue;
-    const hit = (entries || []).find((e) => e && e.installPath &&
-      (e.scope === 'user' || (e.projectPath && same(e.projectPath, ROOT))));
-    if (hit) scan(path.join(hit.installPath, 'skills'), id.split('@')[0] + ':');
+    const hit = require('./plugin-records.cjs').ownRecord(entries, ROOT);
+    if (hit && hit.installPath) scan(path.join(hit.installPath, 'skills'), id.split('@')[0] + ':');
   }
   return out;
 }

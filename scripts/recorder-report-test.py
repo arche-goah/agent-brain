@@ -201,13 +201,23 @@ with tempfile.TemporaryDirectory() as td:
          "decided": dict(dec, until="2026-12-10")},
         {"label": "NODATE", "marker": "NODATE-GATE", "cmd": "core/helpers/n.cjs", "mode": "record",
          "decided": {"on": "2026-12-04", "state": "keep recording"}},
+        {"label": "BLIND", "marker": "BLIND-GATE", "cmd": "core/helpers/b.cjs", "mode": "record", "decided": dec},
+        {"label": "BLINDLAPSED", "marker": "BLINDLAPSED-GATE", "cmd": "core/helpers/c.cjs", "mode": "record",
+         "decided": dict(dec, until="2026-12-10")},
     ]}), encoding="utf-8")
     st = root / ".claude-state"
     for m in ("kept-gate", "lapsed-gate", "nodate-gate"):
         (st / f"{m}.jsonl").write_text(jl([{"at": "2026-12-14T10:00:00Z", "session": "a", "would_block": True}]),
                                        encoding="utf-8")
+    for m in ("blind-gate", "blindlapsed-gate"):   # entries without a would_block field
+        (st / f"{m}.jsonl").write_text(jl([{"at": "2026-12-14T10:00:00Z", "session": "a"}]), encoding="utf-8")
     out = subprocess.run([sys.executable, str(REPORT), "--root", str(root), "--days", "14", "--today", "2026-12-15"],
                          capture_output=True, text=True, encoding="utf-8").stdout
+    ok("a decision on record quiets a log without would_block too, and the line still says it cannot count",
+       not line_in(out, "BLIND:").startswith("!!") and "NOT countable" in line_in(out, "BLIND:")
+       and "next look 2026-12-31" in line_in(out, "BLIND:"), line_in(out, "BLIND:"))
+    ok("past its date it is due again", line_in(out, "BLINDLAPSED:").startswith("!! ")
+       and "expired 2026-12-10" in line_in(out, "BLINDLAPSED:"), line_in(out, "BLINDLAPSED:"))
     ok("a decision on record before its date: plain line, named, nothing due",
        not line_in(out, "KEPT:").startswith("!!") and "decided 2026-12-04: keep recording, next look 2026-12-31"
        in line_in(out, "KEPT:"), line_in(out, "KEPT:"))
@@ -216,9 +226,35 @@ with tempfile.TemporaryDirectory() as td:
        line_in(out, "LAPSED:"))
     ok("a decision without a date counts as none", line_in(out, "NODATE:").startswith("!! ")
        and "decide: block" in line_in(out, "NODATE:"), line_in(out, "NODATE:"))
-    ok("summary counts the lapsed and the undated one", "3 recorder(s), 2 with a decision due" in out, out)
+    # an `until` that is no YYYY-MM-DD date is no decision, and is said (review of #1258)
+    cfg = root / ".claude/rules/stop-checks.json"
+    good = cfg.read_text(encoding="utf-8")
+    for odd in ("31.12.2026", "2026/12/31", 20271231, "2026-12-31T10:00", "2026-13-45"):
+        cfg.write_text(json.dumps({"checks": [
+            {"label": lab, "marker": f"{lab}-GATE", "cmd": f"core/helpers/{lab[0].lower()}.cjs", "mode": "record",
+             "decided": dict(dec, until=odd)} for lab in ("KEPT", "BLIND")]}), encoding="utf-8")
+        res = subprocess.run([sys.executable, str(REPORT), "--root", str(root), "--days", "14", "--today", "2026-12-15"],
+                             capture_output=True, text=True, encoding="utf-8")
+        ok(f"until {odd!r} is no decision: both logs are due and the odd date is named",
+           res.returncode == 0 and "2 with a decision due" in res.stdout and res.stdout.count("no date as YYYY-MM-DD") == 2,
+           res.stdout + res.stderr)
+    cfg.write_text(json.dumps({"checks": [{"label": "KEPT", "marker": "KEPT-GATE", "cmd": "core/helpers/k.cjs", "mode": "record",
+                                           "decided": {k: v for k, v in dec.items() if k != "on"}}]}), encoding="utf-8")
+    res = subprocess.run([sys.executable, str(REPORT), "--root", str(root), "--days", "14", "--today", "2026-12-15"],
+                         capture_output=True, text=True, encoding="utf-8")
+    ok("a real until without `on` is named for what is missing, not as an odd date",
+       "not when it was taken" in res.stdout and "no date as" not in res.stdout, res.stdout + res.stderr)
+    for bad_on, says in (("yesterday", "no day"), ("2027-01-01", "a day after that")):
+        cfg.write_text(json.dumps({"checks": [{"label": "KEPT", "marker": "KEPT-GATE", "cmd": "core/helpers/k.cjs",
+                                               "mode": "record", "decided": dict(dec, on=bad_on)}]}), encoding="utf-8")
+        res = subprocess.run([sys.executable, str(REPORT), "--root", str(root), "--days", "14", "--today", "2026-12-15"],
+                             capture_output=True, text=True, encoding="utf-8")
+        ok(f"`on` {bad_on!r} is no decision, and the line says why",
+           says in res.stdout and "1 with a decision due" in res.stdout, res.stdout + res.stderr)
+    cfg.write_text(good, encoding="utf-8")
+    ok("summary counts the lapsed and the undated one", "5 recorder(s), 3 with a decision due" in out, out)
 
 if fails:
     print(f"recorder-report-test: {len(fails)} FAILURE(S)")
     sys.exit(1)
-print("recorder-report-test: all 22 fixtures passed")
+print("recorder-report-test: all 30 fixtures passed")

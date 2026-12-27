@@ -23,11 +23,12 @@ DESIGN="fields checked at write time, one reader shared by three gates"
 COST="one node call per post, nothing at session start"
 GAPS="fed two blocks, an author block and an old head: all unread"
 # w [extra env as VAR=value ...] -- <writer args>: runs the writer dry; prints its stdout and stderr, rc in $T/rc
+# (--head $H comes first, so a case that gives its own --head wins: argparse keeps the last one)
 w() {
   local env=()   # bash 3.2 (macOS) with set -u: an empty array is expanded through ${env[@]+...}
   while [ "$1" != -- ]; do env+=("$1"); shift; done; shift
-  env SHARED_MEMORY_SELF=win REVIEW_POST_DRY=1 REVIEW_POST_HEAD=$H REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa ${env[@]+"${env[@]}"} \
-    "$PY" "$(native "$WRITER")" o/r 5 "$@" 2>&1; echo $? > "$T/rc"
+  env SHARED_MEMORY_SELF=win REVIEW_POST_DRY=1 REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa ${env[@]+"${env[@]}"} \
+    "$PY" "$(native "$WRITER")" o/r 5 --head $H "$@" 2>&1; echo $? > "$T/rc"
 }
 refuses() { # $1 label, $2 expected text in the refusal, then w's arguments
   local label="$1" want="$2" out; shift 2
@@ -61,7 +62,8 @@ refuses "a finding neither blocking nor non-blocking" "write blocking or non-blo
 refuses "an approve with a blocking finding" "approve with 1 blocking finding" -- "${C[@]}" --finding "PR author" blocking "the reader misses the CRLF form"
 refuses "a member line with a reason under 10 characters" "under 10 characters" -- --kind release --verdict approve --model claude-opus-5-5 --fit "$FIT" --design "$DESIGN" --cost "$COST" --gaps "$GAPS" --member 7 approve "ok" --details-file "$DET"
 refuses "a release review without member lines" "needs one --member" -- --kind release --verdict approve --model claude-opus-5-5 --fit "$FIT" --design "$DESIGN" --cost "$COST" --gaps "$GAPS" --details-file "$DET"
-refuses "a verdict without a full head" "no full head sha" REVIEW_POST_HEAD=abc1234 -- "${C[@]}"
+refuses "a verdict without a full head" "no full head sha" -- "${C[@]}" --head abc1234
+refuses "a --head that is no sha" "is no sha" -- "${C[@]}" --head HEAD
 refuses "a post without an instance key" "no instance key" SHARED_MEMORY_SELF= -- "${C[@]}"
 refuses "a content review of the poster's own PR" "your own instance key" REVIEW_POST_AUTHOR_KEY=$OWN -- "${C[@]}"
 refuses "an OS-only post on another instance's PR" "--kind content+os" -- --kind os --os Windows --verdict approve --model claude-opus-5-5 --details-file "$DET"
@@ -89,24 +91,75 @@ key=$(printf '%s' "$out" | node "$(native "$ROOT/helpers/os-review.cjs")" macOS 
 
 # --- not dry: the body goes to a file next to the details, the post line is printed, the script never posts
 rm -f "$T/details.review.md"
-out=$(env SHARED_MEMORY_SELF=win REVIEW_POST_HEAD=$H REVIEW_POST_LIVE_HEAD=$H REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" "$(native "$WRITER")" o/r 5 "${C[@]}" 2>&1); rc=$?
+out=$(env SHARED_MEMORY_SELF=win REVIEW_POST_LIVE_HEAD=$H REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" "$(native "$WRITER")" o/r 5 --head $H "${C[@]}" 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -s "$T/details.review.md" ] && ok "writes the body next to the details" || bad "no body file rc=$rc ${out:0:200}"
 case "$out" in *"gh pr comment 5 -R o/r --body-file "*"details.review.md"*) ok "prints the post line";; *) bad "post line: $out";; esac
 crlf=$(od -c "$T/details.review.md" | grep -ac '\\r')
 [ "$crlf" = 0 ] && ok "the body is written with LF only (Windows: no CRLF)" || bad "CR in the body"
-out=$(env SHARED_MEMORY_SELF=win REVIEW_POST_HEAD=$H REVIEW_POST_LIVE_HEAD=fedcba9876543210fedcba9876543210fedcba98 REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" "$(native "$WRITER")" o/r 5 "${C[@]}" 2>&1); rc=$?
-[ "$rc" = 2 ] && case "$out" in *"is not the head of"*) true;; *) false;; esac && ok "a given head that is not the PR's is refused" || bad "wrong head: rc=$rc ${out:0:200}"
+# --- the head is the one the reviewer READ (2026-12-22: 3 of 72 reviews named a head nobody had read - the writer took
+# the PR's head of the moment, and a merge of the base had landed between the read and the post)
+NEW=fedcba9876543210fedcba9876543210fedcba98
+rm -f "$T/details.review.md"
+out=$(env SHARED_MEMORY_SELF=win REVIEW_POST_LIVE_HEAD=$NEW REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" "$(native "$WRITER")" o/r 5 --head $H "${C[@]}" 2>&1); rc=$?
+[ "$rc" = 2 ] && [ ! -e "$T/details.review.md" ] && case "$out" in *"is not the head of"*) true;; *) false;; esac && ok "a PR that moved after it was read is refused, nothing written" || bad "moved PR: rc=$rc ${out:0:200}"
+case "$out" in *"compare/$H...$NEW"*"compare/$NEW...$H"*) ok "  ... and the refusal names the command that shows what came in, and the one for a branch moved back";; *) bad "  ... no delta commands: ${out:0:400}";; esac
+out=$(env SHARED_MEMORY_SELF=win REVIEW_POST_HEAD=$H REVIEW_POST_LIVE_HEAD=$H REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" "$(native "$WRITER")" o/r 5 "${C[@]}" 2>&1); rc=$?
+[ "$rc" = 2 ] && [ ! -e "$T/details.review.md" ] && case "$out" in *"--head"*"is no sha"*) true;; *) false;; esac && ok "without --head nothing is written: the PR's head of the moment is never taken" || bad "no --head: rc=$rc ${out:0:200}"
+case "$out" in *headRefOid*|*"gh pr view"*) bad "the refusal hands out a command for the PR's head of the moment: ${out:0:300}";; *) ok "  ... and the refusal gives no command whose answer could be pasted as the head";; esac
+out=$(env SHARED_MEMORY_SELF=win REVIEW_POST_LIVE_HEAD=$H REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" "$(native "$WRITER")" o/r 5 --kind content --verdict approve --model gpt-9 --details-file "$DET" 2>&1)
+case "$out" in *"names no family"*"is no sha"*|*"is no sha"*"names no family"*) ok "a missing --head is named together with the other errors, not after them";; *) bad "missing head with another error: ${out:0:300}";; esac
+# gh gives no answer: the head is unreadable. Never the pull ref instead - it can stand a push behind the branch, and a
+# correct --head would be refused as moved (review of #1212). PATH: a gh that fails, python, node, the base tools - no
+# network (Windows starts no script named gh, so the real one must not be on PATH either).
+mkdir -p "$T/bin"; printf '#!/bin/sh\nexit 1\n' > "$T/bin/gh"; chmod +x "$T/bin/gh"
+out=$(env PATH="$T/bin:$(dirname "$(command -v "$PY")"):$(dirname "$(command -v node)"):/usr/bin:/bin" SHARED_MEMORY_SELF=win REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" "$(native "$WRITER")" o/r 5 --head $H "${C[@]}" 2>&1); rc=$?
+[ "$rc" = 2 ] && [ ! -e "$T/details.review.md" ] && case "$out" in *"is unreadable"*) true;; *) false;; esac && ok "gh without an answer: the head is unreadable, nothing written, the PR is not called moved" || bad "gh without an answer: rc=$rc ${out:0:300}"
+out=$(env SHARED_MEMORY_SELF=win REVIEW_POST_LIVE_HEAD=$H REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" "$(native "$WRITER")" o/r 5 --head ${H:0:7} "${C[@]}" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(grep -ac "^Verdict: approve at $H\$" "$T/details.review.md")" = 1 ] && ok "a short --head that is the PR's head is written in full" || bad "short head: rc=$rc ${out:0:200}"
 # --- --answers: a named request is resolved in the shared memory and its closing reply line is printed
 mkdir -p "$T/sm/core"; printf -- '---\nmetadata:\n  von: other-mac\n  status: open\n---\nplease review\n' > "$T/sm/core/request-review-5.md"
-out=$(env SHARED_MEMORY_REPO="$(native "$T/sm")" SHARED_MEMORY_SELF=win REVIEW_POST_HEAD=$H REVIEW_POST_LIVE_HEAD=$H REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" "$(native "$WRITER")" o/r 5 "${C[@]}" --answers request-review-5 2>&1); rc=$?
+out=$(env SHARED_MEMORY_REPO="$(native "$T/sm")" SHARED_MEMORY_SELF=win REVIEW_POST_LIVE_HEAD=$H REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" "$(native "$WRITER")" o/r 5 --head $H "${C[@]}" --answers request-review-5 2>&1); rc=$?
 case "$out" in *"shared-memory-post.py reply --area core --to other-mac "*"--answers request-review-5 --status answered"*) [ "$rc" = 0 ] && ok "--answers prints the reply that closes the request, to its author in its area" || bad "answers rc=$rc";; *) bad "answers line: ${out:0:400}";; esac
-out=$(env SHARED_MEMORY_REPO="$(native "$T/sm")" SHARED_MEMORY_SELF=win REVIEW_POST_HEAD=$H REVIEW_POST_LIVE_HEAD=$H REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" "$(native "$WRITER")" o/r 5 "${C[@]}" 2>&1)
+out=$(env SHARED_MEMORY_REPO="$(native "$T/sm")" SHARED_MEMORY_SELF=win REVIEW_POST_LIVE_HEAD=$H REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" "$(native "$WRITER")" o/r 5 --head $H "${C[@]}" 2>&1)
 case "$out" in *"shared-memory-post.py"*) bad "a review without --answers prints a closing line";; *) ok "  ... and without --answers no closing line";; esac
 refuses "--answers naming no request in the shared memory" "no such request" SHARED_MEMORY_REPO="$(native "$T/sm")" -- "${C[@]}" --answers request-nowhere
 refuses "--answers with a glob character" "not a file stem" SHARED_MEMORY_REPO="$(native "$T/sm")" -- "${C[@]}" --answers 'request-*'
 refuses "--answers with a path" "not a file stem" SHARED_MEMORY_REPO="$(native "$T/sm")" -- "${C[@]}" --answers ../core/request-review-5
 printf -- '---\nmetadata:\n  status: open\n---\nno author\n' > "$T/sm/core/request-anon.md"
 refuses "--answers naming a request without von:" "names no \`von:\`" SHARED_MEMORY_REPO="$(native "$T/sm")" -- "${C[@]}" --answers request-anon
+
+# --- --texts-file: the texts come from a file, so none of them stands on the command line (2026-12-23, OS-27: Windows
+# refused to start the writer over a finding that quoted the commands a gate had been probed with)
+N=(--kind content --verdict changes-requested --model claude-opus-5-5 --details-file "$DET")
+FINDS='"findings": [{"builder": "PR author", "blocking": true, "what": "the reader misses the CRLF form"}, {"builder": "the Windows instance", "blocking": false, "what": "a note on the wording"}]'
+LABS="\"fit\": \"$FIT\", \"design\": \"$DESIGN\", \"cost\": \"$COST\", \"gaps\": \"$GAPS\""
+# The JSON goes through a variable: bash 3.2 (stock macOS) expands the braces of "$(tx x "{a, b}")" into several words,
+# and six cases here were red on every Mac (2026-12-23).
+tx() { printf '%s\n' "$2" > "$T/$1.json"; native "$T/$1.json"; }   # tx <name> <json>: writes it, prints its native path
+by_flags=$(w -- "${N[@]}" --fit "$FIT" --design "$DESIGN" --cost "$COST" --gaps "$GAPS" --finding "PR author" blocking "the reader misses the CRLF form" --finding "the Windows instance" non-blocking "a note on the wording")
+printf '\357\273\277{%s, %s}\r\n' "$LABS" "$FINDS" > "$T/texts.json"   # as Windows PowerShell 5.1 writes it: byte order mark, CRLF
+by_file=$(w -- "${N[@]}" --texts-file "$(native "$T/texts.json")")
+[ "$(cat "$T/rc")" = 0 ] && [ -n "$by_file" ] && [ "$by_file" = "$by_flags" ] && ok "--texts-file writes the body the flags write, byte for byte" || bad "texts file: rc=$(cat "$T/rc") ${by_file:0:300}"
+back=$(printf '%s' "$by_file" | node "$(native "$RB")" parse)
+case "$back" in *'"verdict":"changes-requested"'*'"findings":1'*) ok "  ... and its one blocking finding of two is counted in the block";; *) bad "  ... texts file parse back: $back";; esac
+J="{$LABS, \"members\": [{\"n\": 7, \"verdict\": \"approve\", \"reason\": \"the late fix keeps reader and writer in one place\"}]}"
+out=$(w -- --kind release --verdict approve --model claude-opus-5-5 --details-file "$DET" --texts-file "$(tx members "$J")")
+case "$(printf '%s' "$out" | node "$(native "$RB")" parse)" in *'"kind":"release"'*'"members":{"7":"a"}'*) ok "  ... and a release review takes its member lines from the file";; *) bad "  ... members from the file: ${out:0:300}";; esac
+refuses "the file beside a text flag" "in ONE place" -- "${N[@]}" --texts-file "$(native "$T/texts.json")" --gaps "$GAPS"
+refuses "an approve over a blocking finding that stands in the file" "approve with 1 blocking finding" -- --kind content --verdict approve --model claude-opus-5-5 --details-file "$DET" --texts-file "$(native "$T/texts.json")"
+J="{$LABS, \"finding\": []}"
+refuses "a misspelt key, which would drop every finding" "unknown key(s) finding" -- "${N[@]}" --texts-file "$(tx typo "$J")"
+J="{$LABS, \"findings\": [{\"builder\": \"PR author\", \"what\": \"the reader misses the CRLF form\"}]}"
+refuses "a finding without its blocking field" "findings entry 1 is not an object of exactly" -- "${N[@]}" --texts-file "$(tx noblock "$J")"
+J="{$LABS, \"findings\": [{\"builder\": \"PR author\", \"blocking\": \"false\", \"what\": \"the reader misses the CRLF form\"}]}"
+refuses "a blocking field that is a word, not true or false" "findings entry 1 is not an object of exactly" -- "${N[@]}" --texts-file "$(tx word "$J")"
+J="{$LABS, \"findings\": \"none\"}"
+refuses "findings that are no list" "findings entry 1 is not an object of exactly" -- "${N[@]}" --texts-file "$(tx nolist "$J")"
+J="{\"fit\": \"$FIT\", \"design\": \"$DESIGN\", \"cost\": 0, \"gaps\": \"$GAPS\"}"
+refuses "a label that is no text" "'cost' is not a text" -- "${N[@]}" --texts-file "$(tx num "$J")"
+J="{$LABS,"
+refuses "a texts file that is no JSON" "cannot be read as JSON" -- "${N[@]}" --texts-file "$(tx broken "$J")"
+refuses "a texts file that is not there" "is missing or holds no JSON object" -- "${N[@]}" --texts-file "$(native "$T/nowhere.json")"
 
 grep -anE '^[^#]*["'"'"']gh["'"'"'],\s*["'"'"']pr["'"'"'],\s*["'"'"']comment' "$WRITER" >/dev/null \
   && bad "the writer itself calls gh pr comment" || ok "the writer never posts (no gh pr comment call)"

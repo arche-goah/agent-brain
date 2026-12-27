@@ -26,6 +26,7 @@
  * Readers: watch-gate.cjs, question-gate.cjs and open-items-gate.cjs (an own open item listed as
  * an open end is named in the close report). autonomous-idle-gate.cjs and decision-presentation-gate.cjs
  * read only whether a valid stamp exists (a closed session continues nothing, and asks no mode question).
+ * close-loss-gate.cjs asks `closeRan`: did a close run in this session at all, in whichever turn.
  * Fixtures: scripts/test-watch-gate.sh, scripts/test-question-gate.sh, scripts/test-open-items-gate.sh.
  */
 const fs = require('fs');
@@ -65,6 +66,23 @@ function closeOpenEnds(root, { sessionId, since, calls }) {
   return out;
 }
 
+/**
+ * True when a close ran in this session: its own stamp, else the shared one when it names this session - or names none
+ * and was written since the session began (`since`, ISO). The skill side has no guaranteed session id
+ * (session-closing.sh header; measured 2026-12-22 on the Windows instance: CLAUDE_SESSION_ID unset in the tool's
+ * shell), so such a close leaves only the shared stamp with an empty first line.
+ */
+function closeRan(root, sessionId, since) {
+  const dir = path.join(root, '.claude-state');
+  if (sessionId && fs.existsSync(path.join(dir, `session-close.${sessionId}.stamp`))) return true;
+  const shared = path.join(dir, 'session-close.stamp');
+  let sid; let written;
+  try { sid = fs.readFileSync(shared, 'utf8').split(/\r?\n/)[0].trim(); written = fs.statSync(shared).mtimeMs; } catch (e) { return false; }  // CHECK-OK: no stamp = no close proven, the gate holds
+  if (sid) return sid === sessionId;
+  const t = Date.parse(since || '');
+  return !Number.isNaN(t) && written >= t - MTIME_SLACK_MS;
+}
+
 /** One open-end line names every needle (strings, case-insensitive; a PR number as `#n`). */
 function listed(ends, needles) {
   const want = needles.filter((n) => n !== '' && n != null).map((n) => (typeof n === 'number'
@@ -73,4 +91,4 @@ function listed(ends, needles) {
   return ends.some((l) => want.every((w) => (w instanceof RegExp ? w.test(l) : l.includes(w))));
 }
 
-module.exports = { closeOpenEnds, listed, PRE_COMMIT };
+module.exports = { closeOpenEnds, closeRan, listed, PRE_COMMIT };

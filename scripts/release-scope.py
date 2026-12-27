@@ -147,8 +147,8 @@ def instance_key(root):
     if not sid:
         for name in ("settings.local.json", "settings.json"):
             try:
-                env = json.loads((Path(root) / ".claude" / name).read_text(encoding="utf-8")).get("env") or {}
-            except (OSError, ValueError, AttributeError):
+                env = json_file.load(Path(root) / ".claude" / name, {}, notes=[]).get("env") or {}
+            except AttributeError:
                 continue
             if env.get("SHARED_MEMORY_SELF"):
                 sid = self_id({"SHARED_MEMORY_SELF": str(env["SHARED_MEMORY_SELF"])})

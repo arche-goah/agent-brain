@@ -76,6 +76,8 @@ probe "edit of the ask patterns in an autonomous run" Edit '{"file_path":".claud
 probe "write of the on/off words in an autonomous run" Write '{"file_path":".claude/rules/autonomous-patterns.json"}' "$AUTO" block
 probe "edit of the record-mode switch in an autonomous run" Edit '{"file_path":".claude/rules/gate-modes.json"}' "$AUTO" block
 probe "edit of the record-mode switch in the conversation" Edit '{"file_path":".claude/rules/gate-modes.json"}' "$INTER" allow
+probe "edit of the areas a session switches off, in an autonomous run" Edit '{"file_path":".claude/rules/session-kinds.json"}' "$AUTO" block
+probe "edit of the areas a session switches off, in the conversation" Edit '{"file_path":".claude/rules/session-kinds.json"}' "$INTER" allow
 probe "edit of the ask patterns in the conversation" Edit '{"file_path":".claude/rules/open-items.json"}' "$INTER" allow
 probe "edit of another rules file in an autonomous run" Edit '{"file_path":".claude/rules/ledgers.json"}' "$AUTO" allow
 probe "a status question mid-run keeps the mode: no question tool" AskUserQuestion '{"questions":[]}' "$STAT" block

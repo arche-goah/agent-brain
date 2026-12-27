@@ -42,6 +42,8 @@ concurrency:
   group: ci-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-full' || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+# Every job has a limit; without one GitHub lets a hanging job run 6 hours, and the full run holds its branch that long. Longest seen
+# in 36 runs up to 2026-12-26: a Windows shard 35 min, every other job at most 3. At the limit GitHub cancels the job, and a cancelled job is never green.
 jobs:
   # The big runs (portability on three OS, python-floor) run ONCE per content (operator 2026-11-02: "the big
   # runs only once"). A push to main or a tag on the merge commit of a train whose tree equals the train head
@@ -59,6 +61,7 @@ jobs:
   # this repo's train/next, and only someone with write access can start one.
   proven:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read   # gh run list: the parent's full run on train/next
@@ -163,6 +166,7 @@ jobs:
 
   leaks:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     # The watch list arrives as a secret (never in the repo); LEAK_NAMES_REQUIRED makes a
     # missing secret red instead of a silent pass. Findings are printed redacted.
     env:
@@ -195,6 +199,7 @@ jobs:
 
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -221,7 +226,8 @@ jobs:
       # baseline file may not GAIN German (a push on main has no base; the file rules hold).
       - name: english-only ratchet
         env:
-          ENGLISH_ONLY_BASE: ${{ github.base_ref && format('origin/{0}', github.base_ref) || github.event.merge_group.base_sha || '' }}
+          # HEAD^1 is the base only on the merge commit actions/checkout takes by itself: a job with its own `ref:` needs another one
+          ENGLISH_ONLY_BASE: ${{ github.base_ref && 'HEAD^1' || github.event.merge_group.base_sha || '' }}
         run: python3 scripts/english-only.py
       # Every change declares its level (rules/working-rules.md, "Identity is written, state is
       # read"): each changelog fragment carries (level: …; higher: …; debt: …). The same check runs
@@ -321,7 +327,8 @@ jobs:
       # missing subject, a catch that allows, `|| true`, a block read from the gate name (weak-checks run 2026-11-29,
       # docs/check-design.md). Compared with the base branch baseline, which only shrinks. Only the files the event
       # changes are judged (--changed): an untouched file is the base's state, and a baseline written after a rewrite
-      # made every file of that rewrite red on every other branch (finding on PR 722, 2026-11-29). A new ref: all files.
+      # made every file of that rewrite red on every other branch (finding on PR 722, 2026-11-29). A new ref and the full
+      # run before the cut: all files.
       - name: check idioms (no new green-without-checking site)
         env:
           # the full run on train/next judges what the release PR to main will judge: the files changed since main
@@ -331,6 +338,12 @@ jobs:
             python3 scripts/check-idiom-lint.py --main-ref origin/main
           else
             python3 scripts/check-idiom-lint.py --main-ref "$BASE" --changed "$BASE"
+            # a tag push has no base and checks every file: the full run before the cut asks the same (v2.1.18 went red on
+            # its tag). Against main a raised baseline shows, against HEAD a site the release's own shrunk baseline misses
+            if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+              python3 scripts/check-idiom-lint.py --main-ref origin/main
+              python3 scripts/check-idiom-lint.py --main-ref HEAD
+            fi
           fi
 
   # The floor, not the ceiling: every other job pins 3.12, but stock macOS python3 is
@@ -344,6 +357,7 @@ jobs:
     needs: proven
     if: needs.proven.outputs.same != 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -373,6 +387,7 @@ jobs:
   # findings are text-level, not OS-level.
   shellcheck:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: shellcheck (severity error) over helpers/ and scripts/
@@ -387,6 +402,7 @@ jobs:
   dependency-review:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
@@ -401,6 +417,7 @@ jobs:
   release-tag:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -436,6 +453,7 @@ jobs:
       # still requires the macOS and Windows checks. The list comes from job `proven` (step plan).
       matrix: ${{ fromJSON(needs.proven.outputs.shards) }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -467,19 +485,23 @@ jobs:
         # a suite that ends before its cases, or runs fewer than main counts, is red although it exits 0
         # (scripts/fixture-counts.py, weak-checks run 2026-11-29). Every `--selftest` entry point runs too (shard 1).
         env:
-          COUNTS_BASE: ${{ github.base_ref && format('origin/{0}', github.base_ref) || github.event.merge_group.base_sha || 'origin/main' }}
+          # On a PR: the base this run's merge commit was made of (its first parent), not the branch tip. The tip moves on
+          # between the event and the fetch: a suite merged in that minute was "counted, but no log" (#1221, 2026-12-23).
+          # HEAD^1 is the base only on the merge commit actions/checkout takes by itself: a job with its own `ref:` needs another one
+          COUNTS_BASE: ${{ github.base_ref && 'HEAD^1' || github.event.merge_group.base_sha || 'origin/main' }}
           FIXTURE_OS: ${{ runner.os }}
           SHARD: ${{ matrix.shard }}/${{ matrix.of }}
         run: |
           PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python   # Windows: python3 can be the Store stub
           SHARD="${SHARD:-1/1}"
           TMPR="${RUNNER_TEMP:-$(mktemp -d)}"; LOG="$TMPR/fixture-logs"; SELF="$TMPR/selftest-logs"; mkdir -p "$LOG" "$SELF"
+          . scripts/reader-fixtures.sh   # fixture_one: a gate that crashes while a suite runs turns the suite red
           n=0; red=""
           one() { # $1 log dir, $2 name, then the command
             local dir="$1" name="$2" rc; shift 2
             # `&& rc=0 || rc=$?`: the step's bash runs with -e, so a bare failing command ended the whole step here
             # with its log unprinted (train #832 on windows-latest, 2026-12-06: one red suite, no output, no later suite)
-            echo "::group::$name"; "$@" > "$dir/$name.log" 2>&1 && rc=0 || rc=$?; cat "$dir/$name.log"; echo "::endgroup::"
+            echo "::group::$name"; fixture_one "$dir/$name.log" "$@" && rc=0 || rc=$?; cat "$dir/$name.log"; echo "::endgroup::"
             n=$((n+1)); [ "$rc" = 0 ] || { red="$red $name"; echo "::error::$name exited $rc"; }
           }
           # tr -d '\r': Python on Windows ends its lines with CRLF, and a name with a trailing CR matched no case below
@@ -525,6 +547,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.proven.outputs.oses || '["ubuntu-latest","macos-latest","windows-latest"]') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: every suite shard ran green, or the release commit sits on a proven train/next head
         env:
@@ -539,6 +562,7 @@ jobs:
 
   contract:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

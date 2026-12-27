@@ -98,7 +98,8 @@ with tempfile.TemporaryDirectory() as tmp:
     names = {w.strip() for w in said.split("`): ")[-1].split(" - ")[0].split(",")}
     check(names == {"shipped", "by-commit", "in-a-suite"}, "exactly the entries a merged PR, a trailer or the named repo delivers", said)
     check(rc == 1, "--strict: a delivered open entry is a finding", rc)
-    check("ticked-without" in line(out, "whose check fails"), "a ticked entry nothing delivers is named", out)
+    check("ticked-without" in line(out, "vouches for") and "whose check fails" not in out,
+          "a ticked entry nothing delivers is named, not called gone back", out)
     check("ticked-delivered" not in out and "ticked-dropped" not in out, "a delivered ticked one and a dropped one are not", out)
     check("refused" in line(out, "not-the-form"), "`delivered soon` is no form of the check", out)
     check("could not be read" not in out, "everything read: no unreadable line", out)
@@ -133,6 +134,38 @@ with tempfile.TemporaryDirectory() as tmp:
     check(json.loads(out) == {"shipped": "error", "by-commit": "pass"}, "--ids: not measurable is neither pass nor fail", out)
     rc, out = run(PRS, "--form-report")
     check("shipped" not in out and "not-the-form" in out, "--form-report: `delivered` is no word probe", out)
+
+    # The second witness of a ticked entry: its exit names merged PRs of the pinned core (2026-12-23).
+    core = root / "core"
+    core.mkdir()
+
+    def core_git(*a):
+        subprocess.run(["git", "-C", str(core), "-c", "user.name=f", "-c", "user.email=f@f", *a], check=True, capture_output=True)
+
+    core_git("init", "-q")
+    core_git("remote", "add", "origin", "https://example.invalid/org/the-core.git")
+    core_git("commit", "-q", "--allow-empty", "-m", "Merge pull request #7 from org/fix/a")
+    core_git("commit", "-q", "--allow-empty", "-m", "fix: squashed (#8)")
+    core_git("update-ref", "refs/remotes/origin/train/next", "HEAD")
+    core_git("commit", "-q", "--allow-empty", "-m", "Merge pull request #10 from org/fix/only-local")
+    exits = {
+        "x-merged": ("x", "done 2026-12-23 - the-core#7 in train/next"),
+        "x-two": ("x", "done 2026-12-23 - the-core#7 and the-core#8 - was: in-pr 2026-12-20 - the-core#9"),
+        "x-one-open": ("x", "done 2026-12-23 - the-core#7 and the-core#9"),
+        "x-former": ("x", "done 2026-12-23 - by hand - was: in-pr 2026-12-20 - the-core#7"),
+        "x-other-repo": ("x", "done 2026-12-23 - a-suite#7"),
+        "x-local": ("x", "done 2026-12-23 - the-core#10"),
+        "x-no-done": ("x", "in-pr 2026-12-23 - the-core#7"),
+        "x-open": (" ", "in-pr 2026-12-23 - the-core#7"),
+    }
+    (root / "l.md").write_text("".join(ENTRY.format(id=i, box=b, check="delivered", exit=x) for i, (b, x) in exits.items()),
+                               encoding="utf-8")
+    want = {i: "pass" if i in ("x-merged", "x-two") else "fail" for i in exits}
+    rc, out = run(PRS, "--ids", ",".join(exits))
+    check(json.loads(out) == want, "ticked + `exit: done` + every named core PR merged = delivered; nothing else is", out)
+    rc, out = run(PRS)
+    said = line(out, "vouches for")
+    check(all((i in said) == (r == "fail" and i != "x-open") for i, r in want.items()), "... the start names exactly the rest", out)
 
     delivery_lines.LIMIT = 1
     os.environ["LEDGER_RECONCILE_DELIVERY"] = str(prs)

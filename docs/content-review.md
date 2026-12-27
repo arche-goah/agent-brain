@@ -61,6 +61,20 @@ hand — six newly passed what main had held. The fixtures had been added in one
 - Feed it the inputs its fixtures do not hold: the other direction (a rule that now lets reads pass — do the
   writes still block?), edge cases (empty, zero, a still file, a path with a space, the other OS's form), and
   the bypasses a reader of the pattern would try.
+- List first every place where the change makes the checked thing answer LESS strictly than the base — each
+  release path, read from the diff, not from the PR text — and feed each one on its own. In a delta review the
+  list is that of the whole PR, not of the delta: a fix of one release leaves the others as they were. (Measured
+  2026-12-23 on #1283 and #1287: two approvals of the Windows instance were overturned by the builder's second
+  read within the hour — control words, an inline-script boundary, a `-c` text. Each lay on a release path the
+  review's rows had not aimed at: they had followed the seam the builder named.)
+- A reader that now CAN read what it could not read before is a release path of its own: "cannot read" usually
+  sends the text to a wider second path (the whole command scanned, a pattern over the raw line, a plain hold),
+  and that path is gone for every text the reader now takes. Name what the cannot-read answer triggered, and feed
+  the inputs only that path catches — not the ones the reader holds by itself. (Measured 2026-12-25 on #1291: the
+  Windows instance approved a head where two signs inside a word no longer ended the reading; its rows for that
+  place were all forms the word reader held, and the builder's deep read found four pushes that only the pattern
+  for an unreadable text had seen: two inside a substitution, one between two here-strings, one behind a star
+  with a sign.)
 - Run the same probes against `main`: what the change newly lets through is a regression, what passed before
   too is an old gap — say both apart.
 - A claim in the body marked "not verified" is the first thing to verify where your machine can.
@@ -86,15 +100,23 @@ finding count, "our two findings" read as open, a Cost line under 25 characters)
 (#970, #979). So the form is checked once, when the review is WRITTEN:
 
 ```
-python3 scripts/review-post.py <owner/repo> <pr> --kind content|os|content+os|release \
+python3 scripts/review-post.py <owner/repo> <pr> --head <the head sha you read> --kind content|os|content+os|release \
   --verdict approve|changes-requested --model <the model it ran on> --details-file <what you read and ran> \
   [--os macOS|Windows|Linux] [--fit … --design … --cost … --gaps …] \
   [--finding <builder> blocking|non-blocking <what>]… [--member <n> approve|changes-requested <reason>]…
 ```
 
+The label texts, findings and member lines may come from a JSON file instead: `--texts-file <json>` (its keys are in
+the script's usage). Take that form whenever a text quotes commands: on Windows the antivirus reads a process's
+command line, and it refused to start the writer over a finding that quoted the forms a gate had been probed with
+(`docs/os-traps.md` OS-27).
+
 It refuses, with the fix, every form a reader would not count: a missing or thin label (the gate's own `missing()`),
 a model of no known family, a finding without a builder, a member reason under 10 characters, an approve over a
-blocking finding, no full head, no instance key, a content review of your own PR. It writes the body next to the
+blocking finding, no instance key, a content review of your own PR - and a `--head` that is not the PR's head any
+more: the verdict names the head that was READ, so a PR that moved between the read and the post is refused with the
+command that shows what came in (2026-12-22: 3 of 72 reviews of one run had named a head nobody had read, a merge of
+the base had landed in between). It writes the body next to the
 details file and prints the `gh pr comment … --body-file …` line; you run that line (the text guards read only the
 command the tool runs). The body carries the usual lines for older readers, then ONE review block, then the key:
 
@@ -159,7 +181,10 @@ The newest such review decides. A member with `changes-requested` holds the rele
 2026-12-10, "Rollend + Kopf-Delta (Recommended)"): the other side reviews each member as it lands on `train/next`;
 a member without a line in the head review is covered by its OWN review by an instance other than its author that
 names the head it was merged with (a counting review: the four lines, a model the risk allows, not negative). A
-member with neither holds. A review at the head is one way, not a duty (operator 2026-12-11): when there is one it
+member with neither holds. A member held by `changes-requested` also counts when the same side later approved its
+follow-up in this release: the follow-up's body opens a line with `Follow-up to #<n>` (a hold with one blocking
+finding), or the approve carries the line `#<n>: approve - <reason>` (more than one, or no count). The conditions stand
+at `answeredBy()` in `helpers/content-review-gate.cjs`. A review at the head is one way, not a duty (operator 2026-12-11): when there is one it
 judges the whole and the delta since the members' own reviews (late fixes, merges with changes of their own); when
 there is none, the release commit must be release-only (`helpers/release-only.cjs`: text and version) and every
 merge with changes of its own is named by a review, or the merge holds. The reviewer may be a member's author: one review round of the

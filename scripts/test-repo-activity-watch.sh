@@ -260,6 +260,17 @@ out1=$(run og1 "acme/o1 acme/o2" FAKE_FAIL="$FAILS" FAKE_FAIL_MSG="HTTP 503: 503
 out2=$(run og2 "acme/o3" FAKE_FAIL="$FAILS" FAKE_FAIL_MSG="gh: We couldn't respond to your request in time. Sorry about that.")
 both="$out1"$'\n'"$out2"
 [[ $(count "WATCH-ERROR" "$both") -eq 1 ]] && ok || bad "one WATCH-ERROR line for the whole outage" "$both"
+OG_DOWN="$T/state/github-outage.d"; mv "$OG_DOWN" "$OG_DOWN.kept"
+# 2026-12-27 (macOS instance): 31 lines "error connecting to ...", and errors whose reason stood behind a long address.
+LONG='Get "https://api.github.com/repos/acme/a-repository-with-a-long-name/issues/comments?since=2026-12-09T12:46:01Z&sort=created&direction=asc&per_page=50&page=1": net/http: TLS handshake timeout'
+i=0
+for m in "error connecting to api.github.com check your internet connection or https://githubstatus.com" "$LONG"; do
+  i=$((i+1)); seed "ow$i"; out=$(run "ow$i" "acme/o1 acme/o2" FAKE_FAIL="$FAILS" FAKE_FAIL_MSG="$m")
+  [[ $(count "WATCH-ERROR" "$out") -eq 1 ]] && ok || bad "one line for: ${m:0:40}" "$out"
+  has "the line names the reason" "$(grep -oE 'error connecting|TLS handshake timeout' <<<"$m")" "$out"
+  rm -rf "$OG_DOWN"
+done
+mv "$OG_DOWN.kept" "$OG_DOWN"
 has   "the outage line counts the channels of the group that opened it" "6 channel(s) fail on GitHub's side" "$out1"
 out1=$(run og1 "acme/o1 acme/o2" FAKE_FAIL="$FAILS" FAKE_FAIL_MSG="HTTP 503: 503 Service Unavailable")
 hasnt "the next round of the same outage says nothing" "WATCH-ERROR" "$out1"
@@ -301,6 +312,8 @@ pace() {  # pace <tag> <gh error>: 5 s steps between the first and the second ro
   awk '/step/ { n++ } /^api/ && n { print n; exit }' "$T/pace.log"
 }
 n=$(pace og6 "$RL"); [[ "$n" == 4 ]] && ok || bad "a refused rate limit stretches the wait although the counter is full" "steps: $n"
+n=$(pace og8 "HTTP 429"); [[ "$n" == 4 ]] && ok || bad "a 429 stretches the wait" "steps: $n"
+n=$(pace og9 "Too Many Requests"); [[ "$n" == 4 ]] && ok || bad "too many requests stretches the wait" "steps: $n"
 n=$(pace og7 "HTTP 502: Bad Gateway"); [[ "$n" == 1 ]] && ok || bad "another outage keeps the pace (control)" "steps: $n"
 
 echo "120 comments across rounds with a page of 50: all of them, none twice"

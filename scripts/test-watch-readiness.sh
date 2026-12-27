@@ -37,6 +37,9 @@ printf '{"_comment":["copy <owner>/<repo> here"],"shared_memory":{"repo":"~/x","
 out="$(run)"
 [ -z "$out" ] && ok "ready instance: silent (placeholders inside _comment do not count, self id from settings)" \
   || bad "ready instance: silent" "'$out'"
+printf '\357\273\277{"env":{"SHARED_MEMORY_SELF":"me-mac"}}\n' > "$B/.claude/settings.json"
+out="$(run)"
+[ -z "$out" ] && ok "a byte order mark in settings.json hides no id" || bad "a byte order mark in settings.json hides no id" "'$out'"
 
 # 5 — a PR for this instance arrived in a repo the watch does not poll (all three machines, 2026-10-16)
 printf '{"items":{"core#5":{"first":"%s"},"own-brain#2":{"first":"%s"},"old-repo#1":{"first":"2020-01-01"}}}\n' "$TODAY" "$TODAY" > "$B/.claude-state/open-items-seen.json"

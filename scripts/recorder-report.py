@@ -88,6 +88,14 @@ def effective_checks(root):
     return (checks, "") if isinstance(checks, list) else (None, "the list is no array")
 
 
+def is_day(s):
+    """A real calendar day written YYYY-MM-DD."""
+    try:
+        return datetime.date.fromisoformat(s).isoformat() == s
+    except ValueError:
+        return False  # CHECK-OK: no date - the caller says so out loud
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
@@ -150,21 +158,31 @@ def main(argv=None):
         if c.get("counts_blocks") is False:
             print(f"   {head}a log - it blocks nothing by design (counts_blocks: false)")
             continue
-        if rows and not any("would_block" in e for e in rows):
+        countable = not rows or any("would_block" in e for e in rows)
+        dec = c.get("decided") if isinstance(c.get("decided"), dict) else {}
+        # `until` counts only as YYYY-MM-DD: compared as text, 31.12.2026 or a bare number kept a log quiet for good
+        # (review of #1258). Any other form is no decision, and the line says why.
+        until = str(dec.get("until") or "")
+        on = str(dec.get("on") or "")
+        decided = is_day(on) and is_day(until) and on <= until
+        if until and not decided:
+            why = ("no date as YYYY-MM-DD" if not is_day(until) else "but not when it was taken (`on`)" if not on
+                   else f"but it was taken `on` {on!r}, " + ("a day after that" if is_day(on) else "no day"))
+            print(f"!! {label}: its decision names until {until!r}, {why} - it does not count")
+        if not countable and not decided:
             due += 1
             print(f"!! {head}blocks NOT countable - no entry carries a would_block field; "
                   "write it in the recorder, or read the log by hand before deciding")
             continue
         blocked = sum(1 for e in rows if e.get("would_block") is True)
-        line = head + f"{blocked} would have blocked"
+        line = head + (f"{blocked} would have blocked" if countable else "blocks NOT countable (no would_block field)")
         # A decision already taken is not due again every scan (operator decision 2026-12-04, macOS instance:
         # eleven recorders printed "decide" in every brain-scan after their decision was on record). The row
         # carries it as data - "decided": {"on", "state", "until", "why"} - and the report stays quiet until
-        # `until`; past it, the decision is due again, with its date.
-        dec = c.get("decided") if isinstance(c.get("decided"), dict) else {}
-        if dec.get("on") and dec.get("until"):
+        # `until`; past it, the decision is due again, with its date. That holds for a log without would_block too.
+        if decided:
             said = f"decided {dec['on']}: {dec.get('state', '?')}"
-            if a.today <= str(dec["until"]):
+            if a.today <= until:
                 print(f"   {line} - {said}, next look {dec['until']}")
                 continue
             due += 1

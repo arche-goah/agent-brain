@@ -479,7 +479,8 @@ def hooks(repo, cfg, layers):
     sources = [(p, lab) for p, lab in layers]
     installed = (load(os.path.join(cfg, "plugins", "installed_plugins.json"), {}) or {}).get("plugins") or {}
     for pid in enabled_plugins(layers):
-        for rec in installed.get(pid) or []:
+        rec = own_record(installed.get(pid), repo)   # one record per plugin: not the installs of other projects
+        if rec:
             ip = rec.get("installPath") or ""
             # pretool-gates.json: the gates helpers/pretool-dispatcher.cjs runs (2026-12-09), each its own row here
             for hp in (os.path.join(ip, "hooks", "hooks.json"), os.path.join(ip, "hooks", "pretool-gates.json"),

@@ -17,13 +17,15 @@
  *         `$VAR`/`${VAR}` set by an assignment earlier in the same command (PowerShell `$VAR = <dir>`) is expanded,
  *         else (not PowerShell) a variable of the environment; one neither sets leaves the call marked
  *         `unresolved: true` (its dir is then a guess)
- *   sub   the subcommand (first word after git's own options), args = the words after it, words = the whole call
+ *   sub   the subcommand (first word after git's own options), args = the words after it, words = the whole call,
+ *         plain = args as git gets them, without redirects and their files,
+ *         readings = the same in every way a shell reads it (`{a}>` and `12>` are a word to some), plain first
  * gitTarget(cmd, cwd, ps, subs) -> dir of the first call whose `sub` is in `subs` (any call when omitted), else null.
  * Fixture: scripts/test-git-target.sh
  */
 const path = require('path');
 const os = require('os');
-const { shellSegments, nativePath } = require('./published-text.cjs');
+const { shellSegments, redirectReadings, nativePath } = require('./published-text.cjs');
 
 const DIR_SH = /^(?:cd|pushd)$/;
 const DIR_PS = /^(?:cd|chdir|sl|set-location|push-location|pushd)$/i;
@@ -82,8 +84,8 @@ const ASSIGN = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s;
 
 const isGit = (w) => String(w).replace(/\\/g, '/').replace(/^.*\//, '').replace(/\.exe$/i, '') === 'git';
 
-function gitCalls(cmd, cwd, ps) {
-  const segs = shellSegments(String(cmd || ''), ps);
+function gitCalls(cmd, cwd, ps, glued) {
+  const segs = shellSegments(String(cmd || ''), ps, false, glued);
   if (!segs) return null;
   let dir = path.resolve(cwd || process.cwd());
   let dirUnresolved = false;
@@ -136,8 +138,12 @@ function gitCalls(cmd, cwd, ps) {
       if (to && to !== '-') { dirUnresolved = unknown(to); vars.OLDPWD = dir; dir = abs(dir, to, vars); vars.PWD = dir; }
       continue;
     }
+    // PowerShell runs the call behind an assignment: `$o = git push`, `$null = git …`, `$o=git …` (review of #1291)
+    let from = 0;
+    if (ps && /^(?:\[[^\]]+\])?\$[\w:]+\+?=./.test(w[0])) w[0] = w[0].replace(/^[^=]*=/, '');
+    else if (ps && /^(?:\[[^\]]+\])?\$[\w:]+$/.test(w[0]) && /^\+?=/.test(w[1] || '')) { from = /^\+?=$/.test(w[1]) ? 2 : 1; w[1] = w[1].replace(/^\+?=/, ''); }
     // prefixes before git: env [-C dir] [-u x] [VAR=x]..., sudo, VAR=x
-    let i = 0; let here = dir; let unres = dirUnresolved;
+    let i = from; let here = dir; let unres = dirUnresolved;
     const to = (d) => { if (unknown(d)) unres = true; here = abs(here, d, vars); };
     while (i < w.length && !isGit(w[i])) {
       const t = w[i];
@@ -171,7 +177,8 @@ function gitCalls(cmd, cwd, ps) {
       j += 1;
     }
     if (j >= words.length) continue;
-    const call = { dir: here, sub: words[j], args: words.slice(j + 1), words };
+    const call = { dir: here, sub: words[j], args: words.slice(j + 1), readings: redirectReadings(w, i + j + 1), words };
+    call.plain = call.readings[0];
     if (unres) call.unresolved = true;
     out.push(call);
   }

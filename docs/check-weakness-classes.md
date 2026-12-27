@@ -1,7 +1,9 @@
-# Check weakness classes (W1-W10) — how a weak check is found and reported
+# Check weakness classes (W1-W10, R1-R8) — how a weak check is found and reported
 
 `docs/check-design.md` says how a check is BUILT. This page is its other half: how an existing check is JUDGED — by
-an audit, a review, or the session that is about to trust it. Both use the same ten classes.
+an audit, a review, or the session that is about to trust it. Both use the same ten classes for a check that is green
+although something is wrong (W1-W10); the eight for the opposite, a check that is red although nothing is wrong
+(false red, R1-R8), stand below them.
 
 Why it exists (weak-checks run 2026-11-29, ordered by the operator: "there are surely countless checks that do not
 check cleanly but only stroke the surface … make sure checks are built robustly from now on, generic and independent
@@ -33,6 +35,37 @@ is weak. Each class is that question asked from one side.
 | W8 | loose pattern | Does its pattern also match bait (a substring, another case, a quote, a code block, a comment), or miss a nearby spelling (CRLF, BOM, a Windows path)? | a gate's name in the output read as its block; check code chosen by file NAME |
 | W9 | the run instead of the result | Does it count that a test or step exists or ran, instead of reading its result? | `grep PASS log`; the exit code of a pipe; a suite that ends 0 when its subject exits while loading |
 | W10 | a sample instead of the whole | Does it look at the first match, a `head -n`, a window, a part, where every element counts? | the first 20000 characters; one mutant kind for a whole class |
+
+## False red: the opposite question
+
+**Which input or state makes it red although what it protects is proven, unchanged or not touched?** W1-W10 cannot find
+this, by construction: each asks for a wrong green. It is asked of every check, not only of gates: a lint, a self-test
+and a line in the session start cost the same when they are red for nothing, and a red that is mostly wrong is soon
+read past, the true one included.
+
+Measured on the macOS instance (30 days to 2026-12-14, 148 transcripts): 3258 refusals before a tool call and 1922 held
+turn ends; in several of the checks that hold most, the larger part was false red.
+
+| Class | Name | The question to the check | Measured case |
+|---|---|---|---|
+| R1 | bound to an identifier instead of the content | Does the proof hang on a SHA, a commit title, a line count or a file name, so that it is lost when only that changes? | an OS review lost at a merge of the base, because the commit title had another wording |
+| R2 | the same proof asked for again | Does it ask for a proof it has, although the input did not change? | a second review for a release-only commit |
+| R3 | a step the machine could do itself | Does it hold for a line or a command whose result it could compute or write? | an idle check that wanted the open items printed by a command of their own; a missing `Risk:` line |
+| R4 | a word instead of the meaning | Does a word, a path or a sentence form trigger it where the meaning is harmless (a quote, a negation, a file name)? | "after that" in a sentence about a running watcher read as an unkept promise |
+| R5 | the wrong target | Does it read the target wrongly: one's own scratch file as a shared one, a private repo as public, the same file as the same hunk? | an overlap check on file names: 24 of 27 holds had no hunk in common |
+| R6 | a named way out not accepted | Does it hold an answer that already takes a way out the rules name? | 382 of 539 held turn ends already carried `BLOCKED:`, `RUNNING:` or the like |
+| R7 | red in the state of rest | Does it stay red when its reason is over, or report a state in which nothing is to be done? | a tool suite's check that held 83 turn ends after the work on that tool had ended |
+| R8 | its own failure read as a verdict | Does it hold, or report a finding, when it timed out, crashed or could not read its input? | a timeout that held the turn like a refusal |
+
+A finding has the row of the next section with a **hold example** in place of the pass-through example: the concrete
+input that was held or reported, and why nothing was wrong. `measured` = a real hold from a transcript or a log, or the
+example run and seen red. The fix narrows the check to the case it protects, or shapes the path so that the hold does
+not arise (`docs/mechanism-without-locking.md`); taking the check away is a finding of its own and needs the proof that
+it protects nothing. The held input becomes a must-pass case in the check's own suite.
+
+R8 and W5 are one failure from two sides: a check that could not check is neither green nor red, it says so
+(`docs/check-design.md`, "What a report's exit code says"). For gates the way from a refusal to its classification is
+`docs/gate-errs.md`; `scripts/gate-health.py` counts the holds.
 
 ## What a finding carries
 
@@ -72,5 +105,5 @@ in #722). A carrier named here is a floor, not a proof: the mutation probe reads
 - In a review of a new gate, lint or fixture: the reviewer feeds it the pass-through example of each class that
   applies and says what came out (`docs/content-review.md`, `Gaps:`).
 - In an audit of the checks (skill `audit-audit`): every finding is a row of the form above.
-- When a mishap is registered: name the check that should have caught it and its class — a class that keeps coming
+- When a mishap is registered: name the check that should have caught it (or that held for nothing) and its class — a class that keeps coming
   back wants a mechanical carrier in the table above, not one more case.

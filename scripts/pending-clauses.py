@@ -11,8 +11,8 @@ re-reads a rule when the pin moves, so the update is where the question has to b
 
 What it does: reads the instance's always-loaded rule text (CLAUDE.md, .claude/rules/**),
 finds lines that match a pending-clause pattern, and for every `#<n>` on such a line asks
-the CONSUMED core checkout (`core/`, the pinned state) whether a commit with "(#<n>)" in its
-subject is in its history — squash merges carry the PR number there. In the pin = STALE,
+the CONSUMED core checkout (`core/`, the pinned state) whether a commit that brought it in is
+in its history — a squash merge, a merge, or a train line (`pr_in_pin`). In the pin = STALE,
 the clause describes the past. A pending line without a PR number is listed for a reading.
 Reports only, never edits: the wording of a rule is the instance's.
 
@@ -100,13 +100,19 @@ def rule_files(repo):
 
 
 def pr_in_pin(core, n, cache):
-    if n not in cache:
+    """The commit that brought PR n in, from every form a merged PR leaves in the history (measured 2026-11-29: 0 of the
+    last 400 core subjects end in the squash form `(#N)`): `train: #N <branch> @ sha`, `train: merge #N @ sha`,
+    `Merge #N <branch> into the train`, `Merge pull request #N from ...` - in the SUBJECT, a body may talk about an open one."""
+    if None not in cache:
         try:
-            r = subprocess.run(["git", "-C", str(core), "log", "--format=%h", "-F", f"--grep=(#{n})", "-n", "1", "HEAD"],
-                               capture_output=True, text=True, encoding="utf-8", timeout=20)
-            cache[n] = r.stdout.strip() or None
+            r = subprocess.run(["git", "-C", str(core), "log", "--format=%h%x1f%s%x1f%b%x1e", "HEAD"],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
+            cache[None] = [c.strip("\n").split("\x1f") for c in r.stdout.split("\x1e") if c.count("\x1f") == 2]
         except (OSError, subprocess.SubprocessError):
-            cache[n] = None
+            cache[None] = []
+    if n not in cache:
+        form = re.compile(rf"(?:train: (?:merge )?|Merge (?:pull request )?)#{n}\b")
+        cache[n] = next((h for h, s, b in cache[None] if form.match(s) or f"(#{n})" in s or f"(#{n})" in b), None)
     return cache[n]
 
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# covers: conditional-order-gate git-push
 # Fixture for helpers/conditional-order-gate.cjs — both directions. The gate fires only when
 # THREE things meet: the operator's last message carries a condition word, the call is
 # expensive or externally effective, and no CONDITION-MET / CONDITION-NONE line stands in

@@ -35,23 +35,29 @@
  *    place to the same or a shorter length is not. Invalidating every window on any
  *    change would punish the session's own small edits to the ledger with a full re-read
  *    each time, so the lenient side was chosen on purpose.
- *  - Paths are compared after `path.resolve` (case-folded on Windows). A Git Bash form
+ *  - Paths are compared by the name the disk gives (same-path.cjs): a Read through a link or an
+ *    8.3 short name counts (2026-12-23, Windows review of #1263). A Git Bash form
  *    (`cat /c/...`) does not resolve to the native path and simply does not count — the
- *    gate fails CLOSED there, and a Read satisfies it.
+ *    gate fails CLOSED there, and a Read satisfies it. So does a `cat` that gives the file another name.
  *
  * WHICH tools are live and WHICH files they require is INSTANCE DATA:
  *   <project>/.claude/rules/live-read.json
  *   { "domains": [ { "name", "tools": [regex on tool name], "bash": [regex on the Bash
- *     command], "required": [ { "path": "<project-relative | absolute | ~/...>",
- *     "label" } ] } ] }
+ *     command], "paths": [regex on the file a Write/Edit targets],
+ *     "required": [ { "path": "<project-relative | absolute | ~/...>", "label" } ] } ] }
+ * `paths` (2026-12-23): a change for a live system can reach it through the operator's hand - a command block written as
+ * a file and pasted by them. Measured on the macOS instance: a router rule was written 34 s after the request, with the
+ * network overview only searched and no print of the chain; every check looked at commands, none at the file. The path
+ * is resolved, then matched with forward slashes on every OS; a `\\` in the pattern is read as one of them. A block given only in chat is not seen. A required file
+ * must not match its own domain's `paths` while it does not exist yet: the write that would create it is held.
  * Template: templates/rules-instance/live-read.json (ships with no domains).
  * No file → silent no-op. Broken file → no-op, logged to .claude-state/live-read-gate.log
  * (fail-open: a read-only hook must never take the session hostage over its own config).
  * INERT-WITHOUT: .claude/rules/live-read.json domains
  *   (read by scripts/hook-coverage.py: wired with no file or no domains = reported, unless the
  *   file says why in `"inert_ok": "<reason>"` — e.g. a brain with no live systems)
- * The settings matcher must cover every tool a domain names; the template wires
- * `Bash|mcp__.*`, an instance gating other tools widens it.
+ * The settings matcher must cover every tool a domain names; hooks/pretool-gates.json wires
+ * `Bash|PowerShell|mcp__.*|Write|Edit|MultiEdit|NotebookEdit`, an instance gating other tools widens it.
  *
  * No bypass marker on purpose. Reading the file is ONE tool call; an emergency that
  * cannot afford it does not exist — the incident that motivated this gate was itself a
@@ -62,6 +68,7 @@ const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it
 const os = require('os');
 const path = require('path');
 const { isShell } = require('./shell-tools.cjs');   // Bash AND PowerShell, one list
+const same = require('./same-path.cjs');
 
 const ROOT = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 const LOG = path.join(ROOT, '.claude-state', 'live-read-gate.log');
@@ -77,15 +84,14 @@ function expand(p) {
   return path.isAbsolute(p) ? p : path.join(ROOT, p);
 }
 
-/** Comparable form of a path: resolved, and case-folded where the filesystem is. */
-function key(p) {
-  const r = path.resolve(expand(String(p)));
-  return process.platform === 'win32' ? r.toLowerCase() : r;
-}
+/** Comparable form of a path. */
+const key = (p) => same.key(expand(String(p)));
 
-function rx(list) {
-  return (Array.isArray(list) ? list : [])
-    .map((s) => { try { return new RegExp(s, 'i'); } catch (_) { return null; } })
+function rx(list, write = (s) => s) {
+  return (typeof list === 'string' ? [list] : Array.isArray(list) ? list : [])
+    .filter((s) => typeof s === 'string')   // an object as a pattern would be the character class of "[object Object]"
+    .map(write)
+    .map((s) => { try { return new RegExp(s, 'i'); } catch (e) { log(`BAD-REGEX ${s}: ${e.message}`); return null; } })
     .filter(Boolean);
 }
 
@@ -101,9 +107,11 @@ function loadDomains() {
       name: d.name,
       tools: rx(d.tools),
       bash: rx(d.bash),
+      // a path is matched with forward slashes, so a separator written as a backslash never matched (2026-12-23)
+      paths: rx(d.paths, (s) => s.replace(/\\\\/g, '/')),
       required: d.required
         .filter((r) => r && r.path)
-        .map((r) => ({ path: path.resolve(expand(r.path)), key: key(r.path), shown: r.path, label: r.label || '' })),
+        .map((r) => ({ path: path.resolve(expand(r.path)), shown: r.path, label: r.label || '' })),
     }));
 }
 
@@ -133,6 +141,7 @@ function eachLine(file, wanted, fn) {
  *   windows: Map<key, [first, last][]>  — line windows the harness DELIVERED
  *   cats:    Set<key>                   — files whose Bash `cat` OUTPUT carried the whole file
  *   tried:   Set<key>                   — a cat ran, its output did not
+ *   failed:  [message]                  — transcripts that could not be read to their end
  */
 // A `cat` counts by the OUTPUT the tool delivered, never by the call (weak-checks audit 2026-11-29, measured on
 // copies: `cat <ledger> | head -1`, `cat <ledger> > /dev/null` and a cat whose result was an error each opened the
@@ -155,11 +164,27 @@ function readEvidence(transcriptPaths, requiredPaths) {
   const cats = new Set();
   const tried = new Set(); // a cat was called, its output did not carry the whole file
   const pending = new Map(); // tool_use id -> [keys of required files its cat named]
-  const wanted = (l) => names.some((n) => l.includes(n))
+  // the harness's record of a Read names the file as it was asked for, which can be another name of it
+  const readAs = (l) => { const m = /"filePath":("(?:[^"\\]|\\.)*")/.exec(l);
+    if (!m) return false;
+    // a line cut off or damaged is no read; thrown on, it ended the gate and let every live tool pass (second read of #1269)
+    try { return byKey.has(key(JSON.parse(m[1]))); } catch (e) { return false; }   // CHECK-OK: such a line counts as no read, the hold stays
+  };
+  const wanted = (l) => names.some((n) => l.includes(n)) || readAs(l)
     || (pending.size > 0 && l.includes('tool_result') && [...pending.keys()].some((id) => l.includes(id)));
-  for (const transcriptPath of transcriptPaths) eachLine(transcriptPath, wanted, (line) => {
-    let d;
-    try { d = JSON.parse(line); } catch (_) { return; }
+  // One record of an unknown shape counts as no read and is skipped alone: an error that left this loop let every live
+  // tool pass for the rest of the session (Windows review of #1269: an assistant record whose content is [null, ...]).
+  const failed = [];   // each transcript alone: the main one can prove the read a broken sub-agent one cannot
+  for (const transcriptPath of transcriptPaths) {
+    try {
+      eachLine(transcriptPath, wanted, (line) => {
+        try { take(JSON.parse(line)); } catch (_) { /* no read */ }   // CHECK-OK: the hold stays, the strict side
+      });
+    } catch (e) { failed.push(e.message); }
+  }
+  return { windows, cats, tried, failed };
+
+  function take(d) {
     const um = d.message;
     if (um && um.role === 'user' && Array.isArray(um.content)) {
       for (const b of um.content) {
@@ -184,7 +209,7 @@ function readEvidence(transcriptPaths, requiredPaths) {
     const msg = d.message;
     if (!msg || msg.role !== 'assistant' || !Array.isArray(msg.content)) return;
     for (const b of msg.content) {
-      if (b.type !== 'tool_use' || !isShell(b.name) || !b.input || typeof b.input.command !== 'string') continue;
+      if (!b || b.type !== 'tool_use' || !isShell(b.name) || !b.input || typeof b.input.command !== 'string') continue;
       const m = b.input.command.match(/(?:^|[;&|]\s*)cat\s+(?:-[A-Za-z]+\s+)*("[^"]+"|'[^']+'|\S+)/g);
       const keys = [];
       for (const hit of m || []) {
@@ -193,8 +218,7 @@ function readEvidence(transcriptPaths, requiredPaths) {
       }
       if (keys.length && b.id) pending.set(b.id, keys);
     }
-  });
-  return { windows, cats, tried };
+  }
 }
 
 /** Line count the way the harness counts it (a trailing newline does not open a new line). */
@@ -221,11 +245,12 @@ function unreadReason(req, ev) {
   try { total = lineCount(req.path); size = fs.statSync(req.path).size; } catch (_) {
     return 'file does not exist — fix .claude/rules/live-read.json, the gate cannot be satisfied';
   }
-  if (ev.cats.has(req.key) && size <= CAT_MAX_BYTES) return '';
-  const wins = ev.windows.get(req.key) || [];
+  const k = key(req.path);
+  if (ev.cats.has(k) && size <= CAT_MAX_BYTES) return '';
+  const wins = ev.windows.get(k) || [];
   if (!wins.length) {
-    if (ev.cats.has(req.key)) return `cat does not count here: ${size} bytes exceed what Bash returns untruncated — use Read`;
-    return ev.tried && ev.tried.has(req.key)
+    if (ev.cats.has(k)) return `cat does not count here: ${size} bytes exceed what Bash returns untruncated — use Read`;
+    return ev.tried && ev.tried.has(k)
       ? `a cat ran, but its output did not carry the whole file (piped, redirected or failed) — use Read (${total} lines)`
       : `not read yet (${total} lines)`;
   }
@@ -255,17 +280,28 @@ process.stdin.on('end', () => {
   const tool = String(hook.tool_name || '');
   const cmd = (tool === 'Bash' || tool === 'PowerShell') ? String((hook.tool_input || {}).command || '') : '';
 
-  const hits = loadDomains().filter((d) =>
-    d.tools.some((r) => r.test(tool)) || (cmd && d.bash.some((r) => r.test(cmd))));
+  const ti = hook.tool_input || {};
+  // resolved first: `x/../blocks/y` and a path relative to the call's folder are the same file
+  const written = /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(tool) ? String(ti.file_path || ti.notebook_path || '') : '';
+  const target = written && path.resolve(String(hook.cwd || ROOT), written.replace(/\\/g, '/')).replace(/\\/g, '/');
+
+  // Another name of the same file (a link, an 8.3 short name; blanks, dots and a stream suffix that Windows trims) is
+  // held too: the write through it landed in the guarded file (Windows review of #1259). Asked of the disk only when a
+  // domain has `paths` (2026-12-23): every other write is none of this gate's business
+  const domains = loadDomains();
+  const names = target && domains.some((d) => d.paths.length) ? [target, same.real(target)].flatMap((p) => [p, p.replace(/(?::[^/]*|[ .]+)$/, '')]) : [];
+
+  const hits = domains.filter((d) => d.tools.some((r) => r.test(tool))
+    || (cmd && d.bash.some((r) => r.test(cmd))) || d.paths.some((r) => names.some((n) => r.test(n))));
   if (!hits.length) hookExit(0);
-  if (!hook.transcript_path || !fs.existsSync(hook.transcript_path)) {
-    // Without a transcript the reads cannot be proven; a live tool goes to the human instead of through silently
-    // (weak-checks run 2026-11-29, G5: rc 0 and a log line nobody sees in the turn - the header promises no bypass).
-    log(`NO-TRANSCRIPT tool=${tool}`);
+  // Without a transcript that can be read the reads cannot be proven; a live tool goes to the human instead of through
+  // silently (weak-checks run 2026-11-29, G5: rc 0 and a log line nobody sees in the turn - the header promises no bypass).
+  const ask = (why) => {
     console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask',
-      permissionDecisionReason: `live-read-gate: no readable transcript, so the required reading for ${hits.map((d) => d.name).join(', ')} cannot be checked - confirm only if those files were read in this session` } }));
+      permissionDecisionReason: `live-read-gate: no readable transcript (${why}), so the required reading for ${hits.map((d) => d.name).join(', ')} cannot be checked - confirm only if those files were read in this session` } }));
     hookExit(0);
-  }
+  };
+  if (!hook.transcript_path || !fs.existsSync(hook.transcript_path)) { log(`NO-TRANSCRIPT tool=${tool}`); ask('there is none'); }
 
   // A sub-agent's own Reads land in ITS transcript (<session>/subagents/agent-<id>.jsonl), while the
   // hook input names the session's transcript: the agent read the file and was refused anyway
@@ -277,9 +313,8 @@ process.stdin.on('end', () => {
     if (fs.existsSync(sub)) sources.push(sub); else log(`NO-SUBAGENT-TRANSCRIPT agent=${hook.agent_id}`);
   }
   let ev;
-  try {
-    ev = readEvidence(sources, hits.flatMap((d) => d.required.map((r) => r.path)));
-  } catch (e) { log(`ERR ${e.message}`); hookExit(0); }
+  const unreadable = (e) => { log(`ERR ${e}`); ask('the transcript could not be read to its end'); };
+  try { ev = readEvidence(sources, hits.flatMap((d) => d.required.map((r) => r.path))); } catch (e) { unreadable(e.message); }
 
   const missing = [];
   for (const d of hits) {
@@ -289,12 +324,13 @@ process.stdin.on('end', () => {
     }
   }
   if (!missing.length) hookExit(0);
+  if (ev.failed.length) unreadable(ev.failed.join('; '));
 
   const list = missing.map((m) =>
     `  - [${m.domain}] ${m.path}${m.label ? `   (${m.label})` : ''}\n      → ${m.why}`).join('\n');
-  log(`BLOCKED tool=${tool} ${cmd ? 'cmd=' + cmd.slice(0, 120) : ''} missing=${missing.map((m) => `${m.shown} [${m.why}]`).join(',')}`);
+  log(`BLOCKED tool=${tool} ${cmd ? 'cmd=' + cmd.slice(0, 120) : target ? 'path=' + target : ''} missing=${missing.map((m) => `${m.shown} [${m.why}]`).join(',')}`);
   deny(
-    `LIVE-READ-GATE: "${tool}" touches a live system whose mandatory reading has not been ` +
+    `LIVE-READ-GATE: "${tool}" ${target ? 'writes a file for' : 'touches'} a live system whose mandatory reading has not been ` +
     `read in this session.\n\nRead COMPLETELY first — what counts is what the Read tool DELIVERED, ` +
     `so a long file needs several Reads with offset/limit until every line is covered:\n${list}\n\n` +
     'grep/head/sed never count. ' +

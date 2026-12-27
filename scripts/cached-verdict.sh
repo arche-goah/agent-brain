@@ -31,20 +31,26 @@
 # absurd.
 #
 # usage:
-#   cached-verdict.sh <name> [--key <k>] [--max-age <s>] [--background-on-miss] -- <cmd...>
+#   cached-verdict.sh <name> [--key <k>] [--max-age <s>] [--background-on-miss] [--wait] -- <cmd...>
+#
+# --wait: a call somebody made to get an answer. While another run holds the lock it waits for that run, then answers
+# from it (same key) or measures itself - never with the previous result (measured 2026-12-22: a run started by hand
+# replayed a two-hour-old red verdict from before a rebuild).
+# A background run gets the lowest CPU priority: nobody waits for it, the operator works beside it.
 #
 # exit code: the stored or freshly measured exit code of <cmd>. On a background miss the
 # exit code is that of the LAST completed run (0 if there is none) — the run in flight
 # reports at the next start.
 set -uo pipefail
 
-NAME=""; KEY="-"; MAX_AGE=0; BG=0
+NAME=""; KEY="-"; MAX_AGE=0; BG=0; WAIT=0; ARGS=("$@")
 NAME="${1:?usage: $0 <name> [--key k] [--max-age s] [--background-on-miss] -- <cmd...>}"; shift
 while [ $# -gt 0 ]; do
   case "$1" in
     --key) KEY="${2:?--key needs a value}"; shift 2 ;;
     --max-age) MAX_AGE="${2:?--max-age needs seconds}"; shift 2 ;;
     --background-on-miss) BG=1; shift ;;
+    --wait) WAIT=1; shift ;;
     --) shift; break ;;
     *) echo "cached-verdict: unknown option $1" >&2; exit 64 ;;
   esac
@@ -155,6 +161,11 @@ if ! claim_lock && lock_is_stale; then
   claim_lock || true
 fi
 if [ "$(cat "$LOCK/token" 2>/dev/null)" != "$TOKEN" ]; then
+  if [ "$WAIT" -eq 1 ]; then
+    echo "   (another run is measuring this now - waiting for it)" >&2
+    while [ -d "$LOCK" ] && ! lock_is_stale; do sleep 1; done
+    exec bash "$0" ${ARGS[@]+"${ARGS[@]}"}
+  fi
   # Someone else is measuring right now. Do not queue and do not duplicate the work:
   # report what we have, clearly marked, and let their run land for the next start.
   if read_meta; then
@@ -201,6 +212,7 @@ if [ "$BG" -eq 1 ]; then
   # Detach, and hand the lock to the child: the parent's EXIT trap must not remove a lock
   # the background run still holds, or a second session starts the same work seconds later.
   trap - EXIT INT TERM HUP
+  command -v nice >/dev/null 2>&1 && set -- nice -n 19 "$@"
   (
     trap release_lock EXIT
     trap 'INTERRUPTED=1' INT TERM HUP

@@ -1,13 +1,24 @@
 #!/usr/bin/env python3
 """review-post.py - the ONE writer of a review comment: content review, OS OK, findings, release member verdicts.
 
-    review-post.py <owner/repo> <pr> --kind content|os|content+os|release --verdict approve|changes-requested
-        --model <model id> --details-file <file>
+    review-post.py <owner/repo> <pr> --head <the head sha you read> --kind content|os|content+os|release
+        --verdict approve|changes-requested --model <model id> --details-file <file>
         [--os macOS|Windows|Linux]                            (kinds os, content+os)
         [--fit T --design T --cost T --gaps T]                (kinds content, content+os, release)
         [--finding <builder> blocking|non-blocking <what>]... (any kind)
         [--member <n> approve|changes-requested <reason>]...  (kind release: one per member)
         [--answers <request stem>[,<stem>]]                    (shared-memory requests this review answers)
+        [--texts-file <json>]   the label texts, findings and member lines from a file, in place of those flags:
+                                {"fit": T, "design": T, "cost": T, "gaps": T,
+                                 "findings": [{"builder": B, "blocking": true|false, "what": T}],
+                                 "members": [{"n": N, "verdict": "approve"|"changes-requested", "reason": T}]}
+
+--texts-file (2026-12-23, measured on the Windows instance, docs/os-traps.md OS-27): a review of a gate that reads
+commands quoted the forms it had probed in --finding, and Windows refused to start this script - twice, as "Access is
+denied" at process creation, with the antivirus log naming the command line as the thing it found. A review's prose
+is data, but as a flag it is part of a command, and what scans commands reads it as one. From a file nothing of it
+stands on the command line. One place only: the file beside a text flag is refused, and so is a key the writer does
+not know - a misspelt `findings` would otherwise drop every finding and let an approve through.
 
 --answers (2026-12-17, measured on the Windows instance: five review requests stayed open in the shared memory for two
 days although every review was posted at the PR's head - the review went to GitHub, the request was never closed, and
@@ -35,10 +46,14 @@ PR, an OS-only post on another instance's PR (content-review-gate CHECK 3b asks 
 that carry their own label, Model, Verdict, finding, review-block or instance-key line. The body is read back through the
 block reader before it is written: what it parses must be what was asked.
 
-The head is the PR's BRANCH read with `git ls-remote`, full 40 hex (as post-os-ok.sh). The key comes from
+--head is the head the reviewer READ (7 to 40 hex), named by the caller and never taken from the PR at write time
+(2026-12-22, measured on the Windows instance over one review run: 3 of 72 reviews named a head nobody had read - the
+writer took the PR's head of the moment, and a merge of the base had landed between the read and the post). It is
+checked against the PR's BRANCH read with `git ls-remote` (as post-os-ok.sh); the body names that head in full. A PR
+that moved since is refused, and the refusal names the command that shows what came in. The key comes from
 scripts/instance_key.py (SHARED_MEMORY_SELF); without one nothing is written.
-Fixture seams: REVIEW_POST_DRY=1 prints the body; REVIEW_POST_HEAD sets the head (checked against the live head unless
-dry; REVIEW_POST_LIVE_HEAD stands in for it); REVIEW_POST_AUTHOR_KEY sets the PR author's key (`none` = no key).
+Fixture seams: REVIEW_POST_DRY=1 prints the body and takes --head as given, unchecked; REVIEW_POST_LIVE_HEAD stands in
+for the live head; REVIEW_POST_AUTHOR_KEY sets the PR author's key (`none` = no key).
 Exit 0 = body written and the post line printed, 2 = refused or could not run.
 """
 import argparse
@@ -111,7 +126,11 @@ def pr_view(repo, pr, fields):
 
 def live_head(repo, pr):
     v = pr_view(repo, pr, "headRefName,isCrossRepository")
-    ref = f"refs/heads/{v['headRefName']}" if v and not v.get("isCrossRepository") and v.get("headRefName") else f"refs/pull/{pr}/head"
+    if not v:
+        # gh gave no answer. The pull ref could still be read, but it can stand one push behind the branch
+        # (post-os-ok.sh, 2026-10-31), and a head behind would refuse a correct --head as moved (review of #1212).
+        return ""
+    ref = f"refs/heads/{v['headRefName']}" if not v.get("isCrossRepository") and v.get("headRefName") else f"refs/pull/{pr}/head"
     out = run(["git", "ls-remote", f"https://github.com/{repo}", ref]) or ""
     if not out and ref != f"refs/pull/{pr}/head":
         # A merged PR whose branch was deleted: GitHub keeps its last head under refs/pull/<n>/head, the head a
@@ -120,10 +139,51 @@ def live_head(repo, pr):
     return out[:40].lower()
 
 
+def texts_from_file(a):
+    """--texts-file: put the file's label texts, findings and member lines where the flags would have put them, so
+    every check below reads them unchanged. Returns the refusals; the file is the one place or it is not used."""
+    flags = [f"--{lab.lower()}" for lab in LABELS if getattr(a, lab.lower())]
+    flags += [f for f, got in (("--finding", a.finding), ("--member", a.member)) if got]
+    if flags:
+        return [f"--texts-file beside {', '.join(flags)} - give the texts in ONE place, the file or the flags"]
+    try:
+        t = json_file.load(a.texts_file)
+    except json_file.Unreadable as e:
+        return [f"--texts-file: {e}"]
+    if not isinstance(t, dict):
+        return [f"--texts-file '{a.texts_file}' is missing or holds no JSON object - see the usage for its keys"]
+    errs = []
+    keys = [lab.lower() for lab in LABELS] + ["findings", "members"]
+    if set(t) - set(keys):
+        errs.append(f"--texts-file: unknown key(s) {', '.join(sorted(set(t) - set(keys)))} - the keys are {', '.join(keys)}")
+    for lab in LABELS:
+        v = t.get(lab.lower(), "")
+        if not isinstance(v, str):
+            errs.append(f"--texts-file: '{lab.lower()}' is not a text")
+        else:
+            setattr(a, lab.lower(), v)
+    rows = {"findings": (a.finding, {"builder": str, "blocking": bool, "what": str}),
+            "members": (a.member, {"n": (int, str), "verdict": str, "reason": str})}
+    for name, (into, shape) in rows.items():
+        got = t.get(name, [])
+        for i, row in enumerate(got if isinstance(got, list) else [None], 1):
+            # every key, each of its type: a finding without `blocking`, or with the word "false", must not count as non-blocking
+            if not isinstance(row, dict) or set(row) != set(shape) or isinstance(row.get("n"), bool) \
+                    or not all(isinstance(row[k], kind) for k, kind in shape.items()):
+                errs.append(f"--texts-file: {name} entry {i} is not an object of exactly {', '.join(shape)} "
+                            f"({'blocking is true or false, ' if name == 'findings' else ''}the rest texts)")
+            elif name == "findings":
+                into.append([row["builder"], "blocking" if row["blocking"] else "non-blocking", row["what"]])
+            else:
+                into.append([str(row["n"]), row["verdict"], row["reason"]])
+    return errs
+
+
 def main():
     ap = argparse.ArgumentParser(prog="review-post.py", description="Write a review comment with its review block.")
     ap.add_argument("repo")
     ap.add_argument("pr")
+    ap.add_argument("--head", default="", help="the head sha you read and judged, 7 to 40 hex")
     ap.add_argument("--kind", required=True, choices=KINDS)
     ap.add_argument("--verdict", required=True, choices=["approve", "changes-requested"])
     ap.add_argument("--model", required=True)
@@ -134,9 +194,10 @@ def main():
     ap.add_argument("--finding", nargs=3, action="append", default=[], metavar=("BUILDER", "BLOCKING", "WHAT"))
     ap.add_argument("--member", nargs=3, action="append", default=[], metavar=("N", "VERDICT", "REASON"))
     ap.add_argument("--answers", default="", help="shared-memory request stem(s) this review answers, comma separated")
+    ap.add_argument("--texts-file", default="", help="a JSON file with the label texts, findings and member lines, in place of their flags")
     a = ap.parse_args()
 
-    errs = []
+    errs = texts_from_file(a) if a.texts_file else []
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", a.repo):
         errs.append(f"repo '{a.repo}' is not OWNER/REPO")
     if not re.fullmatch(r"\d+", a.pr):
@@ -230,17 +291,30 @@ def main():
     if key and author and author != key and a.kind == "os":
         errs.append(f"{a.repo}#{a.pr} is another instance's PR - an OS review there carries the content review too "
                     "(content-review-gate CHECK 3b): --kind content+os with --fit/--design/--cost/--gaps")
-    # head
+    # head: the one the reviewer read, checked against the PR as it stands now
     dry = os.environ.get("REVIEW_POST_DRY") == "1"
-    head = (os.environ.get("REVIEW_POST_HEAD") or "").lower()
-    if not head and not errs:
-        head = live_head(a.repo, a.pr)
-    elif head and not dry and not errs:
+    head = a.head.strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{7,40}", head):
+        # Said together with every other error, not after them. And no command for "the PR's head now": pasting its
+        # answer is the old defect with a flag in front (both: review of #1212).
+        errs.append(f"--head '{a.head}' is no sha - name the head you READ and judged, 7 to 40 hex: the commit you checked "
+                    "out or diffed (git rev-parse HEAD there), not the PR's head of this moment")
+    elif not errs and not dry:
         live = (os.environ.get("REVIEW_POST_LIVE_HEAD") or live_head(a.repo, a.pr)).lower()
-        if live != head:
-            errs.append(f"REVIEW_POST_HEAD {head[:12]} is not the head of {a.repo}#{a.pr} ({live[:12] or 'unreadable'}) - leave it unset")
+        if not live:
+            errs.append(f"the head of {a.repo}#{a.pr} is unreadable (network, gh login, branch not pushed?) - nothing written")
+        elif not live.startswith(head):
+            # Three causes, one refusal: the writer cannot tell them apart without a second read, the caller can.
+            cmp = f"gh api repos/{a.repo}/compare/{{}}...{{}} -q '.commits[].commit.message, .files[].filename'"
+            errs.append(f"--head {head[:12]} is not the head of {a.repo}#{a.pr} (that is {live[:12]} now) - nothing written. "
+                        f"New commits since you read it: {cmp.format(head, live)} shows what came in. It shows nothing: the "
+                        f"branch was moved back or rewritten, and {cmp.format(live, head)} shows what was taken out. It "
+                        "fails: the sha you gave is not in the repo (mistyped?). Read the difference, then give the head "
+                        "you have read")
+        else:
+            head = live
     if not errs and not re.fullmatch(r"[0-9a-f]{40}", head):
-        errs.append(f"no full head sha for {a.repo}#{a.pr} ('{head}') - a verdict names the head it judged; is the branch pushed?")
+        errs.append(f"no full head sha for {a.repo}#{a.pr} ('{head}') - a verdict names the head it judged in full")
     # answers: each request must exist in the shared-memory checkout; its area and author address the closing reply
     asked = [x.strip() for x in a.answers.split(",") if x.strip()]
     closing = []

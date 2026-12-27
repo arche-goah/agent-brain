@@ -1,10 +1,12 @@
 {
   "_comment": "Read by scripts/instance-templates.py. `optional`: instance files the core reads that need no template in templates/rules-instance/, each with the reason measured at its reader (2026-10-30). A brain looking for what it MAY add reads this list. `unclassified`: a shrink-only ratchet for gaps not yet judged - a name may leave it, never join it.",
   "optional": {
+    "acceptance.json": "acceptance.py: `opener`, the command that shows an accepted result; missing file = the default browser",
     "backprop.json": "backprop-report.py: rule files and search paths; missing file = built-in defaults that fit a brain",
     "basics.json": "basics-hint.cjs: triggers in the instance's language and basics of its own; missing file = the core's English list in basics.json",
     "brain-scan-prep.json": "brain-scan-prep.py: decided/dropped words in the instance's language; missing file = English built-ins",
     "carrier-paths.json": "root-cause-gate.cjs: a PROJECT repo (not the brain) lists globs of its own carriers (generators, project skills); missing file = only the core's folder list counts",
+    "person-text.json": "person-text.cjs: where the operator's own text lives, or their dated no; missing file = one offer, one time (docs/person-repo.md)",
     "class-gate.json": "class-gate.cjs: level_patterns in the instance's language; missing file = English built-ins",
     "core-update.json": "core-update-hold.sh: a brain's hold on core updates (auto false, hold_until a show day); missing file = no hold, the update runs",
     "derived-patterns.json": "derived-carry-gate.cjs: derived_markers in the instance's language; missing file = English built-ins",

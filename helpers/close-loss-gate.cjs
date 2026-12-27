@@ -21,7 +21,13 @@
  *     by the reply classifier (field `hand_step` of its record of THIS reply, .claude-state/reply-classifier.jsonl);
  *     without such a record, a hand-step word (built-in "hand step", instance `hand_patterns`, negation guard);
  *   - a path inside a session scratchpad named in the reply (it ends with the session).
- * Instance data: .claude/rules/close-loss.json {"release_patterns", "hand_patterns"} - regexes;
+ *   - a release of THIS SESSION ("you can close this session") although no close ran in it: skill session-close leaves
+ *     a stamp under `.claude-state/` (scripts of step 2; read by helpers/close-stamp.cjs `closeRan`). Operator, 2026-12-22 (translated): "sessions
+ *     sometimes say 'you can close this session' although no close ran at all"; measured the same day over 8 days: 2 real
+ *     cases in 83 sessions, one with two unpushed commits. A phrase in quotes, or one that hangs on something still to
+ *     come ("after that you can close ..."), releases nothing now. A device ("you can shut down the Mac") is no session.
+ * Instance data: .claude/rules/close-loss.json {"release_patterns", "session_release_patterns", "later_words",
+ * "hand_patterns"} - regexes;
  * "repos" - more repo paths to measure (a leading ~ is the home directory).
  * Output: {"decision":"block","reason":"CLOSE-LOSS: ... Open: <items>"}. Fails open on unreadable input.
  *
@@ -34,15 +40,60 @@
 const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
-const { requestReading } = require('./reply-record.cjs');
+const { replyReading } = require('./reply-record.cjs');
 const { execFileSync } = require('child_process');
 const os = require('os');
+const { closeRan } = require('./close-stamp.cjs');
 const { isNotification, isAgentOrigin, isTranscriptRecord } = require('./turn-kind.cjs');
 
 const HOOK_ECHO = /^Stop hook feedback:/;
 const TAIL_BYTES = 4 * 1024 * 1024;
 const BUILTIN_RELEASE = ['\\byou can (now )?(shut (it )?down|close (the session|everything)|end the session|turn (it|everything) off)\\b',
   '\\bsafe to (shut down|close the session|end the session)\\b'];
+// "this", "the" or "your" session; a window, a tab, a terminal only as "this" one ("you can close the window" is about a
+// login page); a button or a key behind it is about a program ("you can close the chat with the X button"); "can be
+// closed" of "the" session only where the clause ends ("the session can be closed by the server after 30 minutes" is not).
+const OWN_SESSION = '(?:(?:this|the|your) (?:session|chat|conversation)|this (?:window|tab|terminal)|claude code)\\b(?!\\s+(?:panel|(?:with|via|by|using) (?:the|a|esc|ctrl|cmd|alt)\\b))';
+const FILL = '(?:(?:now|safely|simply|just|also) ){0,3}';
+const BUILTIN_SESSION = [
+  // "I will go ahead and ..." and "shall I go ahead and ...?" speak of the writer's own step
+  `\\b(?:you (?:can|may) ${FILL}|feel free to |go ahead and (?<!\\b(?:I|we|me)\\b(?:(?!\\byou\\b)[^,;:.])*))(?:close|end) ${OWN_SESSION}`,
+  `\\bthis session (?:(?:is|has)\\b[^.]{0,40}\\band )?(?:can|may) ${FILL}be (?:closed|ended)\\b`,
+  `\\bthe session (?:can|may) ${FILL}be (?:closed|ended)(?: now)?(?=\\s*(?:[.!,:;(–—-]|$))`,
+  '\\bsafe to (?:close|end) (?:this|the|your) session\\b'];
+// A courtesy waits for the reader alone ("when you are ready", "if there's nothing else", "after reading this"): it is
+// taken out of the sentence before anything is read, so it is no condition in front of the phrase nor behind it.
+const COURTESY = new RegExp([
+  "\\b(?:if|when|whenever)\\s+you(?: are|['’]re)? (?:ready|like|want|done)\\b",
+  "\\b(?:if|when|once|unless|as long as)\\s+(?:" + [
+    "there(?: is|['’]s) (?:nothing|something|anything|no \\w+) (?:else|more|left)\\b",
+    "that(?: is|['’]s) (?:all|it|everything)\\b",
+    'you (?:have|need|want) (?:(?:no|any|some|further|other|more) )*(?:(?:nothing|something|anything)(?: (?:else|more|further))?|questions?|requests?)\\b',
+    '(?:it|that) suits you\\b', "you(?:['’]ve| have) read (?:this|it)\\b"].join('|') + ')',
+  '\\b(?:after|before) (?:reading (?:this|it)|(?:you|I) (?:go|leave))\\b'].join('|'), 'giu');
+const CONDITION = 'once(?! more\\b| again\\b)|when|if|until|unless|as (?:soon|long) as';
+const BUILTIN_LATER = [`\\b(?:after that|afterwards|${CONDITION})\\b`, '\\bthen,?\\s+(?:you|feel|go|this|the)\\b', '\\bthen\\b.*\\band\\s*$',
+  // "before" and "after" put it off where they open a clause; inside one they tell when a thing was done
+  '(?:^\\W*|[,;:(–—-]\\s*)(?:before|after(?! all\\b))\\b', '\\bbefore\\s*$',
+  "(?:\\bnot|n['’]t|\\bnever|\\bcannot)(?:\\s+(?!(?:and|but|so)\\b)[\\w'’-]+){0,3}\\s*$"];
+// a condition that follows the phrase: "you can close this session now, but only once CI is green"
+const BEHIND = '^[\\s,(–—-]*(?:(?:now|safely|but|only)[\\s,(–—-]+)*';
+const QUOTED = /„[^“”"\n]*[“”"]|"[^"\n]*"|“[^”\n]*”|`[^`\n]*`/g;
+/** The sentence that releases this session now, or ''. */
+function sessionRelease(text, inst) {
+  const re = rx(BUILTIN_SESSION, inst.session_release_patterns), later = rx(BUILTIN_LATER, inst.later_words);
+  const after = rx([`${BEHIND}(?:${CONDITION}|after)\\b`], (inst.later_words || []).map((w) => `${BEHIND}(?:${w})`));
+  return String(text || '').replace(/```[\s\S]*?```/g, ' ').replace(QUOTED, ' ').split(/(?<=[.!?])\s+|\n/)
+    .find((sentence) => {
+      const s = sentence.replace(COURTESY, ' ');
+      const m = re.exec(s);
+      if (!m || after.test(s.slice(m.index + m[0].length))) return false;
+      // what stands before a ", so" is the reason, not a condition: "I checked it when CI was done, so you can close ...";
+      // without the comma it is part of the condition: "once you have done so you can close ..."
+      const lead = s.slice(0, m.index).replace(/^.*[,;]\s+so\b/i, '');
+      return !later.test(lead) && !later.test(lead + m[0]);
+    }) || '';
+}
 // "no hand step" names none (2026-10-28: a negated hand word blocked a clean close)
 const BUILTIN_HAND = ['(?<!\\bno )(?<!\\bwithout )\\bhand step\\b(?!-)'];
 // A line that starts with "! <command>" is a command for the operator's prompt by its form, in any language: it holds
@@ -107,41 +158,9 @@ function handNamed(text, patterns, negations, bridges) {
 // writes ~4 s later (median of 3567 hook records on the macOS instance, 2026-12-14), so the gate waits for it - only on a
 // release turn, only where the log was written in the last week (wired), at most CLOSE_LOSS_WAIT_MS (default 7000) and
 // never past 8 s of the gate's own run. No record in time, a failed call or a record without the field: the words decide.
-const CLASSIFIER_LOG = (cwd) => process.env.REPLY_CLASSIFIER_LOG || path.join(cwd, '.claude-state', 'reply-classifier.jsonl');
+// Read by the one reader (reply-record.cjs): this gate's own copy knew neither the time nor the sha1 of a record, so an
+// old reply with the same 600-character tail decided (measured in the review of #1172).
 const WAIT_MS = Number(process.env.CLOSE_LOSS_WAIT_MS || 7000);
-// The whole run stays under 8 s, whatever the git calls took before: the dispatcher kills a check at 10 s and a killed
-// check judges nothing (measured twice on the macOS instance: "the check timed out or was killed after 10000 ms").
-const T0 = Date.now();
-const BUDGET_MS = 8000;
-const WIRED_MS = 7 * 24 * 3600 * 1000;
-const fold = (s) => String(s || '').replace(/\s+/g, ' ').trim();
-
-function recordOf(file, session, text) {
-  const want = fold(text);
-  let lines;
-  try { lines = readTail(file, 512 * 1024); } catch (e) { return undefined; }  // CHECK-OK: no log = no record; the words decide
-  for (let i = lines.length - 1; i >= 0; i--) {
-    let r; try { r = JSON.parse(lines[i]); } catch (e) { continue; }
-    if (!r || r.mode !== 'hook' || r.session !== session) continue;
-    const got = fold(r.text);
-    if (!got || !want.endsWith(got) || got.length < Math.min(want.length, 300)) continue;
-    return r.model && typeof r.model.hand_step === 'boolean' ? r.model : null;  // a failed call: found, no reading
-  }
-  return undefined;
-}
-
-function classifierReading(cwd, session, text, waitMs = WAIT_MS) {
-  const file = CLASSIFIER_LOG(cwd);
-  requestReading(file, session, text);   // the classifier may run on demand only (helpers/reply-record.cjs)
-  try { if (Date.now() - fs.statSync(file).mtimeMs > WIRED_MS) return null; } catch (e) { return null; }  // CHECK-OK: not wired = words
-  const until = Math.min(Date.now() + waitMs, T0 + BUDGET_MS);
-  for (;;) {
-    const m = recordOf(file, session, text);
-    if (m !== undefined) return m;
-    if (Date.now() >= until) return null;
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
-  }
-}
 
 function readTail(file, bytes = TAIL_BYTES) {
   const size = fs.statSync(file).size;
@@ -179,6 +198,16 @@ function replyText(transcriptPath) {
   return last;
 }
 
+/** When the session began: the first timestamp of its transcript, or ''. */
+function sessionBegan(transcriptPath) {
+  const fd = fs.openSync(transcriptPath, 'r');
+  try {
+    const buf = Buffer.alloc(256 * 1024);
+    const m = /"timestamp":\s*"([^"]+)"/.exec(buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, 0)));
+    return m ? m[1] : '';
+  } finally { fs.closeSync(fd); }
+}
+
 function unpushed(cwd) {
   try {
     const n = execFileSync('git', ['-C', cwd, 'rev-list', '--count', '@{u}..HEAD'],
@@ -189,12 +218,29 @@ function unpushed(cwd) {
 
 function judge(input) {
   const cwd = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
+  // rules and state live at the project root; the shell may stand in a subfolder or a neighbor repo (2026-12-22)
+  const root = process.env.CLAUDE_PROJECT_DIR || cwd;
   if (!input.transcript_path) return null;
   const text = replyText(input.transcript_path);
   let inst = {};
-  try { inst = JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'close-loss.json'), 'utf8')); } catch (e) { /* built-ins */ }
-  if (!rx(BUILTIN_RELEASE, inst.release_patterns).test(text)) return null;
+  try { inst = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'close-loss.json'), 'utf8')); } catch (e) { /* built-ins */ }
+  const ends = sessionRelease(text, inst);
+  if (!ends && !rx(BUILTIN_RELEASE, inst.release_patterns).test(text)) return null;
   const open = [];
+  const own = String(input.session_id || path.basename(input.transcript_path, '.jsonl'));
+  // session-closing.sh writes to CLAUDE_PROJECT_DIR or its own folder: a close made in a worktree leaves its stamp at the
+  // worktree's root, and the shell may stand below it. A shared stamp without an id counts only there and at the project
+  // root: in a folder further up it is somebody else's.
+  const began = ends ? sessionBegan(input.transcript_path) : '';
+  let closed = !ends || closeRan(root, own, began);
+  for (let d = path.resolve(cwd), last = '', top = false; !closed && d !== last; last = d, d = path.dirname(d)) {
+    const here = !top && fs.existsSync(path.join(d, '.git'));
+    closed = closeRan(d, own, here ? began : '');
+    top = top || here;
+  }
+  if (!closed) {
+    open.push('no close ran in this session (skill session-close) - run it if the operator asked for the end, else drop the sentence and say what the close would still save');
+  }
   const home = os.homedir();
   const repos = [cwd, process.env.SHARED_MEMORY_REPO || path.join(home, 'Projects', 'brain-shared-memory'),
     ...(inst.repos || []).map((r) => String(r).replace(/^~(?=$|[\\/])/, home))];
@@ -207,7 +253,7 @@ function judge(input) {
     if (n) open.push(`${n} commit(s) not pushed in ${path.basename(key)}`);
   }
   const session = input.session_id || path.basename(input.transcript_path, '.jsonl');
-  const reading = classifierReading(cwd, session, text);
+  const reading = replyReading(root, session, text, 'hand_step', WAIT_MS);
   const hand = BANG.test(text) || (reading ? reading.hand_step
     : handNamed(text, [...BUILTIN_HAND, ...(inst.hand_patterns || [])], inst.negation_words, inst.negation_bridge_words));
   if (hand) open.push(`a hand step for the operator in the reply${reading && reading.hand_step ? ' (read by the reply classifier)' : ''}`);
@@ -219,7 +265,7 @@ function judge(input) {
     `or withhold the release and say what is awaited. Open: ${open.join('; ')}`;
 }
 
-module.exports = { judge, replyText, BUILTIN_RELEASE, BUILTIN_HAND, BANG, rx, handNamed, recordOf };
+module.exports = { judge, sessionRelease, replyText, BUILTIN_RELEASE, BUILTIN_HAND, BANG, rx, handNamed };
 
 if (require.main === module) {
   let raw = '';

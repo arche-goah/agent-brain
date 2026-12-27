@@ -51,6 +51,12 @@ else
   bad "no producer-writes instruction in the analysis prompt — the findings would come back through the return value again"
 fi
 
+if grep -q "^assertExits(rep.index, rawCount, " "$WF"; then
+  ok "the report is gated by assertExits() against the counted findings"
+else
+  bad "no assertExits() gate — a finding could leave the run without an exit"
+fi
+
 # ── 2. behaviour: the real helper against synthetic analysis files ─────────
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -103,6 +109,18 @@ console.log(loud(rr('', 0)) ? 'PASS empty-report-path-loud' : 'FAIL empty-report
 console.log(loud(rr('/scratch/other.md', 50)) ? 'PASS wrong-report-path-loud' : 'FAIL wrong-report-path-loud')
 console.log(loud(rr('/scratch/dream-2026-10-05.md', 0)) ? 'PASS zero-byte-report-loud' : 'FAIL zero-byte-report-loud')
 console.log(loud(rr('/scratch/dream-2026-10-05.md', undefined)) ? 'PASS unmeasured-report-loud' : 'FAIL unmeasured-report-loud')
+const ex = (index, n) => {
+  try { assertExits(index, n, 'fixture'); return null }
+  catch (e) { return (e instanceof Error && !(e instanceof ReferenceError) && /^fixture:/.test(e.message)) ? e.message : 'CRASH' }
+}
+const two = [{ key: 'MD-a', exit: 'ai-does-it' }, { key: 'MD-b', exit: 'drop' }]
+console.log(ex(two, 2) === null ? 'PASS exits-complete-silent' : 'FAIL exits-complete-silent')
+console.log(ex([], 0) === null ? 'PASS no-findings-silent' : 'FAIL no-findings-silent')
+console.log(loud(ex(two, 3)) ? 'PASS finding-without-exit-loud' : 'FAIL finding-without-exit-loud')
+console.log(loud(ex(undefined, 1)) ? 'PASS missing-index-loud' : 'FAIL missing-index-loud')
+const odd = ex([two[0], { key: 'MD-b', exit: 'later' }], 2)
+console.log(loud(odd) && odd.includes('MD-b=later') ? 'PASS unknown-exit-named' : 'FAIL unknown-exit-named')
+console.log(loud(ex([two[0], two[0]], 2)) ? 'PASS key-used-twice-loud' : 'FAIL key-used-twice-loud')
 JS
 
 out="$(FOUND_ALL="$FOUND_ALL" FOUND_ONE_MISSING="$FOUND_ONE_MISSING" node "$TMP/harness.js" 2>&1)" \

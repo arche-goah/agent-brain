@@ -585,13 +585,15 @@ mkdir -p "$T/swcfg/sessions"
 swname() { # $1 the session's registered name, $2 the pattern -> the gate's answer
   printf '{"pid":4242,"sessionId":"sw-session-1","cwd":"%s","name":"%s"}\n' "$(native "$SW")" "$1" > "$T/swcfg/sessions/s.json"
   printf '{"standing_watch_session": "%s", "repo_watches": []}\n' "$2" > "$SW/.claude/rules/collab-watch.json"
+  [ -z "${3-}" ] || printf '{"pid":4242,"sessionId":"sw-session-2","cwd":"%s","name":"%s"}\n' "$(native "$SW")" "$3" > "$T/swcfg/sessions/s2.json"
   printf '{"session_id":"sw-session-1","transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$T/g1.jsonl")" "$(native "$SW")" \
     | CLAUDE_CONFIG_DIR="$(native "$T/swcfg")" SESSION_AREAS_ALIVE=4242 CLAUDE_PROJECT_DIR="$(native "$SW")" node "$G" 2>&1
 }
-[ -z "$(swname brain-helper-1 'main-core$')" ] && ok "(g) another session is the watching one: pass" || bad "(g) a session that is not the watching one was held"
+case "$(swname brain-helper-1 'main-core$')" in *'"decision":"block"'*) ok "(g) the watching session is gone: the duty is back";; *) bad "(g) released although no watching session lives";; esac
+[ -z "$(swname brain-helper-1 'main-core$' brain-main-core)" ] && ok "(g) another session is the watching one: pass" || bad "(g) a session that is not the watching one was held"
 case "$(swname brain-main-core 'main-core$')" in *'"decision":"block"'*) ok "(g) the named session still owes the watch";; *) bad "(g) the named session passed";; esac
 case "$(swname brain-helper-1 '([')" in *'"decision":"block"'*) ok "(g) an unreadable pattern keeps the duty";; *) bad "(g) an unreadable pattern released it";; esac
-rm -f "$T/swcfg/sessions/s.json"; printf '{"standing_watch_session": "main-core$", "repo_watches": []}\n' > "$SW/.claude/rules/collab-watch.json"
+rm -f "$T/swcfg/sessions/s.json" "$T/swcfg/sessions/s2.json"; printf '{"standing_watch_session": "main-core$", "repo_watches": []}\n' > "$SW/.claude/rules/collab-watch.json"
 check "(g) a session without a readable name keeps the duty" "$T/g1.jsonl" block "$SW"
 
 # --- (h) "nothing open" while a CI verdict of this session is unread (measured 2026-10-18: a

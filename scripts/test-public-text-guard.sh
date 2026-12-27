@@ -110,6 +110,12 @@ expect "-c user.email=<private address> blocks"             block "$T/pubclone" 
 expect "--author=<named> in a private clone passes (control)" allow "$T/privclone" 'git commit --author="Zorbalina Example <z@example.org>" -m "clean"'
 pse=$(json=$(CMD='$env:GIT_AUTHOR_NAME = "Zorbalina Example"; git commit -m clean' CWD="$NT/pubclone" node -e 'process.stdout.write(JSON.stringify({tool_name: "PowerShell", cwd: process.env.CWD, tool_input: {command: process.env.CMD}}))'); printf '%s' "$json" | CLAUDE_PROJECT_DIR="$NT/brain" node "$GATE" >/dev/null 2>&1; echo $?)
 [ "$pse" = 2 ] && ok "PowerShell \$env:GIT_AUTHOR_NAME = <named> blocks" || bad "PowerShell \$env:GIT_AUTHOR_NAME = <named> blocks (rc=$pse)"
+# PowerShell's --% takes the text as it stands, but not past a && (own read of #1291: a comment behind one went out unread)
+for c in 'git fetch --% origin && gh pr comment 1 -R o/pub --body "thanks zorbalina"' "git status '--%' & gh pr comment 1 -R o/pub --body \"thanks zorbalina\""; do
+  json=$(CMD="$c" CWD="$NT" node -e 'process.stdout.write(JSON.stringify({tool_name: "PowerShell", cwd: process.env.CWD, tool_input: {command: process.env.CMD}}))')
+  printf '%s' "$json" | CLAUDE_PROJECT_DIR="$NT/brain" node "$GATE" >/dev/null 2>&1; rc=$?
+  [ "$rc" = 2 ] && ok "PowerShell, a comment behind --%: ${c%% gh*}" || bad "PowerShell, a comment behind --% passed (rc=$rc): ${c%% gh*}"
+done
 # The mask rule lives in ONE place, scripts/leak-scan.py mask_accounts(); the guard's JS copy is held equal to it here.
 for s in "thanks @Zorbalina-lights" "zorbalina-lights and zorbalina" "x-Zorbalina-lights" "Zorbalina-lightsx" "ZORBALINA-LIGHTS!"; do
   js=$(node -e 'process.stdout.write(require(process.argv[1]).maskAccounts(process.argv[2], ["Zorbalina-lights", "zorbalina"], ["zorbalina"]))' "$(native "$GATE")" "$s")
@@ -321,6 +327,17 @@ done
 cp "$SC/named.sh" "$SC/test-named.sh"
 expect "a script named like a fixture that posts still blocks (control)" block "$T" "bash $NT/scripts/test-named.sh 5"
 expect "a real post beside probe arguments still blocks (control)" block "$T" "bash $NT/scripts/probes-post.sh 5"
+# 2026-12-23: a brain's own gate test without the line was held twice as a post, and the refusal did not say what was missing
+for x in test-own-gate.sh own-gate.sh; do printf '%s\n' '#!/bin/bash' 'gh pr comment 1 -R o/pub --body-file nope.md' > "$SC/$x"; done
+hint() { CWD="$(native "$T")" CMD="bash $NT/scripts/$1" node -e 'process.stdout.write(JSON.stringify({tool_name: "Bash", cwd: process.env.CWD, tool_input: {command: process.env.CMD}}))' | CLAUDE_PROJECT_DIR="$NT/brain" node "$GATE" 2>&1 >/dev/null; }
+case "$(hint test-own-gate.sh)" in *BLOCKED*"# covers:"*) ok "a held test is told of the covers: line" ;; *) bad "no hint: $(hint test-own-gate.sh)" ;; esac
+case "$(hint own-gate.sh)" in *"# covers:"*) bad "the hint stands for a script that is no test" ;; *BLOCKED*) ok "control: another held script is not" ;; *) bad "own-gate.sh was not held" ;; esac
+# ... in every refusal a test can meet, not only the unreadable text: a watched name, a leak pattern
+printf '%s\n' '#!/bin/bash' 'gh pr comment 1 -R o/pub --body "thanks zorbalina"' > "$SC/test-own-name.sh"
+printf '%s\n' '#!/bin/bash' "gh pr comment 1 -R o/pub --body \"see /Users/""someperson/x\"" > "$SC/test-own-leak.sh"
+case "$(hint test-own-name.sh)" in *"watch list: "*"# covers:"*) ok "a test held for a name is told of it too" ;; *) bad "no hint: $(hint test-own-name.sh)" ;; esac
+case "$(hint test-own-leak.sh)" in *"leak-scan refuses"*"# covers:"*) ok "a test held for a leak pattern is told of it too" ;; *) bad "no hint: $(hint test-own-leak.sh)" ;; esac
+case "$(hint named.sh)" in *"# covers:"*) bad "the hint stands for a named script that is no test" ;; *BLOCKED*) ok "control: a named script that is no test is not" ;; *) bad "named.sh was not held" ;; esac
 # A named post the shell RUNS is read with its text (review of #615, the Windows instance: all of these passed before)
 expect "a named post through bash -c blocks"                 block "$T" "bash -c 'gh pr comment 1 -R o/pub --body \"thanks zorbalina\"'"
 expect "a named post through bash -lc blocks"                block "$T" "bash -lc 'gh pr comment 1 -R o/pub --body \"thanks zorbalina\"'"
@@ -623,9 +640,13 @@ expect "two posts, the first text on a continuation line: blocks" block "$T/priv
 gh pr comment 2 -R o/pub --body "ok"'
 expect "two posts, the first text in a substitution: blocks"      block "$T/privclone" "gh pr comment 1 -R o/pub --body \$(cat $NT/named.md); gh pr comment 2 -R o/priv --body ok"
 expect "two posts sharing a folder variable, clean files: passes" allow "$T/privclone" "D=$NT; gh issue comment 1 -R o/pub --body-file \$D/clean.md; gh issue comment 2 -R o/pub --body-file \$D/clean.md"
+# The hook's own folder is a PRIVATE clone with the watch list: read as the shell's folder it would let the text pass
+# (review of #1043: with a folder that is no git repo the old reader was green here too).
+git clone -q "$T/privclone" "$T/privbrain" 2>/dev/null; git -C "$T/privbrain" remote set-url origin git@github.com:o/priv.git
+mkdir -p "$T/privbrain/.claude/rules"; cp "$B/.claude/rules/leak-names.json" "$T/privbrain/.claude/rules/"
 for v in 'git -C "$CLAUDE_PROJECT_DIR" commit -m "zorbalina"' 'cd "$CLAUDE_PROJECT_DIR" && git commit -m "zorbalina"' 'cd "${CLAUDE_PROJECT_DIR}" && gh pr comment 1 --body "zorbalina"'; do
   json=$(CWD="$(native "$T/pubclone")" CMD="$v" node -e 'process.stdout.write(JSON.stringify({tool_name: "Bash", cwd: process.env.CWD, tool_input: {command: process.env.CMD}}))')
-  printf '%s' "$json" | CLAUDE_PROJECT_DIR="$NT/brain" node "$GATE" >/dev/null 2>&1; rc=$?
+  printf '%s' "$json" | CLAUDE_PROJECT_DIR="$NT/privbrain" node "$GATE" >/dev/null 2>&1; rc=$?
   [ "$rc" = 2 ] && ok "a folder only the hook knows, public cwd: blocks ($v)" || bad "$v (rc=$rc, want block)"
 done
 

@@ -1,0 +1,6 @@
+{
+  "_comment": "The folders the operator opens (docs/human-navigable-folders.md). Read by core/scripts/folder-hygiene.py. roots: '<dir>' = one root, '<dir>/*' = every folder in it is a root of its own, may start with ~. work_folders: names of folders that hold working material and are not looked at. keep: versioned names that are no superseded drafts, each as {\"path\": \"<glob over the full path>\", \"why\": \"<reason>\"}. Empty roots = nothing is checked.",
+  "roots": [],
+  "work_folders": [],
+  "keep": []
+}

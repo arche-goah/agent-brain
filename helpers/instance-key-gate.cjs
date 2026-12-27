@@ -69,12 +69,19 @@ function unquote(s) {
   return s.replace(/^(['"])(.*)\1$/, '$2');
 }
 
+/** The text of a settings file, decoded as scripts/json_file.py does it: one file gives every reader one id (review of #1274). */
+function settingsText(file) {
+  const b = fs.readFileSync(file);
+  const wide = b.length > 1 && (b[0] === 0xff && b[1] === 0xfe ? b : b[0] === 0xfe && b[1] === 0xff ? b.swap16() : null);
+  return (wide ? wide.toString('utf16le') : b.toString('utf8')).replace(/^\uFEFF/, '');
+}
+
 function selfId(root) {
   let raw = process.env.SHARED_MEMORY_SELF || '';
   if (!raw) {
     for (const name of ['settings.local.json', 'settings.json']) {
       try {
-        const env = (JSON.parse(fs.readFileSync(path.join(root, '.claude', name), 'utf8')).env) || {};
+        const env = (JSON.parse(settingsText(path.join(root, '.claude', name))).env) || {};
         if (env.SHARED_MEMORY_SELF) { raw = String(env.SHARED_MEMORY_SELF); break; }
       } catch (e) { /* not there */ }
     }

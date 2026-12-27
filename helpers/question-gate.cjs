@@ -298,6 +298,8 @@ function operatorAfter(tp, q, rx, after) {
     if (!line.trim()) continue;
     let d; try { d = JSON.parse(line); } catch (e) { continue; }
     if (!seen && !Number.isNaN(since) && Date.parse(d.timestamp || '') >= since) seen = true;
+    const queued = queuedHumanPrompt(d);   // typed while the agent worked: no user record, the operator's words all the same
+    if (queued) { if (seen) out.push(queued.trim()); continue; }
     const msg = d.message; if (!msg || !isTranscriptRecord(d)) continue;
     if (msg.role === 'assistant' && Array.isArray(msg.content)) {
       if (!seen) {

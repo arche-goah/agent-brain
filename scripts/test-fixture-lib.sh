@@ -14,7 +14,9 @@ LIB="$HERE/fixture-lib.sh"
 pass=0; total=0
 ok()  { echo "  OK  $1"; pass=$((pass + 1)); total=$((total + 1)); }
 bad() { echo "  FAIL $1"; total=$((total + 1)); }
-T="$(mktemp -d)"
+# As the shell names the folder: with TMPDIR in drive form (C:/x) mktemp answers in that form, the children print the other one,
+# and the controls below would hand the drive form to the library (Windows review of #1290: 24 of 28)
+T="$(mktemp -d)" && T="$(cd "$T" && pwd)" || { echo "  FAIL no temp folder"; echo "RESULT 0/1"; exit 1; }
 trap 'rm -rf "$T"' EXIT
 
 dec() { # $1 name, $2 output, $3 rc, $4 expected decision
@@ -41,6 +43,15 @@ child() {
   printf '%s\n' '#!/usr/bin/env bash' 'set -u' '. "$(dirname "$0")/fixture-lib.sh"' "$2" > "$1/scripts/s.sh"
   bash "$1/scripts/s.sh" 2>&1
 }
+echo "a temp folder in drive form:"
+mkdir -p "$T/cyg"; printf '%s\n' '#!/usr/bin/env bash' 'echo "/c/${2#C:/}"' > "$T/cyg/cygpath"; chmod +x "$T/cyg/cygpath"
+for lib in fixture-lib.sh reader-fixtures.sh; do
+  # mktemp of the library itself runs in /c/..., which is not there on every system: only the variable is asked
+  got=$(PATH="$T/cyg:$PATH" TMPDIR=C:/x bash -c '. "$1" 2>/dev/null; printf %s "$TMPDIR"' _ "$HERE/$lib")
+  [ "$got" = /c/x ] && ok "$lib: C:/x becomes /c/x, no colon for PATH" || bad "$lib: TMPDIR is '$got'"
+  got=$(TMPDIR="$T" bash -c '. "$1"; rm -f "${FIXTURE_COUNT_FILE:-}"; printf %s "$TMPDIR"' _ "$HERE/$lib")
+  [ "$got" = "$T" ] && ok "$lib: control, another form stays" || bad "$lib: control: TMPDIR is '$got'"
+done
 echo "a missing subject:"
 CORE="$T/core"; mkdir -p "$CORE/helpers"; : > "$CORE/core-contract.json"; : > "$CORE/CONVENTIONS.md"; : > "$CORE/helpers/here.cjs"
 out=$(child "$CORE" 'need_subject G helpers/gone.cjs; ok "never reached"; fixture_end'); rc=$?

@@ -29,6 +29,8 @@
 #         loses nothing. Empty = everything. WHY (measured 2026-11-12, 3D session): the session holding the
 #         watch is the one it wakes - about 14 grandMA and core events reached a 3D conversation, the
 #         operator (translated): "none of this interests me here". The party scope cannot say "only my topic".
+# Wake:   `wake_filter` in the config: which of these lines wake the session at once, wait, or are left out
+#         (scripts/collab-watch-wake.cjs). $COLLAB_WATCH_WAKE set to anything = unfiltered.
 # State:  $COLLAB_WATCH_STATE, default <instance>/.claude-state/collab-watch — cursors AND
 #         locks of every channel. Its own shared-memory cursor on purpose: sharing the cursor
 #         of the session-start check lets ANY session's start consume a find before the
@@ -115,6 +117,14 @@ show_filter() {
 if [[ "${1:-}" == "--filter-stdin" ]]; then sm_scope_filter; exit 0; fi
 if [[ "${1:-}" == "--show-stdin" ]]; then show_filter; exit 0; fi
 if [[ "${1:-}" == "--logins-for" ]]; then logins_for_tag "${2:-}"; exit 0; fi
+
+# What WAKES this session: with a `wake_filter` in the config the whole output, as holder and as follower, goes through
+# collab-watch-wake.cjs (own events dropped, merges and pushes held and told together). events.log is written before
+# it and keeps every line. The variable keeps the re-exec of a takeover from putting a second filter behind the first.
+if [[ $# -eq 0 && -z "${COLLAB_WATCH_WAKE:-}" ]] && grep -q '"wake_filter"' "$CONFIG" 2>/dev/null && command -v node >/dev/null 2>&1; then
+  export COLLAB_WATCH_WAKE=1
+  exec > >(exec node "$HERE/collab-watch-wake.cjs" "$CONFIG" "$INSTANCE")
+fi
 
 # One set per machine, whatever state dir a session names (2026-12-08, measured on the macOS instance): a topic session
 # armed with its own state dir under the brain's .claude-state polled all 24 repos a second time - two full sets until

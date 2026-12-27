@@ -141,6 +141,23 @@ case "$rc:$out" in
   *) bad "inert case under the plugin: rc=$rc out='$(printf '%s' "$out" | head -1)'";;
 esac
 
+#    ... and a live-read domain of `paths` alone (files for the operator's hand) needs no watchdog check, one that
+#    also names tools does
+B="$T/paths"; make_brain "$B"
+[ -f "$B/core/helpers/live-watchdog.cjs" ] || : > "$B/core/helpers/live-watchdog.cjs"
+printf '{"domains": [{"name": "handed", "paths": ["x"], "required": [{"path": "docs/x.md"}]}]}\n' > "$B/.claude/rules/live-read.json"
+out="$(CLAUDE_CONFIG_DIR="$T/cfg-ship" "$PY" "$HC" "$B" 2>&1)"; rc=$?
+case "$rc:$out" in
+  0:) ok "a domain of paths alone asks for no watchdog check";;
+  *) bad "paths-only domain: rc=$rc out='$(printf '%s' "$out" | head -1)'";;
+esac
+printf '{"domains": [{"name": "handed", "paths": ["x"], "tools": ["^mcp__x__"], "required": [{"path": "docs/x.md"}]}]}\n' > "$B/.claude/rules/live-read.json"
+out="$(CLAUDE_CONFIG_DIR="$T/cfg-ship" "$PY" "$HC" "$B" 2>&1)"; rc=$?
+case "$rc:$out" in
+  1:*'live system "handed" (live-read.json) has no check'*) ok "a domain with paths and tools still asks for one";;
+  *) bad "paths and tools domain: rc=$rc out='$(printf '%s' "$out" | head -1)'";;
+esac
+
 #    ... and an instance hook whose file name merely ENDS in a shipped name is no copy
 B="$T/suffix"; make_brain "$B"
 "$PY" -c 'import json,sys

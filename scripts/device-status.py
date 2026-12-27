@@ -31,6 +31,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from plugin_records import own_record  # noqa: E402
+import json_file  # noqa: E402  the one JSON reader (a byte order mark is no reason to miss the settings)
 
 # The session start parses this output; left to the platform, Windows' console code page
 # mangles the dashes in these lines (os-traps OS-9).
@@ -55,11 +56,7 @@ def run(cmd, cwd=None):
 
 
 def load(path, default=None):
-    try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return default
+    return json_file.load(path, default, notes=[])   # an unreadable file reads as absent here, as before
 
 
 def shared_repo():

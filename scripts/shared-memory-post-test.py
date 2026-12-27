@@ -1004,6 +1004,43 @@ def main() -> int:
         check("--push: a refusal by the remote is named, exit 3", r.returncode == 3 and "NOT pushed" in r.stdout, r.stdout + r.stderr)
         tries = (origin / "tries").read_text(encoding="utf-8").count("try")
         check("--push: a refusal that only sounds like a race is tried once", tries == 1, f"{tries} tries")
+    # no --push, two sessions in one checkout (2026-12-22, measured on the Windows instance: the commit list named three
+    # files of another session's unsaved entry): the list names what THIS run wrote, and says what was changed before it
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp)
+        for c in (["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "t"],
+                  ["config", "core.autocrlf", "false"]):
+            subprocess.run(["git", "-C", str(repo), *c], capture_output=True)
+        for area in ("core", "web"):
+            (repo / area).mkdir()
+            (repo / area / "LOG.md").write_text("# Log\n", encoding="utf-8")
+        (repo / "parties.json").write_text(json.dumps({"people": {
+            "kim": {"github": "k", "devices": {"kim-pc": {"os": "windows"}}},
+            "alex": {"github": "a", "devices": {"alex-mac": {"os": "macos"}}}}}), encoding="utf-8")
+        subprocess.run([sys.executable, str(HERE / "shared-memory-index.py"), "--repo", str(repo), "--write"], capture_output=True)
+        for c in (["add", "-A"], ["commit", "-qm", "seed"]):
+            subprocess.run(["git", "-C", str(repo), *c], capture_output=True)
+        alone = post(repo, "request", "--area", "web", "--to", "kim-pc", "--title", "Theirs unsaved", "--body", "x", me="alex-mac")
+        (repo / "web" / "draft.txt").write_text("their draft\n", encoding="utf-8")
+        r = post(repo, "note", "--area", "core", "--to", "alex-mac", "--title", "Mine", "--body", "y")
+        mine, theirs = f"core/note-mine-{STATE}.md", f"web/request-theirs-unsaved-{STATE}.md"
+        lines = r.stdout.splitlines()
+        listed = {l.strip() for l in lines if l.startswith("  ")}
+        nxt = next((l for l in lines if l.startswith("next: git -C ")), "")
+        check("two sessions, no --push: the list names this run's entry, its LOG and the index pages it wrote",
+              alone.returncode == 0 and r.returncode == 0 and {mine, "core/LOG.md", "core/INDEX.md", "INDEX.md"} <= listed,
+              alone.stdout + alone.stderr + r.stdout + r.stderr)
+        check("  ... and not another session's unsaved files, in the list or in the next line",
+              not {theirs, "web/LOG.md", "web/draft.txt"} & listed and mine in nxt and "web/" not in nxt, r.stdout)
+        check("  ... which it names as left out", any(l.startswith("not written by this run, left out: ") and theirs in l
+                                                       and "web/draft.txt" in l for l in lines), r.stdout)
+        check("  ... and the root index both wrote stays in the list, named as carrying both",
+              "INDEX.md" in listed and any(l.startswith("changed here before this run too: ")
+                                           and "INDEX.md" in l.split(": ", 1)[1].split(" - ")[0].split(", ") for l in lines),
+              r.stdout)
+        check("control: alone in a clean checkout neither line is printed",
+              "left out" not in alone.stdout and "before this run too" not in alone.stdout and f"  {theirs}" in alone.stdout,
+              alone.stdout)
     print("shared-memory-post: all cases pass" if not fails else f"shared-memory-post: {fails} FAILURES")
     return 1 if fails else 0
 

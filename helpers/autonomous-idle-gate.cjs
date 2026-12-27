@@ -31,8 +31,8 @@
  * The tokens are fixed and language-neutral; the text around them is the instance's language.
  * Neither a ScheduleWakeup nor a running waiter counts (since 2026-10-29, see judge()): a wakeup while own
  * work is doable now is the same idle stop under another name, and a waiter wakes the session for its own
- * event only. The skill still sets the wakeup before every turn end - it keeps the run alive, it does not
- * end the turn. (This list named the wakeup as a third end form until 2026-11-02; measured that day on the
+ * event only. The skill autonomous-run sets a wakeup at every turn end but the last - it keeps the run alive, it does
+ * not end the turn. (This list named the wakeup as a third end form until 2026-11-02; measured that day on the
  * Windows instance: a turn ended on a wakeup alone, trusting this header, and was blocked.)
  * Every end line is a claim about the list, so the same turn must have MEASURED the list:
  * a call of `core/scripts/open-items.py`, or of an instance command named as data
@@ -79,7 +79,7 @@ const path = require('path');
 const { isShell } = require('./shell-tools.cjs');   // Bash AND PowerShell, one list
 const { segments, commandWords } = require('./shell-segments.cjs');
 const { autonomousMode, answers, promptText, HOOK_ECHO: PROMPT_ECHO } = require('./autonomous-mode.cjs');
-const { isTranscriptRecord, isNotification, isSkillExpansion, isTypedSkill, typedCommand, isAgentOrigin, queuedHumanPrompt, operatorWords, FRAMES, LOCAL } = require('./turn-kind.cjs');
+const { transcriptLines, isTranscriptRecord, isNotification, isSkillExpansion, isTypedSkill, typedCommand, isAgentOrigin, queuedHumanPrompt, operatorWords, FRAMES, LOCAL } = require('./turn-kind.cjs');
 const { closeOpenEnds } = require('./close-stamp.cjs');
 const { newestExitKind } = require('./ledger-exit.cjs');
 
@@ -210,7 +210,7 @@ function writeList(root, sessionId, ids) {
 /** The running turn: its final assistant text and whether it called ScheduleWakeup. */
 function turnOf(tp) {
   let lines;
-  try { lines = fs.readFileSync(tp, 'utf8').split('\n'); } catch (e) { return null; }
+  try { lines = transcriptLines(tp); } catch (e) { return null; }
   let text = ''; let wake = false; let asked = false; let ans = ''; let cmds = []; let prev = null; let lastUserIsNotification = false; let since = '';
   let opener = '';   // the user record that opened the turn (see ownEventsOnly)
   let lastEndText = '';
@@ -332,10 +332,13 @@ function ownEventsOnly(opener, key) {
 const squash = (s) => String(s || '').toLowerCase().replace(/[\s ]+/g, ' ').trim();
 const operatorSaid = (tp) => operatorMessages(tp).map((m) => m.s).join('\n');
 /** The same, one squashed entry per operator message, in transcript order: {s, ans} - ans marks a question-tool answer. */
+const messages = new WeakMap();   // by the lines they were read from: asked three times per turn end
 function operatorMessages(tp) {
   let lines;
-  try { lines = fs.readFileSync(tp, 'utf8').split('\n'); } catch (e) { return []; }
+  try { lines = transcriptLines(tp); } catch (e) { return []; }
+  if (messages.has(lines)) return messages.get(lines);
   const out = []; const askIds = new Set(); let command = '';
+  messages.set(lines, out);
   for (const line of lines) {
     if (!line.trim()) continue;
     let d; try { d = JSON.parse(line); } catch (e) { continue; }
@@ -427,7 +430,7 @@ function workThroughOrders(root, tp) {
   try { const oi = require('./open-items-gate.cjs'); offer = oi.patterns(root, 'offer'); go = oi.patterns(root, 'goahead'); scope = oi.patterns(root, 'scope'); }
   catch (e) { return []; }  // CHECK-OK: [] = no order read; a written released: line still releases
   let lines;
-  try { lines = fs.readFileSync(tp, 'utf8').split('\n'); } catch (e) { return []; }  // CHECK-OK: unreadable transcript proves no order
+  try { lines = transcriptLines(tp); } catch (e) { return []; }  // CHECK-OK: unreadable transcript proves no order
   const out = []; const offerAsks = new Map(); let pending = null;
   const take = (raw, offerText) => {
     const s = squash(raw);
@@ -572,7 +575,7 @@ function answeredStartOffer(root, tp) {
   try { const oi = require('./open-items-gate.cjs'); offer = oi.patterns(root, 'offer'); go = oi.patterns(root, 'goahead'); }
   catch (e) { return false; }  // CHECK-OK: false = this reader proves no release; the recorded release (start-findings.py release) still decides - the path before this reader
   let lines;
-  try { lines = fs.readFileSync(tp, 'utf8').split('\n'); } catch (e) { return false; }  // CHECK-OK: an unreadable transcript proves no answered offer; the recorded release still decides
+  try { lines = transcriptLines(tp); } catch (e) { return false; }  // CHECK-OK: an unreadable transcript proves no answered offer; the recorded release still decides
   let offered = false;
   for (const line of lines) {
     if (!line.trim()) continue;
