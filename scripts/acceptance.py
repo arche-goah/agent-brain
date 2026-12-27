@@ -32,13 +32,17 @@ Usage:
   acceptance.py write <result> --inventory TEXT --facts TEXT --fresh-eyes-report FILE [--answer "N: done|rejected: why"]...
                                [--claims FILE]
   acceptance.py check <result>            exit 0 = accepted, 1 = not
-  acceptance.py open  <result>            opens the result in the default viewer ONLY when accepted
+  acceptance.py open  <result>            opens the result ONLY when accepted: in the default browser, or with the
+                                          instance's own opener, `.claude/rules/acceptance.json`
+                                          {"opener": ["scripts/show.sh"]} - a command and its arguments, the file's URI
+                                          comes last; a relative command counts from the project folder
   acceptance.py selftest
 """
 import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -54,9 +58,13 @@ ANSWER_RE = re.compile(r"^\s*(\d+)\s*:\s*(done|rejected)\s*:\s*(.+)$", re.S)
 SOURCE_RE = re.compile(r"\b20\d\d-\d\d-\d\d\b|/|\bmeasured\b|\bgemessen\b", re.I)
 
 
+def project():
+    return Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+
+
 def store():
     d = os.environ.get("ACCEPTANCE_DIR")
-    return Path(d) if d else Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()) / ".claude-state" / "acceptance"
+    return Path(d) if d else project() / ".claude-state" / "acceptance"
 
 
 def digest(path):
@@ -149,11 +157,31 @@ def write(path, inventory, facts, report, answers, claims=None):
     return check(path)
 
 
+def show(uri):
+    """Open the accepted result; the error as text, "" when it went well. A configured opener that fails is named and
+    nothing else opens: the operator set it because the default window is the wrong one."""
+    try:
+        conf = json_file.load(project() / ".claude" / "rules" / "acceptance.json", {})
+    except json_file.Unreadable as e:
+        return str(e)
+    cmd = conf.get("opener") if isinstance(conf, dict) else None
+    if not cmd:
+        webbrowser.open(uri)  # browser, not the OS image viewer: it renders at once
+        return ""
+    if not isinstance(cmd, list) or not all(isinstance(c, str) for c in cmd):
+        return "acceptance.json: `opener` is a list of strings, the command and its arguments"
+    own = project() / cmd[0]
+    try:
+        rc = subprocess.run([str(own) if own.is_file() else cmd[0], *cmd[1:], uri]).returncode
+    except OSError as e:
+        return "opener %s: %s" % (cmd[0], e.strerror or e)
+    return "opener %s ended with exit code %d" % (cmd[0], rc) if rc else ""
+
+
 def open_result(path):
     ok, why = check(path)
-    if ok:
-        webbrowser.open(Path(path).resolve().as_uri())  # browser, not the OS image viewer: it renders at once
-    return ok, why
+    err = show(Path(path).resolve().as_uri()) if ok else ""
+    return (False, "accepted, but not opened - " + err) if err else (ok, why)
 
 
 def selftest():
@@ -177,7 +205,24 @@ def selftest():
     assert not check(p)[0], "a claim without a source must fail"
     write(p, "i" * 30, "f" * 30, rep, good, parse_claims("Wall 3.2 m || measured on site 2026-12-01"))
     assert check(p)[0], "sourced claims must pass"
+    os.environ["CLAUDE_PROJECT_DIR"] = d
+    rules = Path(d) / ".claude" / "rules"
+    rules.mkdir(parents=True)
+    seen, opened = Path(d) / "seen.txt", []
+    (Path(d) / "opener.py").write_bytes(b"import sys; open(sys.argv[1], 'wb').write(sys.argv[2].encode())")
+    real, webbrowser.open = webbrowser.open, opened.append
+    assert open_result(p)[0] and len(opened) == 1, "without a setting the default browser opens it"
+    setting = [sys.executable, str(Path(d) / "opener.py"), str(seen)]
+    (rules / "acceptance.json").write_bytes(json.dumps({"opener": setting}).encode())
+    assert open_result(p)[0] and seen.read_bytes() == Path(p).resolve().as_uri().encode(), "the instance's opener gets the URI"
+    for bad in ('{"opener": ["no-such-opener"]}', '{"opener": "a string"}', "{broken",
+                json.dumps({"opener": [sys.executable, "-c", "raise SystemExit(3)"]})):
+        (rules / "acceptance.json").write_bytes(bad.encode())
+        assert not open_result(p)[0], "an opener that does not work is named: " + bad
+    assert len(opened) == 1, "with an opener set the default browser stays closed"
+    webbrowser.open = real
     Path(p).write_bytes(b"changed")
+    assert not open_result(p)[0], "a changed result is not opened"
     assert not check(p)[0], "a result changed after its acceptance must fail"
     q = str(Path(d) / "other.png")
     Path(q).write_bytes(b"other")
