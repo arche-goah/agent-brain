@@ -29,6 +29,14 @@
  *   CONDITION-MET: <the condition, in the operator's words> — <evidence: where/when it was met>
  * or
  *   CONDITION-NONE: <why this word is no condition here>
+ * CONDITION-NONE does not pass a release (a pushed tag, `gh release`) when the message that carries the condition names a
+ * release itself: "we want his feedback before the cut", and the tag went out 23 seconds after the hold with a reading of
+ * the agent's own (operator 2026-12-27). Then only CONDITION-MET with its evidence passes, or the operator's answer to a
+ * question. Replay over 45 days: 492 holds, 366 passed by CONDITION-NONE; this one is the only release among them whose
+ * condition named the release.
+ * A stop on a release ("do not cut yet", "wait with the release until X") stays in force over later messages, until
+ * CONDITION-MET: the event that met it, or `operator "<his newer words>"`, looked up in what he wrote since
+ * (release-stop.cjs). No model verdict waives it.
  * The gate does not judge the condition; it forces the check that was skipped. A false
  * positive costs one line. Everything else — a read, an edit, a commit, a single agent —
  * stays free: those are the steps that establish whether the condition holds.
@@ -52,6 +60,8 @@ const { answerTexts: classifierAnswerTexts } = require('./intent-classifier.cjs'
 const { isGitPush, isSharedMemoryPush } = require('./git-push.cjs');
 const { answerHalves, invocations } = require('./published-text.cjs');
 const { intents, intentFor, intentExact } = require('./autonomous-mode.cjs');
+
+const { cutCall, standingStop, quoteCheck } = require('./release-stop.cjs');
 
 let data = '';
 process.stdin.setEncoding('utf8');
@@ -148,7 +158,7 @@ function buildRegex(cwd) {
     const extra = JSON.parse(fs.readFileSync(p, 'utf8'));
     if (Array.isArray(extra.condition_patterns)) {
       for (const s of extra.condition_patterns) {
-        try { new RegExp(s); patterns.push(s); } catch (e) { /* skip broken regex */ }
+        try { new RegExp(s, 'iu'); patterns.push(s); } catch (e) { /* skip broken regex */ }
       }
     }
   } catch (e) { /* no instance file -- built-ins only */ }
@@ -188,7 +198,7 @@ function waitRegex(cwd) {
   try {
     const extra = JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'condition-patterns.json'), 'utf8'));
     for (const s of Array.isArray(extra.wait_patterns) ? extra.wait_patterns : []) {
-      try { new RegExp(s); patterns.push(s); } catch (e) { /* skip broken regex */ }  // CHECK-OK: a broken instance regex is dropped; the built-in wait words still hold
+      try { new RegExp(s, 'iu'); patterns.push(s); } catch (e) { /* skip broken regex */ }  // CHECK-OK: a broken instance regex is dropped; the built-in wait words still hold
     }
   } catch (e) { /* built-ins only */ }  // CHECK-OK: condition-patterns.json is optional; without it the built-in wait words judge
   return new RegExp(patterns.join('|'), 'iu');
@@ -230,7 +240,7 @@ function actionClasses(cwd) {
     const extra = JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'condition-patterns.json'), 'utf8'));
     for (const [k, v] of Object.entries(extra.action_patterns || {})) {
       if (!words[k] || !Array.isArray(v)) continue;
-      for (const s of v) { try { new RegExp(s); words[k].push(s); } catch (e) { /* skip broken regex */ } }  // CHECK-OK: a broken instance regex is dropped; the built-in condition words still hold
+      for (const s of v) { try { new RegExp(s, 'iu'); words[k].push(s); } catch (e) { /* skip broken regex */ } }  // CHECK-OK: a broken instance regex is dropped; the built-in condition words still hold
     }
   } catch (e) { /* built-ins only */ }  // CHECK-OK: condition-patterns.json is optional; without it the built-in words judge
   const out = {};
@@ -360,13 +370,13 @@ function analyze(transcriptPath) {
   return { operator, operatorAt, answerKey, texts, agents };
 }
 
-function deny(hit, why) {
+function deny(hit, why, cut) {
   process.stdout.write(JSON.stringify({
     hookSpecificOutput: {
       hookEventName: 'PreToolUse',
       permissionDecision: 'deny',
       permissionDecisionReason:
-        'CONDITIONAL-ORDER-GATE: the operator\'s last message binds the order to a condition, '
+        'CONDITIONAL-ORDER-GATE: the operator binds the order to a condition, '
         + `and this call is ${why}.\n`
         // The classifier records only "condition: true", never the sentence: showing the message's first sentence
         // as the condition misled (macOS instance 2026-11-08 — "was willst du vorbereiten schon wieder?" shown, while the
@@ -376,7 +386,10 @@ function deny(hit, why) {
           : `Sentence: "${hit.sentence.slice(0, 160)}" (condition word: ${hit.word})\n`)
         + 'Write ONE line, then call again — either as a comment IN the call (`# CONDITION-NONE: …` in the command, a line in the prompt), or in the answer, letting that message end before the next call (its record lands only after it):\n'
         + '  CONDITION-MET: <the condition in the operator\'s words> — <evidence: where and when it was met>\n'
-        + '  CONDITION-NONE: <why this word is no condition here>\n'
+        + (hit.stop ? '  Here the line stands in the call itself. He ordered the release since then: CONDITION-MET: operator "<his words, verbatim>" <date> - the words are looked up in what he wrote after the stop.\n' : '')
+        + (hit.unsaid ? `  Not taken: ${hit.unsaid}.\n` : '')
+        + (cut ? '  CONDITION-NONE does not pass here: the message names the release itself. Not met yet: do not release, go on collecting, or ask the operator.\n'
+          : '  CONDITION-NONE: <why this word is no condition here>\n')
         + 'Reads, edits, commits and a single agent stay free — they are how the condition gets checked. '
         + '(Example: "then run the audit", written while an answer is pending, means "after that answer", not "now".)',
     },
@@ -393,14 +406,25 @@ process.stdin.on('end', () => {
   if (tool === 'Workflow') why = 'a workflow (an audit-sized run)';
   else if (tool === 'Agent') why = `agent number ${AGENT_THRESHOLD} or more in this turn`;
   else if ((tool === 'Bash' || tool === 'PowerShell') && typeof ti.command === 'string' && (EXTERNAL.test(ti.command) || ghExternal(ti.command, tool === 'PowerShell') || isGitPush(ti.command)
-    || isSharedMemoryPush(ti.command, tool === 'PowerShell'))) {
+    || isSharedMemoryPush(ti.command, tool === 'PowerShell') || cutCall(ti.command, tool === 'PowerShell'))) {
     why = 'externally effective (it leaves the machine or starts a model run)';
   } else return allow();
   if (!input.transcript_path) return allow();
 
   const cwd = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
-  let seen;
-  try { seen = analyze(input.transcript_path); } catch (e) { return allow(); }
+  const isCut = (tool === 'Bash' || tool === 'PowerShell') && cutCall(ti.command, tool === 'PowerShell');
+  let seen, standing = { stop: '', later: [] };
+  try {
+    seen = analyze(input.transcript_path);
+    if (isCut) standing = standingStop(input.transcript_path, cwd, stripQuoted, sentences);
+  } catch (e) { return allow(); }
+  // before the operator check: a /goal frame empties `operator`, and the unattended run is where a stop matters most
+  if (standing.stop) {
+    const met = MET.exec(ti.command);   // in the call only: a line for another call of this turn lifts nothing here
+    const unsaid = met ? quoteCheck(met[1], standing) : '';
+    if (met && !unsaid) return allow();
+    return deny({ sentence: standing.stop, stop: true, unsaid, word: 'a stop on the release, in force until it is met or he orders the cut' }, why, true);
+  }
   if (!seen.operator) return allow();
   // The call being judged is not in the transcript yet: it is agents + 1.
   if (tool === 'Agent' && seen.agents + 1 < AGENT_THRESHOLD) return allow();
@@ -482,6 +506,10 @@ process.stdin.on('end', () => {
     : v && typeof v === 'object' ? Object.values(v).flatMap(strings) : []);
   const call = strings(ti).join('\n');
   const turn = seen.texts.join('\n') + '\n' + call;
-  if (MET.test(turn) || NONE.test(turn)) return allow();
-  deny(hit, why);
+  if (MET.test(turn)) return allow();
+  // the classifier names no sentence, so the whole message is read then; a word hit has its own sentences
+  const said = intent && intent.condition === true ? stripQuoted(seen.operator) : hits.map((h) => h.sentence).join('\n');
+  const cut = isCut && actionClasses(cwd).release.test(said);
+  if (!cut && NONE.test(turn)) return allow();
+  deny(hit, why, cut);
 });

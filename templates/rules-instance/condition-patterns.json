@@ -12,11 +12,19 @@
     "names no action class (action_patterns) holds a push, comment or merge only when one of them, or a built-in",
     "('wait', 'until', 'hold off', 'first ... then'), matches. Example for a German operator:",
     "\"\\\\b(?:ab)?wart(?:e|en|et|est)\\\\b\", \"\\\\berst\\\\b[^\\\\n]{0,120}\\\\bdann\\\\b\", \"\\\\bzuerst\\\\b\", \"\\\\bdann\\\\s+weiter\\\\b\".",
+    "ask_wait_words / answer_wait_words: a question that asks to wait, and a yes with a condition ('yes, after his feedback'): both are stops.",
+    "cut_words: the words for a release. stop_patterns: whole forms that stop a release. A stop holds every tag",
+    "push and `gh release` over later messages until CONDITION-MET; CONDITION-NONE does not lift it, so keep them",
+    "narrow. An answer in the question tool is matched as `cut: <answer>` when its question names a cut word.",
     "_cases: the operator's real wording with the verdict the gate must reach on a Workflow call (block = a",
     "condition is read); run by core/scripts/pattern-cases.py at every self-test. Replace the English examples."
   ],
   "condition_patterns": [],
   "wait_patterns": [],
+  "cut_words": [],
+  "stop_patterns": [],
+  "ask_wait_words": [],
+  "answer_wait_words": [],
   "_cases": [
     {"text": "then run the coherence scan", "expect": "block"},
     {"text": "run the coherence scan", "expect": "allow"}

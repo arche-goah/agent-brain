@@ -247,6 +247,129 @@ mk "$T/none.jsonl" '"ok then, carry on with the scan"' 0 '"CONDITION-NONE: then 
 run_case none allow Workflow '{"scriptPath":"x.js"}'
 mk "$T/met-short.jsonl" '"after the mac answers, push it"' 0 '"CONDITION-MET: yes"'
 run_case met-short block Bash '{"command":"git push origin feat/x"}'
+# a condition that names the release is not explained away in front of a release (operator 2026-12-27: a tag went out so)
+NL='CONDITION-NONE: the feedback he wants is about the next version, this one does not carry the file'
+TAG='git -C /x/rel tag -a v1.3.5 -m r && git -C /x/rel push origin v1.3.5'
+mk "$T/cut-none.jsonl" '"put it into the suite. only cut the release once we have his feedback"' 0 "\"$NL\""
+run_case cut-none block Bash "{\"command\":\"$TAG\"}"
+msg="$(node -e 'const a=process.argv;process.stdout.write(JSON.stringify({tool_name:"Bash",tool_input:{command:a[1]},transcript_path:a[2],cwd:a[3]}))' \
+  "$TAG" "$(native "$T/cut-none.jsonl")" "$(native "$T")" | node "$G" 2>&1)"
+case "$msg" in *"does not pass here"*) ok "the message says that CONDITION-NONE does not pass a named release";; *) bad "cut message: '${msg:0:300}'";; esac
+run_case cut-none block Bash "{\"command\":\"gh release create v1.3.5 -R o/r  # $NL\"}"
+run_case cut-none allow Bash "{\"command\":\"$TAG  # CONDITION-MET: his feedback - his review stands on the PR since 19:22, approve\"}"
+run_case cut-none allow Bash '{"command":"git push origin feat/x"}'
+# a stop stays in force over a later message about something else, and CONDITION-NONE does not lift it
+mk "$T/cut-later.jsonl" '"do not cut the release yet"' 0 "\"$NL\"" '"looks good, go on with the docs"'
+run_case cut-later block Bash "{\"command\":\"$TAG\"}"
+run_case cut-later block Bash "{\"command\":\"$TAG  # $NL\"}"
+run_case cut-later allow Bash "{\"command\":\"$TAG  # CONDITION-MET: do not cut yet - his answer on the release stands on PR 12, 2026-12-27 20:10\"}"
+run_case cut-later allow Bash '{"command":"git push origin feat/x"}'
+# the operator's own order lifts it, a question about it does not
+mk "$T/cut-lift.jsonl" '"do not cut the release yet"' 0 '' '"cut the release now"'
+run_case cut-lift block Bash "{\"command\":\"$TAG\"}"
+# his newer order lifts the stop in his own words only: looked up in what he wrote after it (deep reads of #1326)
+met() { run_case "$1" "$2" Bash "{\"command\":\"$TAG  # CONDITION-MET: operator 2026-12-27 \\\"$3\\\", main green\"}"; }
+met cut-lift allow "cut the release now"
+met cut-lift allow "Cut  the release NOW"
+met cut-lift block "yes, ship it"
+mk "$T/cut-before.jsonl" '"cut the release now"' 0 '' '"no, do not cut the release yet"' '"go on"'
+met cut-before block "cut the release now"
+met cut-lift block "do not cut"
+met cut-lift block "e release no"
+met cut-lift allow "do not cut the release yet"
+run_case cut-lift block Bash "{\"command\":\"$TAG  # CONDITION-MET: operator said to cut the release now, main green\"}"
+run_case cut-lift allow Bash "{\"command\":\"$TAG  # CONDITION-MET: operator 'cut the release now', main green\"}"
+run_case cut-lift block Bash "{\"command\":\"$TAG  # CONDITION-MET: stop \\\"do not cut the release yet\\\" - operator \\\"ship it all today\\\"\"}"
+mk "$T/cut-same.jsonl" '"do not cut the release yet. No, wait: cut it now, all is in."' 0 ''
+met cut-same allow "cut it now"
+# the line stands in the call it is meant for: one written for another call of the turn lifts nothing
+mk "$T/cut-otherline2.jsonl" '"do not cut the release yet"' 0 "\"CONDITION-MET: his review of the docs PR - approve, today 19:22\""
+run_case cut-otherline2 block Bash "{\"command\":\"$TAG\"}"
+run_case cut-lift allow Bash "{\"command\":\"$TAG  # CONDITION-MET: his feedback on the release — comment on PR 12, today 20:14\"}"
+mk "$T/cut-ask.jsonl" '"do not cut the release yet"' 0 '' '"cut it now or later?"'
+run_case cut-ask block Bash "{\"command\":\"$TAG\"}"
+# a /goal frame empties the operator's word; the stop stays (Windows review of #1326)
+mk "$T/cut-goal.jsonl" '"do not cut the release yet"' 0 ''
+printf '{"isMeta":true,"message":{"role":"user","content":"A session-scoped Stop hook is now active with condition: \\"x\\"."}}\n' >> "$T/cut-goal.jsonl"
+run_case cut-goal block Bash "{\"command\":\"$TAG\"}"
+# sentences that stop nothing hold no later release, and a branch in a variable is no release here
+n=0
+for w in "never pin the window to the front" "read the version before you answer" "do not use the beta of that app, it crashes" "the stable branch is not green yet" \
+         "das ist schon wieder release chaos" "I don't see the tag in the list" "there are no release notes for that plugin" "don't cut the clip on the beat" \
+         "stop tagging every file with my name" "don't release the GPU memory"; do
+  n=$((n+1)); mk "$T/cut-no$n.jsonl" "\"$w\"" 0 '' '"looks good, go on"'
+  run_case "cut-no$n" allow Bash "{\"command\":\"$TAG\"}"
+done
+run_case cut-later allow Bash '{"command":"git push origin \"$BRANCH\""}'
+n=0
+for w in "wait with the tag until he has answered" "before the cut we want his feedback" "the release waits for the review" "no release today" "never tag without his word" "only cut the release once we have his feedback" \
+         "don’t cut the release" "we can't release yet" "postpone the release" "before cutting we want his feedback" "no beta today" \
+         "not now with the release" "please leave the release for tomorrow" "Hold the beta." "No beta until he answers." "Don't publish yet." "I don't want to release yet" \
+         "don't push the tag yet" "do not create the release yet" "don't make a release yet" "we should not release this today" "Please don't release this yet."; do
+  n=$((n+1)); mk "$T/cut-yes$n.jsonl" "\"$w\"" 0 '' '"looks good, go on"'
+  run_case "cut-yes$n" block Bash "{\"command\":\"$TAG\"}"
+done
+# the calls a stop holds, and the ones beside them
+for c in "gh -R o/r release create v1.3.5" "gh.exe release create v1.3.5" "gh api repos/o/r/releases -f tag_name=v1.3.5" "git push origin 1.3.5" \
+         "git push origin HEAD:refs/tags/v1.3.5" "git push --follow-tags" "bash scripts/release.sh v1.3.5" "gh workflow run release.yml" \
+         "git push origin suite-x-v1.3.6" "gh release -R o/r create v1.3.6" "gh release new v1.3.6" "T=v1.3.6; git push origin \\\"\$T\\\"" "V=1.3.6; bash scripts/release.sh \$V" "scripts/release.sh 1.3.6"; do
+  run_case cut-yes1 block Bash "{\"command\":\"$c\"}"
+done
+for c in "git push -u origin docs/notes-v1.3.5" "git push origin feat/x 2>&1 | tail -1; git tag -l v1.3.5" "gh release list; git push origin feat/x" \
+         "git push && echo v2" "gh pr create --title 'v1.3.5 notes' --body x" "git push origin v2-layout" \
+         "git commit -m 'scripts/release.sh 1.2.3 is documented'" "grep -n 'release.sh 1.2.3' README.md"; do
+  run_case cut-yes1 allow Bash "{\"command\":\"$c\"}"
+done
+# a yes answers what was asked: to waiting, to an alternative, with a condition, or about a day (deep read of #1326)
+stop_qa() { # $1 name, $2 want, $3 question, $4 answer, [$5 project]
+  mk "$T/$1.jsonl" '"go on"' 0 ''
+  node -e 'const [f,q,a]=process.argv.slice(1);const L=[{message:{role:"assistant",content:[{type:"tool_use",id:"toolu_q",name:"AskUserQuestion",input:{questions:[{question:q}]}}]}},
+{toolUseResult:{questions:[{question:q}],answers:{[q]:a},annotations:{}},message:{role:"user",content:[{type:"tool_result",tool_use_id:"toolu_q",content:"The user answered: "+JSON.stringify(q)+"="+JSON.stringify(a)}]}}];
+require("fs").appendFileSync(f,L.map((x)=>JSON.stringify(x)).join("\n")+"\n")' "$(native "$T/$1.jsonl")" "$3" "$4"
+  run_case "$1" "$2" Bash "{\"command\":\"$TAG\"}" ${5+"$5"}
+}
+stop_qa qa-hold block "Should I hold the release until the feedback is in?" "Yes"
+stop_qa qa-hold2 block "Should I hold the release until the feedback is in?" "Yes, hold it"
+stop_qa qa-but block "Cut the release now?" "Yes, but wait for the feedback first"
+stop_qa qa-day allow "Welcher Tag passt dir?" "Ok, Dienstag"
+stop_qa qa-never block "Cut the release now?" "Never"
+stop_qa qa-cancel block "Shall I cancel the release?" "Yes"
+stop_qa qa-tomorrow block "Cut the release now?" "Yes, tomorrow"
+stop_qa qa-notes allow "Shall I write the release notes?" "No"
+stop_qa qa-only allow "Cut the releases now?" "Yes, only the two suites, but keep an eye on CI"
+stop_qa qa-dontwait block "Cut the release now?" "Yes, don't wait"
+met qa-dontwait allow "Yes, don't wait"
+met qa-dontwait block "don't wait for him"
+stop_qa qa-now allow "Cut the release now?" "Now"
+stop_qa qa-tag allow "Shall I tag v1.3.6?" "Yes"
+stop_qa qa-context allow "The audit is not in yet, it waits for later. Shall I cut the release as beta 2.1.18? It reaches the others then or tomorrow." "Yes, now"
+stop_qa qa-yes allow "Shall I cut the release?" "Yes, now"
+# an answer is read with its question, in both directions
+cut_answer() { # $1 name, $2 answer
+  mk "$T/$1.jsonl" '"go on"' 0 ''
+  printf '{"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_c1","name":"AskUserQuestion","input":{"questions":[{"question":"Cut the release now?"}]}}]}}\n' >> "$T/$1.jsonl"
+  printf '{"toolUseResult":{"questions":[{"question":"Cut the release now?"}],"answers":{"Cut the release now?":"%s"},"annotations":{}},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_c1","content":"The user answered: \\"Cut the release now?\\"=\\"%s\\""}]}}\n' "$2" "$2" >> "$T/$1.jsonl"
+}
+cut_answer cut-no-answer "No, not yet"; run_case cut-no-answer block Bash "{\"command\":\"$TAG\"}"
+mk "$T/cut-lift2.jsonl" '"do not cut the release yet"' 0 ''; cut_answer cut-yes-answer "Yes (Recommended)"
+tail -2 "$T/cut-yes-answer.jsonl" >> "$T/cut-lift2.jsonl"; run_case cut-lift2 block Bash "{\"command\":\"$TAG\"}"; met cut-lift2 allow "Yes (Recommended)"; met cut-lift2 block "Cut the release now"
+# a stop hours ago, more than the tail the last message is read from; and in the instance's language
+{ cat "$T/cut-yes1.jsonl"; node -e 'const l=JSON.stringify({message:{role:"assistant",content:[{type:"text",text:"x".repeat(100000)}]}});for(let i=0;i<60;i++)console.log(l)'; printf '{"message":{"role":"user","content":"go on"}}\n'; } > "$T/cut-far.jsonl"
+run_case cut-far block Bash "{\"command\":\"$TAG\"}"
+mkdir -p "$T/de/.claude/rules"; printf '%s' '{"stop_patterns":["\\bnoch\\s+nicht\\s+schneiden\\b","(unclosed","\\-x"],"wait_patterns":["\\-x"]}' > "$T/de/.claude/rules/condition-patterns.json"
+mk "$T/cut-de.jsonl" '"noch nicht schneiden"' 0 '' '"weiter"'
+run_case cut-de block Bash "{\"command\":\"$TAG\"}" "$T/de"
+# quoted and pasted words are no stop
+mk "$T/cut-quoted.jsonl" '"he wrote \\"do not cut the release yet\\" last week"' 0 '' '"go on"'
+run_case cut-quoted allow Bash "{\"command\":\"$TAG\"}"
+mk "$T/cut-pasted.jsonl" '"look at this <pasted_content id=\\"ab12\\">do not cut the release yet</pasted_content id=\\"ab12\\">"' 0 '' '"go on"'
+run_case cut-pasted allow Bash "{\"command\":\"$TAG\"}"
+mk "$T/cut-go.jsonl" '"cut the release now"' 0 ''
+run_case cut-go allow Bash "{\"command\":\"$TAG\"}"
+mk "$T/cut-notyet.jsonl" '"the docs are not ready yet"' 0 ''
+run_case cut-notyet allow Bash "{\"command\":\"$TAG\"}"
+mk "$T/cut-other.jsonl" '"after the mac answers, push it"' 0 "\"$NL\""
+run_case cut-other allow Bash "{\"command\":\"$TAG\"}"
 # the line in the call itself: the hook sees its own input even when the same-response text
 # never reached the transcript (2026-10-21, Windows)
 mk "$T/in-call.jsonl" '"after the mac answers, push it"' 0 ''
