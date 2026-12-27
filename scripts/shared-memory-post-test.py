@@ -103,6 +103,19 @@ def main() -> int:
         r = post(repo, "request", "--area", "core", "--to", "os:windows", "--title", "Check core #42 on Windows",
                  "--body", "Run the fixture at the head.")
         req = repo / "core" / f"request-check-core-42-on-windows-{STATE}.md"
+        # `--body <path>` posted the path as the whole text, three times on 2026-12-27
+        said = Path(tempfile.mkdtemp(prefix="my dir ")) / "said.md"   # a folder with a space, common on Windows
+        said.write_text("Text from the file.\n", encoding="utf-8")
+        r2 = post(repo, "note", "--area", "core", "--to", "alex-mac", "--title", "A body that is a file", "--body", str(said))
+        got2 = (repo / "core" / f"note-a-body-that-is-a-file-{STATE}.md")
+        body2 = got2.read_text(encoding="utf-8") if got2.is_file() else ""
+        check("--body with the path of a file posts its text", r2.returncode == 0 and "Text from the file." in body2
+              and str(said) not in body2, r2.stdout + r2.stderr + body2)
+        r2 = post(repo, "note", "--area", "core", "--to", "alex-mac", "--title", "A path without a file", "--body", str(repo / "gone.md"))
+        check("... and an absolute path without a file is refused", r2.returncode != 0 and "--body-file" in r2.stderr
+              and not (repo / "core" / f"note-a-path-without-a-file-{STATE}.md").exists(), r2.stdout + r2.stderr)
+        said.unlink()
+        said.parent.rmdir()
         check("a request is written as a file", r.returncode == 0 and req.is_file(), r.stdout + r.stderr)
         text = req.read_text(encoding="utf-8") if req.is_file() else ""
         check("its state is written: status open, next = the Windows devices but the sender",
@@ -207,6 +220,21 @@ def main() -> int:
         check("control: the asked PR waits on the addressee", waits(), r.stdout + r.stderr)
         post(repo, "decline", "--area", "core", "--to", "kim-pc", "--title", "no such program", "--answers", req5, me="alex-mac")
         check("all who were asked declined: the PR waits on nobody else", not waits())
+        r = post(repo, "request", "--area", "core", "--to", "alex-mac", "--title", "Look at agent-brain #78")
+        f6 = repo / "core" / f"request-look-at-agent-brain-78-{STATE}.md"
+        f6.write_text(f6.read_text(encoding="utf-8").replace("  next: alex-mac\n", "  next: alex-mac, old-box\n"), encoding="utf-8")
+        waits78 = lambda: "agent-brain#78" in import_module("shared_answers").own_open_requests(repo)
+        check("control: a retired id beside the addressee, the PR waits", waits78() and "old-box" in f6.read_text(encoding="utf-8"))
+        post(repo, "decline", "--area", "core", "--to", "kim-pc", "--title", "not here either", "--answers", f6.stem, me="alex-mac")
+        pj = repo / "parties.json"
+        kept = pj.read_text(encoding="utf-8")
+        check("control: a name parties.json does not know keeps the request waiting", waits78())
+        parties = json.loads(kept)
+        parties["people"]["kim"]["legacy_ids"] = ["old-box"]
+        parties["people"]["odd"] = None   # an entry of another shape breaks no reader
+        pj.write_text(json.dumps(parties), encoding="utf-8")
+        check("a retired id in `next` keeps nobody waiting", not waits78())
+        pj.write_text(kept, encoding="utf-8")
         os.environ.pop("SHARED_MEMORY_SELF")
         gone = repo / "core" / "decline-gone.md"
         gone.write_text(said.replace(req3, "request-that-never-was"), encoding="utf-8")

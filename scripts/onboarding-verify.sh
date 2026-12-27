@@ -108,6 +108,7 @@ present=$p1   # the channel line below reports PRESENCE; a scope defect fails th
 # to the presence check above.
 scope_note=""
 scope_rc=0
+unchecked=""   # the scope could not be read: said as WARN, not as OK (own read of #1311: three ways to a green line)
 pl_json=$(in_brain claude plugin list --json 2>/dev/null || true)
 if [ -n "$pl_json" ]; then
   # The check is a FILE, not an inline block: the inline predecessor never parsed
@@ -115,16 +116,23 @@ if [ -n "$pl_json" ]; then
   # caught it. Exit 2 = input not understood = UNCHECKED, reported as such, never green.
   scope_note=$(printf '%s' "$pl_json" | "$PY" "$HERE/plugin-scope-check.py"); scope_rc=$?
 fi
+[ -n "$pl_json" ] || unchecked="claude plugin list --json gave no answer"
+# a finding prints the entries it is about; exit 1 without a word is Python's own code for a crash
+[ "$scope_rc" = 1 ] && [ -z "$scope_note" ] && scope_rc=crash
 case "$scope_rc" in
   # The text listing names a disabled plugin too (`Status: ✘ disabled`), so presence alone went green (weak-checks
   # run 2026-11-29); read --json: no ENABLED core entry in any scope is a failure.
   0) [ -n "$pl_json" ] && [ -z "$scope_note" ] && { p1=1; scope_note="core plugin listed but enabled in no scope"; };;
   1) p1=1; scope_note="$scope_note — same plugin enabled in TWO scopes; keep exactly ONE (either scope is fine, see ONBOARDING.md step 2)";;
-  2) scope_note="scope UNCHECKED ($scope_note)";;
+  2) unchecked="$scope_note";;
   # any other code = the checker never ran (no working Python: 49 from the Store stub, 127); presence alone went green here
+  # (`crash` above comes here too)
   *) p1=1; scope_note="scope UNCHECKED (plugin-scope-check.py ended with exit $scope_rc, is there a working Python?)";;
 esac
-check 2 "Plugins" $p1 "core channel=$([ $present -eq 0 ] && echo present || echo MISSING)${scope_note:+ $scope_note} (brain-core or brain-core-next; suites are opt-in — default is core only)"
+[ -n "$unchecked" ] && scope_note="scope UNCHECKED ($unchecked): is the core plugin enabled, and only once?"
+if [ -n "$unchecked" ] && [ "$p1" -eq 0 ]; then warn 2 "Plugins" "core channel=present $scope_note"
+else check 2 "Plugins" $p1 "core channel=$([ $present -eq 0 ] && echo present || echo MISSING)${scope_note:+ $scope_note} (brain-core or brain-core-next; suites are opt-in — default is core only)"
+fi
 
 # Find the plugin cache root
 cache="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/cache"

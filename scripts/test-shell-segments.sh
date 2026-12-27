@@ -84,6 +84,18 @@ te "python: a loop that binds the name again" "python3 -c 'import sys; p=sys.arg
 te "python: a walrus that binds the name again" "python3 -c 'import sys; p=sys.argv[1]; print(p:=sys.argv[2]); open(p,\"w\")' cl/a.md out/b.md" '[]'
 te "python: arguments moved along name none" "python3 -c 'import sys; sys.argv.pop(1); open(sys.argv[1],\"w\")' cl/a.md out/b.md" '[]'
 te "python: a heredoc behind pushd names no relative argument" "$(printf "pushd other && $NAME - cl/a.md <<'X'\nimport sys\nopen(sys.argv[1],'w')\nX")" '[]'
+te "python: a folder change in the body moves no argument" "$(printf "$NAME - cl/a.md <<'X'\nimport sys\n# then cd back\nopen(sys.argv[1],'w')\nX")" '["cl/a.md"]'
+te "python: a folder change behind the heredoc moves no argument" "$(printf "$NAME - cl/a.md <<'X'\nimport sys\nopen(sys.argv[1],'w')\nX\ncd elsewhere && ls")" '["cl/a.md"]'
+te "python: a call only printed is no target" "$(printf 'python3 - <<E\nprint(\047open("cl/a.md","w")\047)\nE')" '[]'
+te "python: a call in a comment is no target" "$(printf 'python3 - <<E\n# open("cl/a.md","w")\nprint(1)\nE')" '[]'
+te "python: a call in a written text is no target" "$(printf 'python3 - <<E\nopen("out/t.py","w").write(\047x = open("cl/a.md","w")\047)\nE')" '["out/t.py"]'
+te "python: a raw literal opened r+ is one" "$(printf 'python3 - <<E\nopen(r"cl/a.md","r+")\nE')" '["cl/a.md"]'
+for m in r+ w+b w+t r+b rb+ xt; do
+  te "python: mode $m writes the argument" "python3 -c 'import sys; open(sys.argv[1],\"$m\")' cl/a.md" '["cl/a.md"]'
+  te "python: mode $m writes the literal" "python3 -c 'open(\"cl/a.md\",\"$m\")'" '["cl/a.md"]'
+done
+te "python: mode= writes the literal, the read one stays out" "python3 -c 's=open(\"cl/r.md\").read(); open(\"cl/a.md\",mode=\"r+\").write(s)'" '["cl/a.md"]'
+for m in r rb rt; do te "python: mode $m writes nothing (control)" "python3 -c 'import sys; open(sys.argv[1],\"$m\"); open(\"cl/b.md\",\"$m\")' cl/a.md" '[]'; done
 te "node: every literal stays a target" "node -e \"const p='out/a.js', q='in/a.js'; require('fs').writeFileSync(p, q)\"" '["in/a.js","out/a.js"]'
 # review of #1073: a clobber redirect writes; the Windows launcher and a versioned python are interpreters
 te "a clobber redirect >| names its target" 'echo 1 >| out/c.json' '["out/c.json"]'

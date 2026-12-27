@@ -77,8 +77,11 @@ const PATHLIKE = /^[^\s$`*?{}]+$/;
 const looksPath = (w) => PATHLIKE.test(w) && (w.includes('/') || /\.[A-Za-z0-9]{1,6}$/.test(w));
 // inline code that writes a file (python -c / node -e): the literal paths in it are its targets
 const CODE_WRITES = /open\s*\([^)]*,\s*["'][wax]b?\+?["']|\.write_text\s*\(|\.write_bytes\s*\(|writeFileSync\s*\(|appendFileSync\s*\(|shutil\.(copy|move)|os\.(remove|rename|replace)\s*\(/;
+// open("x", "r+") and every other mode that writes, for the path written there alone: in CODE_WRITES these modes would make
+// every literal beside them a target (review of #1317)
+const LITERAL_WRITE = /(?<![\w.])open\s*\(\s*[rbu]*["']([^"'\n]+)["']\s*,\s*(?:mode\s*=\s*)?["'][rbt]*[wax+][bt+]*["']/g;
 // open(sys.argv[N], "w"), its path at most lengthened by a literal
-const ARGV_WRITE = /(?<![\w.])open\s*\(\s*(?:(?:sys\.)?argv\s*\[\s*(\d+)\s*\](?:\s*\+\s*["']([^"'\n]*)["'])?|os\.path\.join\s*\(\s*(?:sys\.)?argv\s*\[\s*(\d+)\s*\]\s*,\s*["']([^"'\n]*)["']\s*\))\s*,\s*(?:mode\s*=\s*)?["'][wax][bt]?\+?["']/g;
+const ARGV_WRITE = /(?<![\w.])open\s*\(\s*(?:(?:sys\.)?argv\s*\[\s*(\d+)\s*\](?:\s*\+\s*["']([^"'\n]*)["'])?|os\.path\.join\s*\(\s*(?:sys\.)?argv\s*\[\s*(\d+)\s*\]\s*,\s*["']([^"'\n]*)["']\s*\))\s*,\s*(?:mode\s*=\s*)?["'][rbt]*[wax+][bt+]*["']/g;
 const CODE_LITERALS = /["']([^"'\n]{2,300})["']/g;
 // interpreter names: python, python3, python3.12, the Windows launcher py, node, perl, ruby (an .exe suffix too)
 const INTERP = /^(?:py|python[\d.]*|node|perl|ruby)(?:\.exe)?$/i;
@@ -87,6 +90,8 @@ const INTERP = /^(?:py|python[\d.]*|node|perl|ruby)(?:\.exe)?$/i;
 function interpHeredocs(cmd) {
   const lines = String(cmd).split('\n'), ends = new Map(), out = [];
   lines.forEach((l, i) => { const w = (/^[ \t]*(\w+)/.exec(l) || [])[1]; if (w) ends.has(w) ? ends.get(w).push(i) : ends.set(w, [i]); });
+  // `moved`: a folder change in front of the interpreter; one in the body or behind it moves nothing (review of #1317)
+  const CD = /(?:^|[\s;&|(])(?:cd|pushd)\s/, cdLine = lines.findIndex((l) => CD.test(l));
   for (let i = 0; i < lines.length; i++) {
     const at = /(?:^|[\s;&|(\/])(?:py|python[\d.]*|node)(?:\.exe)?\s/.exec(lines[i]);
     if (!at) continue;
@@ -96,7 +101,8 @@ function interpHeredocs(cmd) {
       if (end === undefined) continue;
       const ws = words(segments(rest.replace(/^[\s;&|(\/]/, '').replace(m[0], ' '))[0] || ''), args = [];
       for (let k = 0; k < ws.length; k++) { if (ws[k].redirect) { k++; continue; } args.push(ws[k].w); }
-      out.push({ args: args.includes('-') ? args.slice(args.indexOf('-') + 1) : [], node: /(?:^|[\s;&|(\/])node(?:\.exe)?\s/.test(rest.slice(0, m.index)), body: lines.slice(i + 1, end).join('\n') });
+      const moved = cdLine >= 0 && (cdLine < i || (cdLine === i && CD.test(lines[i].slice(0, at.index + 1))));
+      out.push({ moved, args: args.includes('-') ? args.slice(args.indexOf('-') + 1) : [], node: /(?:^|[\s;&|(\/])node(?:\.exe)?\s/.test(rest.slice(0, m.index)), body: lines.slice(i + 1, end).join('\n') });
       i = end - 1; break;   // the end line may open the next one
     }
   }
@@ -250,11 +256,13 @@ function codeTargets(code, add, python, args = []) {
     const a = args[(m[1] || m[3]) - 1];
     if (a) add(m[3] ? `${a}/${m[4]}` : a + (m[2] || ''));
   }
-  if (!CODE_WRITES.test(code)) return;
   // a path put together from constants names its file: the other literals are read, or are text (2026-12-17: a script that
   // read a claimed file and wrote `S + 'copy.js'` in a scratch folder was held, every literal in it counted as a target)
   const proven = python && constantWrites(code);
   if (proven) { proven.forEach((p) => add(p, true)); return; }
+  // behind the constant reader, which blanks strings and comments: before it, a call only printed was a target
+  if (python) for (const m of code.matchAll(LITERAL_WRITE)) add(m[1]);
+  if (!CODE_WRITES.test(code)) return;
   // a literal written directly (open("x", "w"), writeFileSync("x")) names the target; only when the code writes
   // through a variable are all its path-like literals taken (the replay incident: p="..."; open(p, "w"))
   const direct = [...code.matchAll(/(?:open|writeFileSync|appendFileSync)\s*\(\s*[rbuf]?["\x27]([^"\x27\n]+)["\x27]\s*,\s*["\x27]?[wax]?/g)]
@@ -316,7 +324,7 @@ function writeTargets(cmd, cwd) {
   for (const d of interpHeredocs(cmd)) {
     base = cwd || '';
     // the folder of a `cd` in front is not known here: a relative argument then names nothing
-    codeTargets(d.body, add, !d.node, /(?:^|[\s;&|(])(?:cd|pushd)\s/.test(cmd) ? d.args.map((a) => (path.isAbsolute(a) ? a : '')) : d.args);
+    codeTargets(d.body, add, !d.node, d.moved ? d.args.map((a) => (path.isAbsolute(a) ? a : '')) : d.args);
   }
   return [...out];
 }
