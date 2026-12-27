@@ -76,18 +76,22 @@ Rules:
   **never** re-published inside a suite or the core. Reference it, do not copy it.
 - **One context file per suite: `references/context-index.md`** (operator order 2026-12-21). The one
   page a session in the domain reads first; lightweight, it points and never copies skill or README
-  text. It holds (1) `## Mandatory reading` — a table `When | Read`, every reading with its trigger
+  text. **Before any step goes to a person's hand it is looked up there:** only a row under the missing
+  ways, or no way found, makes it a hand step. It holds (1) `## Mandatory reading` — a table `When | Read`, every reading with its trigger
   (when to read it); (2) two registers, `## Ways that work` (`Task | Way | macOS | Windows | Linux`: each
   task to its tool, skill or procedure) and `## Ways that are missing` (`Task | Missing access | macOS |
   Windows | Linux`: missing access, hand-only steps); every row carries one cell per OS with `date ·
-  version · measured / measured once / derived / not tried`, an empty cell = not tried, and a row is added
+  version · measured / measured once / derived / not tried`, an empty cell = not tried, `n/a` = does not
+  apply on that system, `see <where>` = measured there, pointed at; and a row is added
   when a way is measured, never on assumption (operator order 2026-12-21); (3) optionally a lookup
   generated from the suite's own sources, under its own heading between `GENERATED:BEGIN` /
-  `GENERATED:END` markers, written by a suite script and held by its `--check` in CI. The main skill (or
-  `AGENTS.md`) names the file, so a session is led there. Skeleton:
+  `GENERATED:END` markers, written by a suite script and held by its `--check` in CI; the
+  file says which part is read and that the lookup is only searched. The main skill (or
+  `AGENTS.md`) names the file and the rule about hand steps, so a session is led there. A list of gaps a
+  suite already keeps is moved here or pointed at, never kept twice. Skeleton:
   `templates/suite/references/context-index.md`. `suite-check.py` warns when the file or a register is
-  missing, a reading has no when, a register lacks a column per OS or has a row with no OS cell filled,
-  an OS cell names no state, a backticked path or relative link does not resolve, the markers do not
+  missing, a reading has no when or names nothing to read, a register lacks a column per OS, a row has no
+  task or way or no system with a result, an OS cell names no state, a backticked path or relative link does not resolve, the markers do not
   pair, or nothing points at the file.
   Why: a session handed the operator hand steps that had a headless way, because no page said which
   list to search first (measured 2026-12-21).

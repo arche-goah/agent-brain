@@ -293,6 +293,46 @@ with tempfile.TemporaryDirectory() as td:
        "an empty Ways that are missing register (nothing found missing): no finding (control)")
     f = cx(ci_repo("cx-workempty", doc=GOOD.replace("| Read the device state | tool `ex_state` | 2026-12-21 · 2.5 · measured | 2026-12-20 · 2.5 · measured once | |\n", "")))
     ok([l for l, _ in f] == ["WARN"] and "no row" in f[0][1], "an empty Ways that work register: WARN")
+    # Deep read of #1151 (2026-12-27): a hollow file passed, and the first instance's own cells were warned at.
+    WORK = "| Read the device state | tool `ex_state` | 2026-12-21 · 2.5 · measured | 2026-12-20 · 2.5 · measured once | |"
+    MISS = "| Import a vendor file | the API answers false; hand only | 2026-12-21 · 2.5 · measured | derived | |"
+    READ = "| Every session, before the first tool call | `skills/main/SKILL.md` |"
+    assert all(GOOD.count(x) == 1 for x in (WORK, MISS, READ))
+    hollow = [
+        ("every system not tried", WORK, "| Read | tool `x` | not tried | not tried | not tried |", "nothing tried"),
+        ("not tried and n/a only", WORK, "| Read | tool `x` | not tried | n/a | |", "nothing tried"),
+        ("no way", WORK, "| Read |  | 2026-12-21 · 2.5 · measured | | |", "`Way` is not filled"),
+        ("no task", WORK, "|  | tool `x` | 2026-12-21 · 2.5 · measured | | |", "`Task` is not filled"),
+        ("a way that says TODO", WORK, "| Read | TODO | 2026-12-21 · 2.5 · measured | | |", "`Way` is not filled"),
+        ("a missing way without its reason", MISS, "| Import | - | 2026-12-21 · 2.5 · measured | | |", "`Missing access` is not filled"),
+        ("nothing to read", READ, "| Every session |  |", "nothing to read"),
+        ("a reading left as a placeholder", READ, "| Every session | `<file.md>` |", "nothing to read"),
+        ("no Read column", "| When | Read |", "| When | Note |", "no Read column"),
+        ("a dash as a when", READ, "| - | `skills/main/SKILL.md` |", "without a when"),
+        ("not measured", WORK, "| Read | tool `x` | not measured | | |", "names no state"),
+        ("measured without a date", WORK, "| Read | tool `x` | measured | | |", "names no state"),
+        ("markers the wrong way round", "## Ways that work", "<!-- GENERATED:END -->\n<!-- GENERATED:BEGIN -->\n\n## Ways that work", "do not pair"),
+        ("a dead .ps1", "tool `ex_state`", "`scripts/gone.ps1`", "scripts/gone.ps1"),
+        ("a path longer than a file name can be", "tool `ex_state`", "`" + "a" * 300 + ".md`", "does not resolve"),
+    ]
+    for n, (what, old, new, want) in enumerate(hollow):
+        f = cx(ci_repo(f"cx-hollow{n}", doc=GOOD.replace(old, new)))
+        ok([l for l, _ in f] == ["WARN"] and want in f[0][1], f"{what}: WARN ({f})")
+    fine = [
+        ("a cell that points at the measurement", WORK, '| Import a type | tool `x` | 2026-12-21 · 2.5 · measured | see `ex_search "type import"` | not tried |'),
+        ("a system the row does not apply to", MISS, "| Import | hand only | 2026-12-21 · 2.5 · measured | n/a | not tried |"),
+        ("an escaped pipe in a way", WORK, "| Count | `ls \\| wc -l` | 2026-12-21 · 2.5 · measured | | |"),
+        ("a placeholder inside a way", WORK, "| Colour | `At Gel <book>.<n>` | 2026-12-21 · 2.5 · measured | | |"),
+        ("values with < and >", WORK, "| Read | tool `x` | 2026-12-21 · 2.5 · measured (<5 ms, >3 runs) | | |"),
+        ("a link with an anchor", "../docs/release.md", "../docs/release.md#steps"),
+        ("indented tables", "| When | Read |\n|---|---|\n", "  | When | Read |\n  |---|---|\n"),
+    ]
+    for n, (what, old, new) in enumerate(fine):
+        f = cx(ci_repo(f"cx-fine{n}", doc=GOOD.replace(old, new)))
+        ok(f == [], f"{what}: no finding ({f})")
+    r = ci_repo("cx-agents", pointer=False)
+    (r / "AGENTS.md").write_text("Read `references/context-index.md` first.\n", encoding="utf-8")
+    ok(cx(r) == [], "a pointer in AGENTS.md is enough")
     f = cx(ci_repo("cx-nopointer", pointer=False))
     ok([l for l, _ in f] == ["WARN"] and "points" in f[0][1], "no skill, AGENTS.md, CLAUDE.md or README.md points at it: WARN")
     f = cx(ci_repo("cx-gen", doc=GOOD + "\n<!-- GENERATED:BEGIN -->\n| a | b |\n"))

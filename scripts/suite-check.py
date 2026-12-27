@@ -513,9 +513,15 @@ CONTEXT_INDEX = "references/context-index.md"
 REGISTERS = ("Ways that work", "Ways that are missing")
 OS_COLUMNS = ("macOS", "Windows", "Linux")
 OS_STATE = re.compile(r"\b(measured|derived|not tried)\b", re.I)
-UNFILLED = re.compile(r"^\s*(-|—|\?|tbd|todo|n/a)?\s*$|<[^>]*>", re.I)
-TICK_PATH = re.compile(r"`([^`\s<>*$~:{}]+\.(?:md|json|py|sh|cjs|mjs|js|ts|txt|ya?ml|toml|lua|xml))`")
-MD_LINK = re.compile(r"\]\(([^)\s]+)\)")
+OS_NO_STATE = re.compile(r"\b(not|never)\s+(yet\s+)?measured\b", re.I)
+OS_ELSEWHERE = re.compile(r"^(n/a\b|see\s+\S)", re.I)     # does not apply on this system / measured there, pointed at
+OS_UNTRIED = re.compile(r"^(not tried\b.*|n/a\b.*)?$", re.I | re.S)
+OS_DATE = re.compile(r"\b20\d\d-\d\d-\d\d\b")
+# an empty cell, a stand-in for one, or a cell that is one whole <placeholder>; `At Gel <book>.<n>` is a way, `< 5 ms` a value
+UNFILLED = re.compile(r"^\s*(-+|[—–?]|\.\.\.|…|tbd\.?|todo\.?|n/a|`?<[a-z].*>`?)?\s*$", re.I)
+CELL_SPLIT = re.compile(r"(?<!\\)\|")                    # a way is often a shell command: `a \| b`
+TICK_PATH = re.compile(r"`([^`\s<>*$~:{}]+\.(?:md|json|py|ps1|sh|cjs|mjs|js|ts|txt|ya?ml|toml|lua|xml))`")
+MD_LINK = re.compile(r"\]\(([^)\s]{1,500})\)")
 
 
 def md_tables(text: str):
@@ -523,13 +529,32 @@ def md_tables(text: str):
     heading, table = "", []
     for line in text.splitlines() + [""]:
         if line.lstrip().startswith("|"):
-            table.append([c.strip() for c in line.strip().strip("|").split("|")])
+            table.append([c.strip() for c in CELL_SPLIT.split(line.strip().removeprefix("|").removesuffix("|"))])
             continue
         if len(table) >= 2:
             yield heading, table[0], table[2:]
         table = []
         if line.startswith("## "):
             heading = line[3:].strip()
+
+
+def _there(path: Path) -> bool:
+    try:
+        return path.exists()
+    except (OSError, ValueError):  # CHECK-OK: a name no system can hold is no file; Python before 3.12 throws here
+        return False
+
+
+def _os_cell_ok(cell: str) -> bool:
+    if OS_ELSEWHERE.search(cell):
+        return True
+    if UNFILLED.search(cell) or OS_NO_STATE.search(cell) or not OS_STATE.search(cell):
+        return False
+    return bool(OS_DATE.search(cell)) or not re.search(r"\bmeasured\b", cell, re.I)
+
+
+def _unfilled(rows, col) -> list:
+    return [i + 1 for i, r in enumerate(rows) if col >= len(r) or UNFILLED.search(r[col])]
 
 
 def context_index_findings(repo: Path, rel: str = CONTEXT_INDEX) -> list:
@@ -551,9 +576,14 @@ def context_index_findings(repo: Path, rel: str = CONTEXT_INDEX) -> list:
         if col is None:
             out.append(("WARN", f"{rel}: the Mandatory reading table has no When column"))
             continue
-        bad = [i + 1 for i, r in enumerate(rows) if col >= len(r) or UNFILLED.search(r[col])]
+        bad = _unfilled(rows, col)
         if not rows or bad:
             out.append(("WARN", f"{rel}: mandatory reading without a when (row {', '.join(map(str, bad)) or 'none'})"))
+        col = next((i for i, h in enumerate(head) if h.lower().startswith("read")), None)
+        if col is None:
+            out.append(("WARN", f"{rel}: the Mandatory reading table has no Read column"))
+        elif _unfilled(rows, col):
+            out.append(("WARN", f"{rel}: mandatory reading names nothing to read (row {', '.join(map(str, _unfilled(rows, col)))})"))
     # Two registers, one cell per OS (operator 2026-12-21): an empty cell = not tried; a row with no cell filled
     # stands on assumption.
     for name in REGISTERS:
@@ -569,25 +599,28 @@ def context_index_findings(repo: Path, rel: str = CONTEXT_INDEX) -> list:
             if name == REGISTERS[0] and not rows:
                 out.append(("WARN", f"{rel}: `{name}` has no row"))
             cells = lambda r: [r[c] if c < len(r) else "" for c in cols]
-            empty = [i + 1 for i, r in enumerate(rows) if not any(c.strip() for c in cells(r))]
-            bad = [i + 1 for i, r in enumerate(rows) if i + 1 not in empty
-                   and any(c.strip() and (UNFILLED.search(c) or not OS_STATE.search(c)) for c in cells(r))]
+            for c in [i for i in range(min(2, len(head))) if i not in cols]:   # the task, and the way or the missing access
+                if _unfilled(rows, c):
+                    out.append(("WARN", f"{rel}: `{name}` row {', '.join(map(str, _unfilled(rows, c)))}: `{head[c]}` is not filled"))
+            empty = [i + 1 for i, r in enumerate(rows) if all(OS_UNTRIED.match(c) for c in cells(r))]
+            bad = [i + 1 for i, r in enumerate(rows) if i + 1 not in empty and any(c and not _os_cell_ok(c) for c in cells(r))]
             if empty:
-                out.append(("WARN", f"{rel}: `{name}` row {', '.join(map(str, empty))} has no OS cell - nothing tried"))
+                out.append(("WARN", f"{rel}: `{name}` row {', '.join(map(str, empty))} has no OS cell with a result - nothing tried"))
             if bad:
                 out.append(("WARN", f"{rel}: `{name}` row {', '.join(map(str, bad))}: an OS cell names no state "
-                                    "(date · version · measured / measured once / derived / not tried)"))
+                                    "(date · version · measured / measured once, or derived, not tried, n/a, see <where>)"))
     dead = []
     for m in TICK_PATH.finditer(text):
-        if not ((repo / m.group(1)).exists() or (doc.parent / m.group(1)).exists()):
+        if not (_there(repo / m.group(1)) or _there(doc.parent / m.group(1))):
             dead.append(m.group(1))
     for m in MD_LINK.finditer(text):
         target = m.group(1).split("#", 1)[0]
-        if target and not re.match(r"[a-z]+:", target) and "<" not in target and not (doc.parent / target).exists():
+        if target and not re.match(r"[a-z]+:", target) and "<" not in target and not _there(doc.parent / target):
             dead.append(target)
     if dead:
         out.append(("WARN", f"{rel}: does not resolve: {', '.join(sorted(set(dead))[:5])}"))
-    if text.count("GENERATED:BEGIN") != text.count("GENERATED:END"):
+    marks = re.findall(r"GENERATED:(BEGIN|END)", text)
+    if marks != ["BEGIN", "END"] * (len(marks) // 2):
         out.append(("WARN", f"{rel}: GENERATED:BEGIN and GENERATED:END do not pair"))
     readers = list(repo.glob("skills/*/SKILL.md")) + [repo / n for n in ("AGENTS.md", "CLAUDE.md", "README.md")]
     if not any(p.is_file() and rel in p.read_text(encoding="utf-8", errors="replace") for p in readers):
