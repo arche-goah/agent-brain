@@ -386,8 +386,8 @@ function deny(hit, why, cut) {
           : `Sentence: "${hit.sentence.slice(0, 160)}" (condition word: ${hit.word})\n`)
         + 'Write ONE line, then call again — either as a comment IN the call (`# CONDITION-NONE: …` in the command, a line in the prompt), or in the answer, letting that message end before the next call (its record lands only after it):\n'
         + '  CONDITION-MET: <the condition in the operator\'s words> — <evidence: where and when it was met>\n'
-        + (hit.stop ? '  He ordered the release since then: CONDITION-MET: operator "<his words, verbatim>" <date> - the words are looked up in what he wrote after the stop.\n' : '')
-        + (hit.unsaid ? `  "${hit.unsaid.slice(0, 80)}" stands in nothing he wrote after the stop.\n` : '')
+        + (hit.stop ? '  Here the line stands in the call itself. He ordered the release since then: CONDITION-MET: operator "<his words, verbatim>" <date> - the words are looked up in what he wrote after the stop.\n' : '')
+        + (hit.unsaid ? `  Not taken: ${hit.unsaid}.\n` : '')
         + (cut ? '  CONDITION-NONE does not pass here: the message names the release itself. Not met yet: do not release, go on collecting, or ask the operator.\n'
           : '  CONDITION-NONE: <why this word is no condition here>\n')
         + 'Reads, edits, commits and a single agent stay free — they are how the condition gets checked. '
@@ -420,7 +420,7 @@ process.stdin.on('end', () => {
   } catch (e) { return allow(); }
   // before the operator check: a /goal frame empties `operator`, and the unattended run is where a stop matters most
   if (standing.stop) {
-    const met = MET.exec(ti.command) || MET.exec(seen.texts.join('\n'));
+    const met = MET.exec(ti.command);   // in the call only: a line for another call of this turn lifts nothing here
     const unsaid = met ? quoteCheck(met[1], standing) : '';
     if (met && !unsaid) return allow();
     return deny({ sentence: standing.stop, stop: true, unsaid, word: 'a stop on the release, in force until it is met or he orders the cut' }, why, true);

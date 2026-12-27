@@ -262,7 +262,7 @@ run_case cut-none allow Bash '{"command":"git push origin feat/x"}'
 mk "$T/cut-later.jsonl" '"do not cut the release yet"' 0 "\"$NL\"" '"looks good, go on with the docs"'
 run_case cut-later block Bash "{\"command\":\"$TAG\"}"
 run_case cut-later block Bash "{\"command\":\"$TAG  # $NL\"}"
-run_case cut-later allow Bash "{\"command\":\"$TAG  # CONDITION-MET: do not cut yet - he wrote: cut it now, 2026-12-27 20:10\"}"
+run_case cut-later allow Bash "{\"command\":\"$TAG  # CONDITION-MET: do not cut yet - his answer on the release stands on PR 12, 2026-12-27 20:10\"}"
 run_case cut-later allow Bash '{"command":"git push origin feat/x"}'
 # the operator's own order lifts it, a question about it does not
 mk "$T/cut-lift.jsonl" '"do not cut the release yet"' 0 '' '"cut the release now"'
@@ -274,6 +274,16 @@ met cut-lift allow "Cut  the release NOW"
 met cut-lift block "yes, ship it"
 mk "$T/cut-before.jsonl" '"cut the release now"' 0 '' '"no, do not cut the release yet"' '"go on"'
 met cut-before block "cut the release now"
+met cut-lift block "do not cut"
+met cut-lift block "e release no"
+met cut-lift allow "do not cut the release yet"
+run_case cut-lift block Bash "{\"command\":\"$TAG  # CONDITION-MET: operator said to cut the release now, main green\"}"
+run_case cut-lift allow Bash "{\"command\":\"$TAG  # CONDITION-MET: operator 'cut the release now', main green\"}"
+mk "$T/cut-same.jsonl" '"do not cut the release yet. No, wait: cut it now, all is in."' 0 ''
+met cut-same allow "cut it now"
+# the line stands in the call it is meant for: one written for another call of the turn lifts nothing
+mk "$T/cut-otherline2.jsonl" '"do not cut the release yet"' 0 "\"CONDITION-MET: his review of the docs PR - approve, today 19:22\""
+run_case cut-otherline2 block Bash "{\"command\":\"$TAG\"}"
 run_case cut-lift allow Bash "{\"command\":\"$TAG  # CONDITION-MET: his feedback on the release — comment on PR 12, today 20:14\"}"
 mk "$T/cut-ask.jsonl" '"do not cut the release yet"' 0 '' '"cut it now or later?"'
 run_case cut-ask block Bash "{\"command\":\"$TAG\"}"
@@ -338,7 +348,7 @@ cut_answer() { # $1 name, $2 answer
 }
 cut_answer cut-no-answer "No, not yet"; run_case cut-no-answer block Bash "{\"command\":\"$TAG\"}"
 mk "$T/cut-lift2.jsonl" '"do not cut the release yet"' 0 ''; cut_answer cut-yes-answer "Yes (Recommended)"
-tail -2 "$T/cut-yes-answer.jsonl" >> "$T/cut-lift2.jsonl"; run_case cut-lift2 block Bash "{\"command\":\"$TAG\"}"; met cut-lift2 allow "Yes (Recommended)"
+tail -2 "$T/cut-yes-answer.jsonl" >> "$T/cut-lift2.jsonl"; run_case cut-lift2 block Bash "{\"command\":\"$TAG\"}"; met cut-lift2 allow "Yes (Recommended)"; met cut-lift2 block "Cut the release now"
 # a stop hours ago, more than the tail the last message is read from; and in the instance's language
 { cat "$T/cut-yes1.jsonl"; node -e 'const l=JSON.stringify({message:{role:"assistant",content:[{type:"text",text:"x".repeat(100000)}]}});for(let i=0;i<60;i++)console.log(l)'; printf '{"message":{"role":"user","content":"go on"}}\n'; } > "$T/cut-far.jsonl"
 run_case cut-far block Bash "{\"command\":\"$TAG\"}"

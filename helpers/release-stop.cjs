@@ -99,7 +99,7 @@ function cutCall(cmd, ps) {
 }
 
 /** The operator texts of one transcript line: a typed or queued message, or one per answer of the question tool (`text` as
- *  it is judged, `raw` as it was given, with its question). */
+ *  it is judged, `raw` as he gave it, without the question). */
 function wordsOf(line, answered, { cutWords, askWait, answerWait }) {
   let d;
   try { d = JSON.parse(line); } catch (e) { return []; }  // CHECK-OK: a cut or foreign line is no operator message
@@ -112,9 +112,9 @@ function wordsOf(line, answered, { cutWords, askWait, answerWait }) {
       const m = /^Question: ([\s\S]*?)\nAnswer: ([\s\S]*)$/.exec(t);
       // what is asked, not the lines that explain it ("the audit is not in yet. Shall I cut the release?")
       const asked = m && ((m[1].slice(-4000).match(/[^.!?\n]*(?:\.(?!\s)[^.!?\n]*)*\?/g) || []).join(' ') || m[1].slice(-4000));
-      if (!m || !cutWords.test(m[1]) || ALTERNATIVE.test(asked)) return { text: m ? m[2] : t, raw: t };
-      if (askWait.test(asked)) return { text: YES.test(m[2]) ? `cut: no (${m[2].replace(/\s+/g, ' ')})` : m[2], raw: t };
-      return { text: `cut: ${YES.test(m[2]) && answerWait.test(m[2]) ? 'no ' : ''}${m[2].replace(/\s+/g, ' ')}`, raw: t };
+      if (!m || !cutWords.test(m[1]) || ALTERNATIVE.test(asked)) return { text: m ? m[2] : t };
+      if (askWait.test(asked)) return { text: YES.test(m[2]) ? `cut: no (${m[2].replace(/\s+/g, ' ')})` : m[2], raw: m[2] };
+      return { text: `cut: ${YES.test(m[2]) && answerWait.test(m[2]) ? 'no ' : ''}${m[2].replace(/\s+/g, ' ')}`, raw: m[2] };
     });
   }
   if (d.message.role !== 'user') return [];
@@ -134,8 +134,9 @@ function standingStop(transcriptPath, cwd, strip, split) {
     if (!/"role":\s*"user"|queued_command|AskUserQuestion/.test(line) || (/"tool_result"/.test(line) && !/"answers"/.test(line))) return;
     for (const { text, raw } of wordsOf(line, answered, ask)) {
       const own = operatorWords(text);
-      const hit = split(strip(own)).filter((x) => stops.test(x) && !/\?\s*$/.test(x.replace(/^cut: /, ''))).pop();
-      if (hit) { stop = hit.replace(/^cut: /, ''); later = []; } else if (stop) later.push(raw || own);
+      const said = split(strip(own));
+      const at = said.findLastIndex((x) => stops.test(x) && !/\?\s*$/.test(x.replace(/^cut: /, '')));
+      if (at >= 0) { stop = said[at].replace(/^cut: /, ''); later = raw ? [] : [said.slice(at + 1).join(' ')]; } else if (stop) later.push(raw || own);
     }
   };
   const fd = fs.openSync(transcriptPath, 'r');
@@ -155,15 +156,19 @@ function standingStop(transcriptPath, cwd, strip, split) {
   return { stop, later };
 }
 
-const flatten = (t) => String(t || '').toLowerCase().replace(/["'“”„‘’«»]/g, '').replace(/\s+/g, ' ').trim();
+const flatten = (t) => String(t || '').normalize('NFC').toLowerCase().replace(/["'`“”„‘’«»‹›]/g, '').replace(/\s+/g, ' ').trim().replace(/[\s.,;:!…]+$/, '');
 
-/** The words a CONDITION-MET line quotes from the operator (`operator ... "<words>"`) and that stand neither in what he
- *  wrote after the stop nor in the stop itself, or ''. A line without such a quote names an event: no word is looked up. */
+/** Why a CONDITION-MET line that calls on the operator does not lift the stop, or ''. His words stand in quotes and are
+ *  looked up, whole words, in what he wrote after the stop - never in the question he was asked. The stop itself may be
+ *  quoted, but whole: a piece of it is no order. A line that does not name him names an event: nothing is looked up. */
 function quoteCheck(met, { stop, later }) {
-  const m = /\boperator\b[^"“„\n]{0,60}["“„]([^"“”\n]{2,})["“”]/i.exec(String(met || ''));
-  if (!m) return '';
-  const q = flatten(m[1]);
-  return q && [...later, stop].some((t) => flatten(t).includes(q)) ? '' : m[1];
+  const line = String(met || '');
+  if (!/\boperator\b/i.test(line)) return '';
+  const said = [/["“„”]([^"“”„\n]{2,})["“”]/, /[«»‹›]([^«»‹›\n]{2,})[«»‹›]/, /(?:^|[\s(:])['‘]([^\n]{2,}?)['’](?=[\s,.;:)—–-]|$)/].map((rx) => rx.exec(line)).find(Boolean);
+  if (!said) return 'The line calls on the operator without his words in quotes';
+  const q = flatten(said[1]);
+  const whole = (t) => { const text = flatten(t); for (let i = text.indexOf(q); q && i >= 0; i = text.indexOf(q, i + 1)) if (!/[\p{L}\p{N}]$/u.test(text.slice(0, i)) && !/^[\p{L}\p{N}]/u.test(text.slice(i + q.length))) return true; return false; };
+  return later.some(whole) || q === flatten(stop) ? '' : `"${said[1].slice(0, 80)}" stands in nothing he wrote after the stop`;
 }
 
 module.exports = { cutCall, standingStop, quoteCheck, forms };
