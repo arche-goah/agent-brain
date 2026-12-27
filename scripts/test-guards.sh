@@ -1062,6 +1062,22 @@ git status | cat" allow
   tr_probe "mechanism-guard/core rule: pin copy OUT, backslashes (control)" PowerShell command 'Copy-Item m\.claude-plugin\marketplace.json C:/x/b.json' allow
   tr_probe "mechanism-guard/core rule: pin read into another file, backslashes (control)" PowerShell command 'Set-Content a.txt (Get-Content m\.claude-plugin\marketplace.json)' allow
   tr_probe "mechanism-guard/core rule: pin compared, backslashes (control)" PowerShell command 'Compare-Object (gc a.json) (gc m\.claude-plugin\marketplace.json)' allow
+  # deep read of #1313: more ways to write the pin; each read beside it passes
+  back='m\.claude-plugin\marketplace.json'
+  for c in 'sc PIN x' '$r = Copy-Item a.json PIN -PassThru' 'Copy-Item a.json PIN -ErrorAction Stop' 'Set-Content -Value (Get-Content a.json -Raw) -Path PIN' '$t | Tee-Object -FilePath PIN' 'Invoke-WebRequest https://x.org/a -OutFile PIN'; do
+    tr_probe "mechanism-guard/core rule: pin edit by ${c%% PIN*}, backslashes" PowerShell command "${c%%PIN*}$back${c#*PIN}" block
+  done
+  tr_probe "mechanism-guard/core rule: pin edit by [IO.File]::Copy, backslashes" PowerShell command "[IO.File]::Copy('a.json', 'm\.claude-plugin\marketplace.json', \$true)" block
+  for c in 'Copy-Item PIN C:/x/b.json -ErrorAction Stop' '$r = Copy-Item PIN b.json' 'Set-Content -Path a.txt -Value (Get-Content PIN -Raw)' 'gc PIN | Tee-Object -FilePath b.json' 'sc query; gc PIN' 'Invoke-WebRequest https://x.org/a -OutFile b.json; gc PIN'; do
+    tr_probe "mechanism-guard/core rule: pin read in \"$c\" (control)" PowerShell command "${c%%PIN*}$back${c#*PIN}" allow
+  done
+  for c in "os.replace('a',sys.argv[1])" "open(sys.argv[1],mode='w')" "pathlib.Path(sys.argv[1]).open('w')"; do
+    tr_probe "mechanism-guard/core rule: pin written over lines by $c" Bash command "python3 -c \"import sys\n$c\n\" m/.claude-plugin/marketplace.json" block
+  done
+  tr_probe "mechanism-guard/core rule: pin written over lines by python3.12" Bash command "python3.12 -c \"import sys\nopen(sys.argv[1],'w')\n\" m/.claude-plugin/marketplace.json" block
+  tr_probe "mechanism-guard/core rule: pin read over lines beside gzip.open('archive.gz') and mode='all' (control)" Bash command "python3 -c \"import sys,gzip\ngzip.open('archive.gz'); f(mode='all')\nprint(open(sys.argv[1]).read())\n\" m/.claude-plugin/marketplace.json" allow
+  tr_probe "mechanism-guard/core rule: pin written over lines by Path.open('w+b')" Bash command "python3 -c \"import sys,pathlib\npathlib.Path(sys.argv[1]).open('w+b')\n\" m/.claude-plugin/marketplace.json" block
+  tr_probe "mechanism-guard/core rule: pin read over lines, text replaced and mode r (control)" Bash command "python3 -c \"import sys\nprint(open(sys.argv[1],mode='r').read().replace('a','b'))\n\" m/.claude-plugin/marketplace.json" allow
   tr_probe "mechanism-guard/core rule: commit text naming the path with backslashes (control)" Bash command 'git commit -m \"Set-Content on m\.claude-plugin\marketplace.json\"' allow
   tr_probe "mechanism-guard/core rule: style copied in by cp -t" Bash command "cp -t .claude/output-styles/ caveman.md" block
   tr_probe "mechanism-guard/core rule: style copied in by cp -rt (bundled flags)" Bash command "cp -rt .claude/output-styles x.md" block
@@ -1219,6 +1235,12 @@ git status | cat" allow
       process.exit(r.status===0?0:1)' "$(native "$(resolve helpers/mechanism-guard.cjs)")" "$line" \
       && ok "mechanism-guard/help: a verdict in time on ${line:0:14}..." || bad "mechanism-guard/help: no verdict within 8 s on ${line:0:14}..."
   done
+  MSYS2_ARG_CONV_EXCL='*' node -e '
+    const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).rules.find((x)=>/moving a marketplace pin/.test(x.was)); const rx=new RegExp(r.pattern);
+    const word="a".repeat(100000); let slow=0;
+    for (const head of ["rm ","Set-Content ","cp ",""]) { const t=Date.now(); rx.test(head+word+"; cat m/.claude-plugin/marketplace.json"); slow=Math.max(slow,Date.now()-t); }
+    console.log("  longest "+slow+" ms"); process.exit(slow<2000?0:1)' "$(native "$(resolve mechanism-rules.json)")" \
+    && ok "mechanism-guard/core rule: the pin rule reads a word of 100,000 signs in time" || bad "mechanism-guard/core rule: the pin rule is slow on a word of 100,000 signs"
   # a rule's pattern runs only on text with its words: 4000 parentheses that name no pin took over 15 s (2026-12-19)
   for unit in '(' '$(' 'a/' '/'; do
     MSYS2_ARG_CONV_EXCL='*' CLAUDE_PROJECT_DIR="$(native "$TR/proj")" HOME="$TR/fakeuser" USERPROFILE="$(native "$TR/fakeuser")" node -e '

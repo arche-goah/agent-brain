@@ -18,7 +18,7 @@
  *   --transcripts  after the random commands, every past command of the transcripts below DIR that belongs to the world
  * Exit 0 nothing lost · 1 a hold was lost, or the new version gave no answer · 2 could not measure (that is no green): also when a
  * gate the base's own list measures is gone or renamed here, when a gate answers with something that is no answer (an object, a
- * promise), and when the base gave no answer to more than one command in 100.
+ * promise), and when the base gave no answer to more than one command in 100 that no new `free` entry names.
  */
 const fs = require('fs');
 const os = require('os');
@@ -31,9 +31,9 @@ for (const k of Object.keys(process.env)) if (/^GIT_/.test(k)) delete process.en
 
 /** One version of the gate, in a thread of its own: a loop that never ends is stopped from outside. */
 class Side {
-  constructor(root, world, limit) { Object.assign(this, { root, world, limit, worker: null }); }
+  constructor(root, world, limit, list) { Object.assign(this, { root, world, limit, list, worker: null }); }
   ask(job) {
-    if (!this.worker) this.worker = new Worker(__filename, { workerData: { root: this.root, world: this.world }, resourceLimits: { maxOldGenerationSizeMb: 512 } });
+    if (!this.worker) this.worker = new Worker(__filename, { workerData: { root: this.root, world: this.world, list: this.list }, resourceLimits: { maxOldGenerationSizeMb: 512 } });
     const w = this.worker;
     return new Promise((done, fail) => {
       const end = (out, stop) => { clearTimeout(timer); w.off('message', said); w.off('error', broke); if (stop) { w.on('error', () => {}); w.terminate(); this.worker = null; } done(out); };
@@ -135,7 +135,7 @@ async function main() {
         const read = (d, f) => { try { return fs.readFileSync(path.join(d, f), 'utf8'); } catch (e) { return null; } };   // CHECK-OK: missing on one side = changed
         if ([...files].every((f) => read(root, f) === read(base, f))) { console.log(`${name}: unchanged`); continue; }
       }
-      rc = Math.max(rc, await measure(name, world, { root, base, tmp, opt, git, was: was[name] }));
+      rc = Math.max(rc, await measure(name, world, { root, base, tmp, opt, git, was: was[name], listed }));
     }
   } finally {
     clear();
@@ -143,22 +143,22 @@ async function main() {
   return rc;
 }
 
-async function measure(name, world, { root, base, tmp, opt, git, was }) {
+async function measure(name, world, { root, base, tmp, opt, git, was, listed }) {
   for (const [rx, why] of world.free) {
     if (!(rx instanceof RegExp) || rx.test('')) throw new Error(`free entry ${rx} of ${name} fits every command: name the form`);
     if (!/\S\s+\S/.test(why || '')) throw new Error(`free entry ${rx} of ${name} has no reason`);
   }
-  // an entry the base's list has too would let go a new loss that no diff of the list shows. It is no error: a base further back
-  // (main, while the change waits on train/next) still needs it.
+  // an entry the base's list has too would let go a new loss that no diff of the list shows. It is no error, only due to go.
   const known = (rx) => Boolean(was) && was.free.some(([x]) => String(x) === String(rx));
   for (const [rx] of world.free) if (known(rx)) console.log(`${name}: free entry ${rx} is on the base already, lets nothing go here`);
   world = { ...world, free: world.free.filter(([rx]) => !known(rx)) };
   const dir = path.join(tmp, name).split(path.sep).join('/'); fs.mkdirSync(dir);
   world.prepare(dir, (...a) => git(dir, '-c', 'user.name=t', '-c', 'user.email=t@example.org', '-c', 'core.hooksPath=/dev/null', ...a));
-  Object.assign(process.env, world.env(dir));
+  Object.assign(process.env, (was || world).env(dir));
   const limit = Number(opt.limit) * 1000;
-  const [old, now] = [new Side(base, name, limit), new Side(root, name, limit)];
-  const n = { commands: 0, held: 0, free: 0, noOld: 0 }; const found = new Map(); const used = new Map();
+  // both are asked the way the base's list says: a list that calls everything held would hide every loss
+  const [old, now] = [base, root].map((r) => new Side(r, name, limit, was && listed));
+  const n = { commands: 0, held: 0, free: 0, noOld: 0, read: 0, kept: 0 }; const found = new Map(); const used = new Map();
   // Let go on purpose? Each call of the line is asked alone: the ones lost alone must all have a free form, and the base must hold
   // none of the others - else the line had a hold of its own that is gone. A line whose calls hang together is never let go: a
   // clone and the push in it, a variable, a line continuation, a sign in quotes. Cut apart, the piece that was lost is held by
@@ -176,12 +176,16 @@ async function measure(name, world, { root, base, tmp, opt, git, was }) {
     }
     return form;
   };
+  const note = (form, job) => { if (!used.has(form)) used.set(form, []); used.get(form).push(job.cmd.split(dir).join('<clone>')); };
   const both = async (job) => {
     const [a, b] = await Promise.all([old.ask(job), now.ask(job)]);
+    // a base that crashes says nothing about the line: somebody has read it when a new entry names it and the new version answers
+    const form = a.error && !b.error && world.free.find(([rx]) => rx.test(job.cmd));
+    if (form) { n.commands++; n.read++; if (b.all || b.names.length) n.kept++; note(form, job); return; }
     n.commands++; if (a.error) n.noOld++; else if (a.all || a.names.length) n.held++;
     const gone = lost(a, b); if (!gone.length) return;
     const free = !b.error && await allowed(job);
-    if (free) { n.free++; if (!used.has(free)) used.set(free, []); used.get(free).push(job.cmd.split(dir).join('<clone>')); return; }
+    if (free) { n.free++; note(free, job); return; }
     const kind = gone.join(', '); if (!found.has(kind)) found.set(kind, []);
     found.get(kind).push(job.cmd.split(dir).join('<clone>'));
   };
@@ -192,7 +196,7 @@ async function measure(name, world, { root, base, tmp, opt, git, was }) {
   await old.close(); await now.close();
   const count = [...found.values()].reduce((a, x) => a + x.length, 0);
   console.log(`${name}: ${random_.commands} random commands${opt.transcripts ? ` and ${n.commands - random_.commands} past ones` : ''}, ${random_.held}${opt.transcripts ? ` and ${n.held - random_.held}` : ''} held by the base, ${count} lost`
-    + `${n.free ? `, ${n.free} let go on purpose` : ''}${n.noOld ? `, ${n.noOld} without an answer of the base` : ''} (seed ${opt.seed})`);
+    + `${n.free ? `, ${n.free} let go on purpose` : ''}${n.read ? `, ${n.read} without an answer of the base but named by an entry (${n.kept} of them held now)` : ''}${n.noOld ? `, ${n.noOld} without an answer of the base` : ''} (seed ${opt.seed})`);
   for (const [kind, cmds] of [...found].slice(0, 6)) {
     console.log(`  LOST ${kind} - ${cmds.length}x, the shortest:`);
     for (const c of cmds.sort((a, b) => a.length - b.length).slice(0, 2)) console.log(`    ${JSON.stringify(c)}`);
@@ -206,7 +210,8 @@ async function measure(name, world, { root, base, tmp, opt, git, was }) {
   if (count) return 1;
   // asked for past commands and found none: a wrong folder is no pass (review of #1310)
   if (opt.transcripts && n.commands === random_.commands) { console.log(`${name}: NOT compared with past commands - ${opt.transcripts} holds none of this world`); return 2; }
-  if (random_.held < 20) { console.log(`  not measured: the base held ${random_.held} of the random commands, that is no floor`); return 2; }
+  // a line the base crashed on counts only where the new version holds it: a repair that holds nothing is no floor
+  if (random_.held + random_.kept < 20) { console.log(`  not measured: the base held ${random_.held} of the random commands${random_.read ? ` and the new version ${random_.kept} of those the base crashed on` : ''}, that is no floor`); return 2; }
   // the random and the past commands each for themselves, or many of the one hide the other
   for (const [part, noOld, of] of [['random', random_.noOld, random_.commands], ['past', n.noOld - random_.noOld, n.commands - random_.commands]]) {
     if (noOld * 100 > of) { console.log(`  not measured: the base gave no answer to ${noOld} of ${of} ${part} commands, more than one in 100`); return 2; }
@@ -226,7 +231,7 @@ if (!isMainThread) {
       const r = seen.get(key); if (r.e) throw r.e; return r.out;
     };
   }
-  const world = WORLDS[workerData.world];
+  const world = (workerData.list ? require(workerData.list) : WORLDS)[workerData.world];
   const mod = require(path.join(workerData.root, world.file));
   parentPort.on('message', (job) => {
     let out; try { out = world.held(mod, job); } catch (e) { out = { error: `${e.name}: ${e.message}` }; }

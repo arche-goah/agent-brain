@@ -53,6 +53,12 @@ reset; echo "7 1 completed failure" > full; run "start: a run of the schedule th
 reset; echo "7 40 completed failure" > full; run "start: not past attempt 40" "" 0 start
 reset; echo "7 1 completed failure" > full; : > why-11; run "start: a real failure is not run again" "" 0 start
 reset; echo "7 1 completed cancelled" > full; run "start: a cancelled run is started anew" new 0 start
+hung="failure The job running on runner x has exceeded the maximum execution time of 15 minutes."
+reset; echo "7 1 completed cancelled" > full; echo "$hung" > why-11; run "start: a run that hung until its time limit is not started again" "" 0 start
+reset; echo "7 1 completed cancelled" > full; printf 'failure Canceling since a higher priority waiting request exists\nfailure The operation was canceled.\n' > why-11; run "start control: a run a newer one cancelled is started anew" new 0 start
+reset; echo "7 1 completed cancelled" > full; echo "runs/7/jobs" > deaf; run "start: the jobs of a cancelled run not readable" "" 1 start
+reset; echo "7 1 completed cancelled" > full; echo annotations > deaf; run "start: the reason of a cancelled job not readable" "" 1 start
+reset; printf '9 1 completed cancelled\n7 1 completed failure\n' > full; echo "20 cancelled lint" > jobs-9; echo "$hung" > why-20; run "retry: another run of the head hung" "" 0 retry 7
 reset; run "retry: only a runner was missing" "rerun 7" 0 retry 7
 reset; echo "12 failure lint" >> ./jobs; run "retry: a real failure beside it is not run again" "" 0 retry 7
 reset; : > ./jobs; run "retry: no failed job found" "" 0 retry 7
@@ -93,6 +99,10 @@ W="$D/../.github/workflows/train-full-run.yml"
 if [ -f "$W" ]; then
   grep -q 'train-full-run.sh start' "$W" && grep -q 'train-full-run.sh retry "\$RUN"' "$W" && ok "the workflow runs this script" || bad "the workflow does not run this script"
   [ "$(grep -c '^    concurrency:$' "$W")" = 2 ] && [ "$(grep -c '^      group: train-full-run$' "$W")" = 2 ] && [ "$(grep -c '^      queue: max$' "$W")" = 2 ] && ok "start and retry wait for each other, none is thrown out" || bad "start and retry can run at the same time"
+  # beside `queue: max` GitHub refuses the whole workflow, and neither job would start
+  alone() { ! grep -Eq '^[^#]*cancel-in-progress' "$1"; }
+  alone "$W" && ok "no cancel-in-progress beside queue: max" || bad "cancel-in-progress beside queue: max is refused by GitHub"
+  awk '{print} /queue: max/{print "      cancel-in-progress: true"}' "$W" > "$T/both.yml"; alone "$T/both.yml" && bad "cancel-in-progress is not noticed" || ok "  ... and one that is added is noticed (control)"
   for w in "$W" "${W%/*}/ci.yml"; do
     jobs=$(grep -c '^    runs-on:' "$w"); limits=$(grep -c '^    timeout-minutes: [0-9]' "$w")
     [ "$jobs" -gt 0 ] && [ "$jobs" = "$limits" ] && ok "every job of ${w##*/} has a time limit" || bad "${w##*/}: $jobs jobs, $limits with a time limit"
