@@ -266,7 +266,15 @@ run_case cut-later allow Bash "{\"command\":\"$TAG  # CONDITION-MET: do not cut 
 run_case cut-later allow Bash '{"command":"git push origin feat/x"}'
 # the operator's own order lifts it, a question about it does not
 mk "$T/cut-lift.jsonl" '"do not cut the release yet"' 0 '' '"cut the release now"'
-run_case cut-lift allow Bash "{\"command\":\"$TAG\"}"
+run_case cut-lift block Bash "{\"command\":\"$TAG\"}"
+# his newer order lifts the stop in his own words only: looked up in what he wrote after it (deep reads of #1326)
+met() { run_case "$1" "$2" Bash "{\"command\":\"$TAG  # CONDITION-MET: operator 2026-12-27 \\\"$3\\\", main green\"}"; }
+met cut-lift allow "cut the release now"
+met cut-lift allow "Cut  the release NOW"
+met cut-lift block "yes, ship it"
+mk "$T/cut-before.jsonl" '"cut the release now"' 0 '' '"no, do not cut the release yet"' '"go on"'
+met cut-before block "cut the release now"
+run_case cut-lift allow Bash "{\"command\":\"$TAG  # CONDITION-MET: his feedback on the release — comment on PR 12, today 20:14\"}"
 mk "$T/cut-ask.jsonl" '"do not cut the release yet"' 0 '' '"cut it now or later?"'
 run_case cut-ask block Bash "{\"command\":\"$TAG\"}"
 # a /goal frame empties the operator's word; the stop stays (Windows review of #1326)
@@ -285,7 +293,8 @@ run_case cut-later allow Bash '{"command":"git push origin \"$BRANCH\""}'
 n=0
 for w in "wait with the tag until he has answered" "before the cut we want his feedback" "the release waits for the review" "no release today" "never tag without his word" "only cut the release once we have his feedback" \
          "don’t cut the release" "we can't release yet" "postpone the release" "before cutting we want his feedback" "no beta today" \
-         "not now with the release" "please leave the release for tomorrow" "Hold the beta." "No beta until he answers." "Don't publish yet." "I don't want to release yet"; do
+         "not now with the release" "please leave the release for tomorrow" "Hold the beta." "No beta until he answers." "Don't publish yet." "I don't want to release yet" \
+         "don't push the tag yet" "do not create the release yet" "don't make a release yet" "we should not release this today" "Please don't release this yet."; do
   n=$((n+1)); mk "$T/cut-yes$n.jsonl" "\"$w\"" 0 '' '"looks good, go on"'
   run_case "cut-yes$n" block Bash "{\"command\":\"$TAG\"}"
 done
@@ -300,21 +309,9 @@ for c in "git push -u origin docs/notes-v1.3.5" "git push origin feat/x 2>&1 | t
          "git commit -m 'scripts/release.sh 1.2.3 is documented'" "grep -n 'release.sh 1.2.3' README.md"; do
   run_case cut-yes1 allow Bash "{\"command\":\"$c\"}"
 done
-# plain orders lift a stop; a go for other work does not
-n=0
-for w in "Cut the release." "Release it" "You can cut it now" "The feedback is in, cut it now." "yes, cut the beta"; do
-  n=$((n+1)); mk "$T/cut-go$n.jsonl" '"do not cut the release yet"' 0 '' "\"$w\""
-  run_case "cut-go$n" allow Bash "{\"command\":\"$TAG\"}"
-done
-n=0
-for w in "please release the GPU memory" "then tag the photo" "ok, cut the clip now" "cut it once he has answered" \
-         "Release 1.3.6 is broken" "Release train is full" "he says so, release v1.3.5 is out"; do
-  n=$((n+1)); mk "$T/cut-nogo$n.jsonl" '"do not cut the release yet"' 0 '' "\"$w\""
-  run_case "cut-nogo$n" block Bash "{\"command\":\"$TAG\"}"
-done
 # a yes answers what was asked: to waiting, to an alternative, with a condition, or about a day (deep read of #1326)
 stop_qa() { # $1 name, $2 want, $3 question, $4 answer, [$5 project]
-  mk "$T/$1.jsonl" '"do not cut the release yet"' 0 ''
+  mk "$T/$1.jsonl" '"go on"' 0 ''
   node -e 'const [f,q,a]=process.argv.slice(1);const L=[{message:{role:"assistant",content:[{type:"tool_use",id:"toolu_q",name:"AskUserQuestion",input:{questions:[{question:q}]}}]}},
 {toolUseResult:{questions:[{question:q}],answers:{[q]:a},annotations:{}},message:{role:"user",content:[{type:"tool_result",tool_use_id:"toolu_q",content:"The user answered: "+JSON.stringify(q)+"="+JSON.stringify(a)}]}}];
 require("fs").appendFileSync(f,L.map((x)=>JSON.stringify(x)).join("\n")+"\n")' "$(native "$T/$1.jsonl")" "$3" "$4"
@@ -322,10 +319,14 @@ require("fs").appendFileSync(f,L.map((x)=>JSON.stringify(x)).join("\n")+"\n")' "
 }
 stop_qa qa-hold block "Should I hold the release until the feedback is in?" "Yes"
 stop_qa qa-hold2 block "Should I hold the release until the feedback is in?" "Yes, hold it"
-stop_qa qa-or block "Release now or collect more?" "Collect feedback now"
-stop_qa qa-or-go allow "Release now or collect more?" "Release now"
 stop_qa qa-but block "Cut the release now?" "Yes, but wait for the feedback first"
-stop_qa qa-day block "Welcher Tag passt dir?" "Ok, Dienstag"
+stop_qa qa-day allow "Welcher Tag passt dir?" "Ok, Dienstag"
+stop_qa qa-never block "Cut the release now?" "Never"
+stop_qa qa-cancel block "Shall I cancel the release?" "Yes"
+stop_qa qa-tomorrow block "Cut the release now?" "Yes, tomorrow"
+stop_qa qa-notes allow "Shall I write the release notes?" "No"
+stop_qa qa-only allow "Cut the releases now?" "Yes, only the two suites, but keep an eye on CI"
+stop_qa qa-now allow "Cut the release now?" "Now"
 stop_qa qa-tag allow "Shall I tag v1.3.6?" "Yes"
 stop_qa qa-context allow "The audit is not in yet, it waits for later. Shall I cut the release as beta 2.1.18? It reaches the others then or tomorrow." "Yes, now"
 stop_qa qa-yes allow "Shall I cut the release?" "Yes, now"
@@ -337,7 +338,7 @@ cut_answer() { # $1 name, $2 answer
 }
 cut_answer cut-no-answer "No, not yet"; run_case cut-no-answer block Bash "{\"command\":\"$TAG\"}"
 mk "$T/cut-lift2.jsonl" '"do not cut the release yet"' 0 ''; cut_answer cut-yes-answer "Yes (Recommended)"
-tail -2 "$T/cut-yes-answer.jsonl" >> "$T/cut-lift2.jsonl"; run_case cut-lift2 allow Bash "{\"command\":\"$TAG\"}"
+tail -2 "$T/cut-yes-answer.jsonl" >> "$T/cut-lift2.jsonl"; run_case cut-lift2 block Bash "{\"command\":\"$TAG\"}"; met cut-lift2 allow "Yes (Recommended)"
 # a stop hours ago, more than the tail the last message is read from; and in the instance's language
 { cat "$T/cut-yes1.jsonl"; node -e 'const l=JSON.stringify({message:{role:"assistant",content:[{type:"text",text:"x".repeat(100000)}]}});for(let i=0;i<60;i++)console.log(l)'; printf '{"message":{"role":"user","content":"go on"}}\n'; } > "$T/cut-far.jsonl"
 run_case cut-far block Bash "{\"command\":\"$TAG\"}"

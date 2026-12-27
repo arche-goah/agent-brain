@@ -35,7 +35,8 @@
  * question. Replay over 45 days: 492 holds, 366 passed by CONDITION-NONE; this one is the only release among them whose
  * condition named the release.
  * A stop on a release ("do not cut yet", "wait with the release until X") stays in force over later messages, until
- * CONDITION-MET or the operator's own order to cut: release-stop.cjs. No model verdict waives it.
+ * CONDITION-MET: the event that met it, or `operator "<his newer words>"`, looked up in what he wrote since
+ * (release-stop.cjs). No model verdict waives it.
  * The gate does not judge the condition; it forces the check that was skipped. A false
  * positive costs one line. Everything else — a read, an edit, a commit, a single agent —
  * stays free: those are the steps that establish whether the condition holds.
@@ -60,7 +61,7 @@ const { isGitPush, isSharedMemoryPush } = require('./git-push.cjs');
 const { answerHalves, invocations } = require('./published-text.cjs');
 const { intents, intentFor, intentExact } = require('./autonomous-mode.cjs');
 
-const { cutCall, standingStop } = require('./release-stop.cjs');
+const { cutCall, standingStop, quoteCheck } = require('./release-stop.cjs');
 
 let data = '';
 process.stdin.setEncoding('utf8');
@@ -385,6 +386,8 @@ function deny(hit, why, cut) {
           : `Sentence: "${hit.sentence.slice(0, 160)}" (condition word: ${hit.word})\n`)
         + 'Write ONE line, then call again — either as a comment IN the call (`# CONDITION-NONE: …` in the command, a line in the prompt), or in the answer, letting that message end before the next call (its record lands only after it):\n'
         + '  CONDITION-MET: <the condition in the operator\'s words> — <evidence: where and when it was met>\n'
+        + (hit.stop ? '  He ordered the release since then: CONDITION-MET: operator "<his words, verbatim>" <date> - the words are looked up in what he wrote after the stop.\n' : '')
+        + (hit.unsaid ? `  "${hit.unsaid.slice(0, 80)}" stands in nothing he wrote after the stop.\n` : '')
         + (cut ? '  CONDITION-NONE does not pass here: the message names the release itself. Not met yet: do not release, go on collecting, or ask the operator.\n'
           : '  CONDITION-NONE: <why this word is no condition here>\n')
         + 'Reads, edits, commits and a single agent stay free — they are how the condition gets checked. '
@@ -410,15 +413,17 @@ process.stdin.on('end', () => {
 
   const cwd = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
   const isCut = (tool === 'Bash' || tool === 'PowerShell') && cutCall(ti.command, tool === 'PowerShell');
-  let seen, stop = '';
+  let seen, standing = { stop: '', later: [] };
   try {
     seen = analyze(input.transcript_path);
-    if (isCut) stop = standingStop(input.transcript_path, cwd, stripQuoted, sentences);
+    if (isCut) standing = standingStop(input.transcript_path, cwd, stripQuoted, sentences);
   } catch (e) { return allow(); }
   // before the operator check: a /goal frame empties `operator`, and the unattended run is where a stop matters most
-  if (stop) {
-    if (MET.test(seen.texts.join('\n') + '\n' + ti.command)) return allow();
-    return deny({ sentence: stop, word: 'a stop on the release, in force until it is met or he orders the cut' }, why, true);
+  if (standing.stop) {
+    const met = MET.exec(ti.command) || MET.exec(seen.texts.join('\n'));
+    const unsaid = met ? quoteCheck(met[1], standing) : '';
+    if (met && !unsaid) return allow();
+    return deny({ sentence: standing.stop, stop: true, unsaid, word: 'a stop on the release, in force until it is met or he orders the cut' }, why, true);
   }
   if (!seen.operator) return allow();
   // The call being judged is not in the transcript yet: it is agents + 1.
