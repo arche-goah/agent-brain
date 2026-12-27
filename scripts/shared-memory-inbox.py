@@ -310,7 +310,7 @@ def log_section_senders(text: str) -> list[tuple[str, str]]:
 # saw them — two questions to another party's AI were never shown there.
 REQUEST_PREFIXES = ("request", "question", "anfrage", "rueckfrage", "frage", "pruefbitte",
                     "bitte", "abstimmung")
-REL_ROW = re.compile(r"^\s+(answers|claims|closes):(.*)$", re.M)
+REL_ROW = re.compile(r"^\s+(answers|claims|closes|declines):(.*)$", re.M)
 
 
 def claimed_note(claimers: list[str], me: set[str]) -> str:
@@ -412,6 +412,10 @@ def open_items(repo: Path, ref: str, me: set[str], days: int,
                 fields = {f for f, v in REL_ROW.findall(hhead) if stem in v}
                 if fields == {"claims"}:
                     claimers.append(von or "?")
+                    continue
+                # `declines:` = "not here": off the list of the one who cannot, still open for the others (2026-12-27, a
+                # check on "any Windows machine" was closed for all by the one without access to the repository)
+                if fields == {"declines"} and not tokens(von) & me:
                     continue
                 answered = bool(tokens(von) & me) or bool(fields)
             if answered:
@@ -542,7 +546,7 @@ def log_only_items(texts: dict[str, str], me: set[str], floor: str,
             for r in _parties.LOG_ID.findall(line):
                 if field == "claims":
                     claims.setdefault(r, []).append(von)
-                else:
+                elif field != "declines" or tokens(von) & me:
                     settled.add(r)
     by_id = {h[7]: h for h in heads}
     for h in heads:

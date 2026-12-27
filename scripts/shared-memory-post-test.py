@@ -159,6 +159,19 @@ def main() -> int:
             f"  audience: kim-pc\n  topic: core\n  date: {STATE}\n  claims: {req2}\n---\n\nx\n", encoding="utf-8")
         check("two crossed claims show on the claimer's list", "ALSO claimed by alex-mac" in inbox(repo, "alex-win"))
         (repo / "core" / "claim-crossed.md").unlink()
+        # A decline: off the list of the one who cannot, open for the others and for the asker.
+        r = post(repo, "request", "--area", "core", "--to", "alex-mac,alex-win", "--title", "Open the print file")
+        req3 = f"request-open-the-print-file-{STATE}"
+        r = post(repo, "decline", "--area", "core", "--to", "kim-pc", "--title", "no access from here",
+                 "--answers", req3, me="alex-win")
+        check("a decline is written", r.returncode == 0, r.stdout + r.stderr)
+        check("the decliner no longer sees it", req3 not in inbox(repo, "alex-win"))
+        check("it stays open for the other addressee", req3 in inbox(repo, "alex-mac"))
+        said = next((repo / "core").glob("decline-*.md")).read_text(encoding="utf-8")
+        answers = import_module("shared_answers").answers
+        check("a decline is no answer for the asker, a reply is",
+              not answers(req3, Path("d.md"), said, "kim-pc")
+              and answers(req3, Path("d.md"), said.replace("declines:", "answers:"), "kim-pc"))
         r = post(repo, "reply", "--area", "core", "--to", "kim-pc", "--title", "pin list measured",
                  "--answers", req2, me="alex-win")
         check("the claimer's answer settles it for the claimer too", req2 not in inbox(repo, "alex-win"))

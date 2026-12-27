@@ -23,6 +23,8 @@ R="${CLAUDE_PROJECT_DIR:-$PWD}"
 # This helper's own directory: sibling helpers are called by absolute path, because the
 # hook's working directory is the instance, not the core.
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+# read here, given to its one reader below: the background self-test inherited it and reported a green suite red (2026-12-27)
+FULL_FINDINGS="${BOOTUP_FULL_FINDINGS:-}"; unset BOOTUP_FULL_FINDINGS
 # Auto-memory path: Claude Code turns the project path into a folder name by replacing
 # EVERY character outside [A-Za-z0-9] with '-' — and it does so on the path in
 # PLATFORM notation. On Windows that's the Windows path, not the MSYS path that
@@ -1173,7 +1175,7 @@ fi
 # them all. A failed run (or an
 # empty answer) leaves the body as it was — the lines are never lost to a crash.
 if [[ -f "$HERE/../scripts/start-findings.py" ]]; then
-  sf_body=$(printf '%s' "$body" | "$PY" "$HERE/../scripts/start-findings.py" record --root "$R" --hook-input "$HOOK_INPUT" 2>/dev/null) \
+  sf_body=$(printf '%s' "$body" | BOOTUP_FULL_FINDINGS="$FULL_FINDINGS" "$PY" "$HERE/../scripts/start-findings.py" record --root "$R" --hook-input "$HOOK_INPUT" 2>/dev/null) \
     && [[ -n "$sf_body" ]] && body="$sf_body"
 fi
 

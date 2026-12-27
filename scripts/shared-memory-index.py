@@ -243,7 +243,7 @@ def read_entry(p: Path, repo: Path, gitdates: dict[str, str] | None = None,
 LOG_SETTLES = re.compile(r"\b(answers|closes):\s*([^\s,;)]+(?:\s*,\s*[^\s,;)]+)*)")
 # A message is a request, reply, note or claim (the post tool's kinds); everything else is durable
 # knowledge (a decision, a reference, a convention) and stays listed as such.
-MESSAGE_KINDS = ("request-", "reply-", "note-", "claim-")
+MESSAGE_KINDS = ("request-", "reply-", "note-", "claim-", "decline-")
 
 
 def settlers(entries: list[dict], log_texts: list[str]) -> dict[str, tuple[str, dict | None]]:

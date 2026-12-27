@@ -638,7 +638,7 @@ def scan_guard_rules(C):
 
 
 def ignored_dirs(root):
-    """The folders git ignores as a whole. Not a repo, or git silent = none: then every folder is read, as before."""
+    """The folders git ignores as a whole (.gitignore, this clone's .git/info/exclude, the user's global file). Not a repo, or git silent = none: then every folder is read, as before."""
     try:
         r = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--others", "--ignored", "--exclude-standard",
                             "--directory"], capture_output=True, timeout=30)

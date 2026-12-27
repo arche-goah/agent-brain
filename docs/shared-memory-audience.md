@@ -76,6 +76,7 @@ done' and he adds at most 'received and enough'"):
 - **The answerer:** an entry with `answers: <request-stem>` (or any entry of the addressee
   naming it).
 - **The asker:** an entry with `closes: <request-stem>` ("answer received, enough").
+- **Whoever cannot do it** writes `declines: <request-stem>` (`shared-memory-post.py decline`): it settles nothing for the others.
 - **A LOG-only request** has an id the inbox prints with it: `<area>/LOG@<date>#<n>` (n = the
   n-th heading that day in that LOG, whoever wrote it). Either side settles it by naming that id — in
   `answers:` / `closes:` / `claims:` of a file, or in a later LOG entry from an addressee (any

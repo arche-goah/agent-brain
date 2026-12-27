@@ -67,7 +67,10 @@ def answers(stem, path, text, me):
             if m and m.group(1) != me and stem in sec:
                 return True
         return False
-    von = re.search(r"^\s*von:\s*(\S+)", text.split("\n---", 2)[0] if text.startswith("---") else "", re.M)
+    front = text.split("\n---", 2)[0] if text.startswith("---") else ""
+    if any(stem in row for row in re.findall(r"^\s+declines:(.*)$", front, re.M)):
+        return False   # "not here" is no answer: the request still waits on the others
+    von = re.search(r"^\s*von:\s*(\S+)", front, re.M)
     return bool(von) and von.group(1) != me
 
 

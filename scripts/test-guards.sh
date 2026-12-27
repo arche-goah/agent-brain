@@ -960,6 +960,13 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: parallel-sessions, the exit code in braces" Bash command "bash core/scripts/parallel-sessions.sh | head -20; echo rc=\${?}" block
   tr_probe "mechanism-guard/core rule: parallel-sessions, zsh's status" Bash command "bash core/scripts/parallel-sessions.sh | head -20; echo rc=\$status" block
   tr_probe "mechanism-guard/core rule: parallel-sessions, a status of its own (control)" Bash command "bash core/scripts/parallel-sessions.sh | head -20; status=1; echo \$status" allow
+  tr_probe "mechanism-guard/core rule: parallel-sessions, a comment that names status is no assignment" Bash command "# status in brief
+bash core/scripts/parallel-sessions.sh | head -20; echo \$status" block
+  tr_probe "mechanism-guard/core rule: parallel-sessions, an option --status= is no assignment" Bash command "bash core/scripts/parallel-sessions.sh | head -20; git log --status=x; echo \$status" block
+  tr_probe "mechanism-guard/core rule: parallel-sessions, status read in a loop (control)" Bash command "bash core/scripts/parallel-sessions.sh | head -20; git log | while read -r sha status; do echo \"\$status\"; done" allow
+  tr_probe "mechanism-guard/core rule: parallel-sessions, status set by printf -v (control)" Bash command "bash core/scripts/parallel-sessions.sh | head -20; printf -v status x; echo \$status" allow
+  tr_probe "mechanism-guard/core rule: parallel-sessions, jq's own status (control)" Bash command "bash core/scripts/parallel-sessions.sh | head -20; jq --arg status open '.a=\$status' f.json" allow
+  tr_probe "mechanism-guard/core rule: parallel-sessions, status set in front (control)" Bash command "status=1; bash core/scripts/parallel-sessions.sh | head -20; echo \$status" allow
   tr_probe "mechanism-guard/core rule: parallel-sessions, a longer variable name (control)" Bash command "bash core/scripts/parallel-sessions.sh | head -20; echo \$statusline" allow
   tr_probe "mechanism-guard/core rule: parallel-sessions, PowerShell's exit code" PowerShell command "bash core/scripts/parallel-sessions.sh | head -20; if (\$LASTEXITCODE -eq 0) { git status }" block
   tr_probe "mechanism-guard/core rule: parallel-sessions, PowerShell's exit code, small and global" PowerShell command "bash core/scripts/parallel-sessions.sh | head -20; \$global:lastexitcode" block
