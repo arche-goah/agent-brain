@@ -29,6 +29,15 @@
  *   CONDITION-MET: <the condition, in the operator's words> — <evidence: where/when it was met>
  * or
  *   CONDITION-NONE: <why this word is no condition here>
+ * CONDITION-NONE does not pass a release (a pushed tag, `gh release`) when the message that carries the condition names a
+ * release itself: "we want his feedback before the cut", and the tag went out 23 seconds after the hold with a reading of
+ * the agent's own (operator 2026-12-27). Then only CONDITION-MET with its evidence passes, or the operator's answer to a
+ * question. Replay over 45 days: 492 holds, 366 passed by CONDITION-NONE; this one is the only release among them whose
+ * condition named the release.
+ * A stop on a release ("do not cut yet", "wait with the release until X") stays in force over later messages: the gate read
+ * the last message only, so any other word of the operator in between ended it. No model verdict waives it, and only a
+ * CONDITION-MET line passes; the operator's go is such evidence. Words: BUILTIN_STOP and the wait words, in a sentence that
+ * names a release; other languages as `stop_patterns` in condition-patterns.json.
  * The gate does not judge the condition; it forces the check that was skipped. A false
  * positive costs one line. Everything else — a read, an edit, a commit, a single agent —
  * stays free: those are the steps that establish whether the condition holds.
@@ -183,11 +192,13 @@ const BUILTIN_WAIT = [
   '\\b\\w+\\s+decides\\b',
   '\\bup\\s+to\\s+\\w+\\s+to\\s+decide\\b',
 ];
-function waitRegex(cwd) {
-  const patterns = [...BUILTIN_WAIT];
+// a stop on a release, read only in a sentence that names one (operator 2026-12-27: "not cut yet", and the tag went out)
+const BUILTIN_STOP = ['\\bnot\\b[^\\n]{0,40}\\byet\\b', "\\b(?:don't|do\\s+not|never)\\b", '\\bno\\s+(?:new\\s+)?(?:release|tag|cut|version)\\b', '\\bbefore\\s+(?:the|you|we|any)\\b'];
+function waitRegex(cwd, stop) {
+  const patterns = stop ? [...BUILTIN_WAIT, ...BUILTIN_STOP] : [...BUILTIN_WAIT];
   try {
     const extra = JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'condition-patterns.json'), 'utf8'));
-    for (const s of Array.isArray(extra.wait_patterns) ? extra.wait_patterns : []) {
+    for (const s of [extra.wait_patterns, stop && extra.stop_patterns].filter(Array.isArray).flat()) {
       try { new RegExp(s); patterns.push(s); } catch (e) { /* skip broken regex */ }  // CHECK-OK: a broken instance regex is dropped; the built-in wait words still hold
     }
   } catch (e) { /* built-ins only */ }  // CHECK-OK: condition-patterns.json is optional; without it the built-in wait words judge
@@ -286,7 +297,7 @@ function answerText(msg) {
 }
 
 /** Last operator message, the assistant texts since it, and the Agent calls since it. */
-function analyze(transcriptPath) {
+function analyze(transcriptPath, isStop) {
   const size = fs.statSync(transcriptPath).size;
   const start = Math.max(0, size - TAIL_BYTES);
   const fd = fs.openSync(transcriptPath, 'r');
@@ -304,8 +315,11 @@ function analyze(transcriptPath) {
   let answerKey = null;   // set when the newest operator word is a question-tool answer
   let texts = [];
   let agents = 0;
+  let stop = '';          // the newest sentence of the operator that stops a release, over all messages read
+  let last = null;
   const answered = questionAnswers();
-  for (const line of lines) {
+  for (const line of [...lines, '']) {
+    if (operator !== last) { last = operator; stop = sentences(stripQuoted(operatorWords(operator || ''))).filter(isStop).pop() || stop; }
     if (!line.trim()) continue;
     let d;
     try { d = JSON.parse(line); } catch (e) { continue; }
@@ -357,10 +371,10 @@ function analyze(transcriptPath) {
       }
     }
   }
-  return { operator, operatorAt, answerKey, texts, agents };
+  return { operator, operatorAt, answerKey, texts, agents, stop };
 }
 
-function deny(hit, why) {
+function deny(hit, why, cut) {
   process.stdout.write(JSON.stringify({
     hookSpecificOutput: {
       hookEventName: 'PreToolUse',
@@ -376,7 +390,8 @@ function deny(hit, why) {
           : `Sentence: "${hit.sentence.slice(0, 160)}" (condition word: ${hit.word})\n`)
         + 'Write ONE line, then call again — either as a comment IN the call (`# CONDITION-NONE: …` in the command, a line in the prompt), or in the answer, letting that message end before the next call (its record lands only after it):\n'
         + '  CONDITION-MET: <the condition in the operator\'s words> — <evidence: where and when it was met>\n'
-        + '  CONDITION-NONE: <why this word is no condition here>\n'
+        + (cut ? '  CONDITION-NONE does not pass here: the message names the release itself. Not met yet: do not release, go on collecting, or ask the operator.\n'
+          : '  CONDITION-NONE: <why this word is no condition here>\n')
         + 'Reads, edits, commits and a single agent stay free — they are how the condition gets checked. '
         + '(Example: "then run the audit", written while an answer is pending, means "after that answer", not "now".)',
     },
@@ -399,12 +414,19 @@ process.stdin.on('end', () => {
   if (!input.transcript_path) return allow();
 
   const cwd = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
+  const release = actionClasses(cwd).release;
+  const stops = waitRegex(cwd, true);
   let seen;
-  try { seen = analyze(input.transcript_path); } catch (e) { return allow(); }
+  try { seen = analyze(input.transcript_path, (s) => release.test(s) && stops.test(s)); } catch (e) { return allow(); }
   if (!seen.operator) return allow();
   // The call being judged is not in the transcript yet: it is agents + 1.
   if (tool === 'Agent' && seen.agents + 1 < AGENT_THRESHOLD) return allow();
 
+  const isRelease = (tool === 'Bash' || tool === 'PowerShell') && CALL_CLASS.release(tool, ti.command.replace(/[\\`]\r?\n/g, ' '));
+  if (isRelease && seen.stop) {
+    if (MET.test(seen.texts.join('\n') + '\n' + ti.command)) return allow();
+    return deny({ sentence: seen.stop, word: 'a stop on the release, in force until it is met' }, why, true);
+  }
   const condition = buildRegex(cwd);
   // Every sentence with a condition word (Windows review of #1038): the first one decides an Agent or Workflow call;
   // a shell call is released only when none of them is about it (below).
@@ -482,6 +504,10 @@ process.stdin.on('end', () => {
     : v && typeof v === 'object' ? Object.values(v).flatMap(strings) : []);
   const call = strings(ti).join('\n');
   const turn = seen.texts.join('\n') + '\n' + call;
-  if (MET.test(turn) || NONE.test(turn)) return allow();
-  deny(hit, why);
+  if (MET.test(turn)) return allow();
+  // the classifier names no sentence, so the whole message is read then; a word hit has its own sentences
+  const said = intent && intent.condition === true ? stripQuoted(seen.operator) : hits.map((h) => h.sentence).join('\n');
+  const cut = isRelease && release.test(said);
+  if (!cut && NONE.test(turn)) return allow();
+  deny(hit, why, cut);
 });

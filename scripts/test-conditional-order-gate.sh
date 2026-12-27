@@ -247,6 +247,29 @@ mk "$T/none.jsonl" '"ok then, carry on with the scan"' 0 '"CONDITION-NONE: then 
 run_case none allow Workflow '{"scriptPath":"x.js"}'
 mk "$T/met-short.jsonl" '"after the mac answers, push it"' 0 '"CONDITION-MET: yes"'
 run_case met-short block Bash '{"command":"git push origin feat/x"}'
+# a condition that names the release is not explained away in front of a release (operator 2026-12-27: a tag went out so)
+NL='CONDITION-NONE: the feedback he wants is about the next version, this one does not carry the file'
+TAG='git -C /x/rel tag -a v1.3.5 -m r && git -C /x/rel push origin v1.3.5'
+mk "$T/cut-none.jsonl" '"put it into the suite. only cut the release once we have his feedback"' 0 "\"$NL\""
+run_case cut-none block Bash "{\"command\":\"$TAG\"}"
+msg="$(node -e 'const a=process.argv;process.stdout.write(JSON.stringify({tool_name:"Bash",tool_input:{command:a[1]},transcript_path:a[2],cwd:a[3]}))' \
+  "$TAG" "$(native "$T/cut-none.jsonl")" "$(native "$T")" | node "$G" 2>&1)"
+case "$msg" in *"does not pass here"*) ok "the message says that CONDITION-NONE does not pass a named release";; *) bad "cut message: '${msg:0:300}'";; esac
+run_case cut-none block Bash "{\"command\":\"gh release create v1.3.5 -R o/r  # $NL\"}"
+run_case cut-none allow Bash "{\"command\":\"$TAG  # CONDITION-MET: his feedback - his review stands on the PR since 19:22, approve\"}"
+run_case cut-none allow Bash '{"command":"git push origin feat/x"}'
+# a stop stays in force over a later message about something else, and CONDITION-NONE does not lift it
+mk "$T/cut-later.jsonl" '"do not cut the release yet"' 0 "\"$NL\"" '"looks good, go on with the docs"'
+run_case cut-later block Bash "{\"command\":\"$TAG\"}"
+run_case cut-later block Bash "{\"command\":\"$TAG  # $NL\"}"
+run_case cut-later allow Bash "{\"command\":\"$TAG  # CONDITION-MET: do not cut yet - he wrote: cut it now, 2026-12-27 20:10\"}"
+run_case cut-later allow Bash '{"command":"git push origin feat/x"}'
+mk "$T/cut-go.jsonl" '"cut the release now"' 0 ''
+run_case cut-go allow Bash "{\"command\":\"$TAG\"}"
+mk "$T/cut-notyet.jsonl" '"the docs are not ready yet"' 0 ''
+run_case cut-notyet allow Bash "{\"command\":\"$TAG\"}"
+mk "$T/cut-other.jsonl" '"after the mac answers, push it"' 0 "\"$NL\""
+run_case cut-other allow Bash "{\"command\":\"$TAG\"}"
 # the line in the call itself: the hook sees its own input even when the same-response text
 # never reached the transcript (2026-10-21, Windows)
 mk "$T/in-call.jsonl" '"after the mac answers, push it"' 0 ''
