@@ -158,17 +158,25 @@ function pushTargets(cmd, repo, root, ps, depth = 0) {
 
 /** The texts the shell runs inside the command, `$(…)` and in Bash the backticks: a push whose output goes into a variable or a
  *  message is a push (review of #1291: `o=$(git push …)` passed in every version). Each comes behind the lines in front of it that
- *  set a folder or a variable; one with a push or a substitution of its own is left out, it is judged at its own place. A heredoc
- *  whose end word is quoted is text. */
+ *  set a folder or a variable; a line that is a push itself is left out, it is judged at its own place. What stands in the other
+ *  substitutions is blanked first: no text in them hides a line, and none is run twice (own deep read of #1304: `cd …/push-gate`
+ *  and `cd "$(…)"` were dropped, and the push was judged in the wrong folder). A comment and a heredoc whose end word is quoted
+ *  are text. */
 function nestedTexts(cmd, ps) {
   if (!/\$\(|`/.test(cmd)) return [];
   const { shellSegments, substitutionSpans } = require('./published-text.cjs');
-  const text = ps ? cmd : cmd.replace(/(<<-?[ \t]*(['"])(\w+)\2[^\n]*\n)[^]*?(\n[ \t]*\3[ \t]*(?=\n|$))/g, '$1$4');
-  const segs = shellSegments(text, ps) || [];
-  return substitutionSpans(text, ps).filter(([a, b]) => /\bpush\b/i.test(text.slice(a, b))).map(([a, b]) => {
+  const text = ps ? cmd : cmd.replace(/(<<-?[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\([\w-]+))[^\n]*\n)([^]*)/g, function strip(all, head, a, b, c, rest) {
+    const word = (a || b || c).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const end = new RegExp(`(?:^|\\n)[ \\t]*${word}[ \\t]*(?=\\n|$)`).exec(rest);
+    return end ? head + rest.slice(end.index).replace(/^\n/, '').replace(/(<<-?[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\([\w-]+))[^\n]*\n)([^]*)/g, strip) : all;
+  });
+  const spans = substitutionSpans(text, ps, ps || !/<<-?[ \t]*[\w{]/.test(text));
+  const blank = spans.reduce((t, [a, b]) => t.slice(0, a) + '_'.repeat(b - a) + t.slice(b), text);
+  const segs = shellSegments(blank, ps) || [];
+  return spans.filter(([a, b]) => /\bpush\b/i.test(text.slice(a, b))).map(([a, b]) => {
     const at = segs.findIndex((s) => s.spans.some(([x, y]) => x <= a && a < y));
-    const before = segs.slice(0, Math.max(at, 0)).map((s) => text.slice(s.spans[0][0], s.spans[s.spans.length - 1][1]));
-    return [...before.filter((x) => !/\bpush\b|\$\(|`/i.test(x)), text.slice(a, b)].join('\n');
+    const before = segs.slice(0, Math.max(at, 0)).filter((s) => !s.includes('push')).map((s) => blank.slice(s.spans[0][0], s.spans[s.spans.length - 1][1]));
+    return [...before, text.slice(a, b)].join('\n');
   });
 }
 

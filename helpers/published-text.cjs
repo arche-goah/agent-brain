@@ -254,8 +254,9 @@ const RUNNER = /\b(?:ba|z|da)?sh\s+(?:-\w+\s+)*-[a-z]*c[a-z]*\b|\beval\b/; // `-
 // (outside single quotes), `$(` and a backtick run their body outside quotes and inside double quotes.
 function substitutions(cmd, ps) { return substitutionSpans(cmd, ps).map(([a, b]) => cmd.slice(a, b)); }
 /** Where those bodies stand: [[from, to]]. PowerShell (`ps`): the backtick is the escape and runs nothing, a backslash is a
- *  letter, `@'…'@` is text and `@"…"@` runs its `$(…)` whatever quotes stand in it. */
-function substitutionSpans(cmd, ps) {
+ *  letter, `@'…'@` is text and `@"…"@` runs its `$(…)` whatever quotes stand in it. `comments`: a `#` at the start of a word
+ *  takes its line out - not asked for where a heredoc runs its body, there a `#` is a letter. */
+function substitutionSpans(cmd, ps, comments) {
   const out = [];
   const escape = ps ? '`' : '\\';
   let q = '';
@@ -272,6 +273,7 @@ function substitutionSpans(cmd, ps) {
     }
     if (c === '"') { q = q === '"' ? '' : '"'; continue; }
     if (c === "'" && !q) { q = "'"; continue; }
+    if (comments && c === '#' && !q && (i === 0 || /[\s;&|()]/.test(cmd[i - 1]))) { i = cmd.indexOf('\n', i); if (i < 0) break; continue; }
     if (c === '$' && cmd[i + 1] === '(') {
       let depth = 0, j = i + 1, iq = '';
       for (; j < cmd.length; j++) {

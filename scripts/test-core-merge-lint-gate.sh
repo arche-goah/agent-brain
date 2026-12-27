@@ -372,5 +372,33 @@ it's origin HEAD:main
 E" allow
 rg checkout -q fix/m; o=$(hook "$P origin main" | CORE_PUSH_LINT_STAMPS="$PSN" node "$G"); case "$o" in *"is not: run it in a worktree"*) ok "the advice says when the commit is not checked out";; *) bad "advice: $o";; esac
 mprobe "control: two refspecs of members" "$P origin HEAD:fix/m HEAD:fix/z" allow
+# the lines in front of a captured push keep their folder, whatever word or substitution stands in them (deep read of #1304)
+rg worktree add -q --detach "$T/push-gate" main; PG="$(native "$T/push-gate")"; git init -q "$T/other-push"; OPN="$(native "$T/other-push")"
+git -C "$T/other-push" remote add origin https://github.com/example-org/other.git
+for w in "cd $PG && o=\$(git push origin HEAD:main)" "W=$PG; o=\$(git -C \"\$W\" push origin HEAD:main)" "cd $RN && git commit -m \"\$(cat <<'EOF'
+it's a text
+EOF
+)\"; o=\$(git push origin HEAD:main)" "cd $RN
+# don't wait
+o=\$(git push origin HEAD:main)" "cat <<EOF
+# title \$($P origin HEAD:main)
+EOF"; do mprobe "the folder in front stays: $w" "$w" block; done
+pverdict "the folder in front stays: Push-Location" "Push-Location $RN; \$o = \$(git push origin HEAD:main)" block
+inrepo() { verdict "in a core checkout: $1" "$(node -e 'process.stdout.write(JSON.stringify({tool_name:process.argv[2],tool_input:{command:process.argv[1]}}))' "$2" "${4:-Bash}" | CLAUDE_PROJECT_DIR="$RN" CORE_PUSH_LINT_STAMPS="$PSN" node "$G")" "$3"; }
+inrepo "control: the push there" "o=\$(git push origin HEAD:main)" block
+inrepo "a push in another repo" "cd $OPN && o=\$(git push origin HEAD:main)" allow
+inrepo "... behind Push-Location" "Push-Location $OPN; \$o = \$(git push origin HEAD:main)" allow PowerShell
+inrepo "... behind a folder from a substitution" "cd \"\$(dirname $OPN/x)\" && o=\$(git push origin HEAD:main)" allow
+inrepo "... behind a commit with a heredoc" "cd $OPN && git commit -m \"\$(cat <<'EOF'
+it's a text
+EOF
+)\" && o=\$(git push origin HEAD:main)" allow
+# a text that never runs
+inrepo "a comment" "ls # then \`git push origin HEAD:main\` it" allow
+inrepo "a comment with an apostrophe" "# don't push yet
+git commit -m 'docs: \`git push origin HEAD:main\` is held'" allow
+for e in "\\EOF:EOF" "'PR-BODY':PR-BODY" "\"END 1\":END 1"; do inrepo "a heredoc with the end word ${e%%:*}" "cat > f <<${e%%:*}
+\`git push origin HEAD:main\` is held
+${e##*:}" allow; done
 [ $fail -eq 0 ] && echo "core-merge-lint-gate: all passed" || echo "core-merge-lint-gate: FAILED"
 exit $fail
