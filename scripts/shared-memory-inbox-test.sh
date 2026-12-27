@@ -198,4 +198,17 @@ STILL=$(grep -a 'STILLOPEN-ONE' <<<"$Q")
 [[ "$STILL" == *"status: open"* ]] && pass "an unanswered request stays open" \
   || fail "unanswered request not shown open: $Q"
 
+# --- a request to a GROUP reaches its members (measured 2026-12-27 on a Windows instance): the colon of `group:` was
+# read as the end of the addressees, so "AN group:reviewers (status: open): ..." was addressed to "group" and no
+# member's range line showed it. Three review requests in one evening passed a running watch in silence.
+printf '%s\n' '{"people":{"kim":{"devices":{"kim-win":{"os":"windows"}}},"sam":{"devices":{"sam-laptop":{"os":"macos"}}},"lee":{"devices":{"lee-pc":{"os":"linux"}}}},"groups":{"reviewers":["person:kim"]}}' > "$W/parties.json"
+printf '\n## 2026-10-27 · sam-laptop — AN group:reviewers (status: open): GROUP-ONE please review\n' >> "$W/ops/LOG.md"
+git -C "$W" add -A
+git -C "$W" commit -qm to-a-group
+G=$(git -C "$W" rev-parse HEAD)
+Q=$("$PY" "$INBOX" --repo "$W" --from "$F" --to "$G" --self kim-win 2>&1)
+[[ "$Q" == *"GROUP-ONE"* ]] && pass "a request to a group reaches its member" || fail "group request missing: $Q"
+Q=$("$PY" "$INBOX" --repo "$W" --from "$F" --to "$G" --self lee-pc 2>&1)
+[[ "$Q" != *"GROUP-ONE"* ]] && pass "  ... and nobody outside it" || fail "group request shown to a non-member: $Q"
+
 exit $FAIL
