@@ -691,8 +691,10 @@ def main() -> int:
         return refuse(f"status '{status}' is not in {sorted(_lint.VALID_STATUS)}")
     # `--body <path>` (2026-12-27: three entries went out whose whole text was the path of a temp file on the posting machine)
     word = a.body.strip()
-    if not a.body_file and word and "\n" not in word and len(word) < 1000 and Path(word).is_absolute() \
-            and (Path(word).is_file() or not re.search(r"\s", word)):   # "/mcp is needed" is a text, a folder may hold a space
+    if not a.body_file and word and "\n" not in word and len(word) < 1000 \
+            and (Path(word).is_absolute() or re.fullmatch(r"/[^/\s]+/\S+", word)) \
+            and (Path(word).is_file() or not re.search(r"\s", word)):   # "/mcp is needed" is a text, a folder may hold a space;
+        # `/tmp/x.md` is not absolute for Python on Windows and is a path all the same (review of #1325)
         if not Path(word).is_file():
             print(f"shared-memory-post: the body is only a path, and there is no such file: {word} - pass the text, or --body-file <file>", file=sys.stderr)
             return 2

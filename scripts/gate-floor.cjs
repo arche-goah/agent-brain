@@ -208,6 +208,8 @@ async function measure(name, world, { root, base, tmp, opt, git, was, listed }) 
     for (const c of new Set([cmds[0], cmds[cmds.length - 1]])) console.log(`    ${JSON.stringify(c)}`);
   }
   if (count) return 1;
+  // asked for past commands and found none: a wrong folder is no pass (review of #1310)
+  if (opt.transcripts && n.commands === random_.commands) { console.log(`${name}: NOT compared with past commands - ${opt.transcripts} holds none of this world`); return 2; }
   if (random_.held + random_.read < 20) { console.log(`  not measured: the base held ${random_.held} of the random commands, that is no floor`); return 2; }
   // the random and the past commands each for themselves, or many of the one hide the other
   for (const [part, noOld, of] of [['random', random_.noOld, random_.commands], ['past', n.noOld - random_.noOld, n.commands - random_.commands]]) {

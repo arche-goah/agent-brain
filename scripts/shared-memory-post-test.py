@@ -114,6 +114,8 @@ def main() -> int:
         r2 = post(repo, "note", "--area", "core", "--to", "alex-mac", "--title", "A path without a file", "--body", str(repo / "gone.md"))
         check("... and an absolute path without a file is refused", r2.returncode != 0 and "--body-file" in r2.stderr
               and not (repo / "core" / f"note-a-path-without-a-file-{STATE}.md").exists(), r2.stdout + r2.stderr)
+        r2 = post(repo, "note", "--area", "core", "--to", "alex-mac", "--title", "A POSIX path", "--body", "/tmp/gone-0/x.md")
+        check("... a POSIX path without a file too, on Windows as well", r2.returncode != 0 and "--body-file" in r2.stderr, r2.stdout + r2.stderr)
         said.unlink()
         said.parent.rmdir()
         check("a request is written as a file", r.returncode == 0 and req.is_file(), r.stdout + r.stderr)

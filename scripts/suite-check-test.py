@@ -312,9 +312,13 @@ with tempfile.TemporaryDirectory() as td:
         ("not measured", WORK, "| Read | tool `x` | not measured | | |", "names no state"),
         ("measured without a date", WORK, "| Read | tool `x` | measured | | |", "names no state"),
         ("markers the wrong way round", "## Ways that work", "<!-- GENERATED:END -->\n<!-- GENERATED:BEGIN -->\n\n## Ways that work", "do not pair"),
+        ("a dead folder", "tool `ex_state`", "`scripts/gone/`", "scripts/gone/"),
         ("a dead .ps1", "tool `ex_state`", "`scripts/gone.ps1`", "scripts/gone.ps1"),
         ("a path longer than a file name can be", "tool `ex_state`", "`" + "a" * 300 + ".md`", "does not resolve"),
     ]
+    fenced = GOOD.replace("| When | Read |", "```\n| When | Read |").replace("\n## Ways that work", "```\n\n## Ways that work")
+    f = cx(ci_repo("cx-fence", doc=fenced))
+    ok([m for _, m in f] == ["references/context-index.md: no `## Mandatory reading` table"], f"a table that only stands in a code fence: WARN ({f})")
     for n, (what, old, new, want) in enumerate(hollow):
         f = cx(ci_repo(f"cx-hollow{n}", doc=GOOD.replace(old, new)))
         ok([l for l, _ in f] == ["WARN"] and want in f[0][1], f"{what}: WARN ({f})")
@@ -325,6 +329,9 @@ with tempfile.TemporaryDirectory() as td:
         ("a placeholder inside a way", WORK, "| Colour | `At Gel <book>.<n>` | 2026-12-21 · 2.5 · measured | | |"),
         ("values with < and >", WORK, "| Read | tool `x` | 2026-12-21 · 2.5 · measured (<5 ms, >3 runs) | | |"),
         ("a link with an anchor", "../docs/release.md", "../docs/release.md#steps"),
+        ("a register one level deeper", "## Ways that work", "### Ways that work"),
+        ("a sub-heading inside a register", "## Ways that work\n", "## Ways that work\n\n### Reading\n"),
+        ("a folder that exists", "tool `ex_state`", "`skills/main/`"),
         ("indented tables", "| When | Read |\n|---|---|\n", "  | When | Read |\n  |---|---|\n"),
     ]
     for n, (what, old, new) in enumerate(fine):
