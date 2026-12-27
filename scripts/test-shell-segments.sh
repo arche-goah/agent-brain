@@ -57,7 +57,7 @@ te "python: written through getattr, the read literal stays" "python3 -c 'f=open
 te "python: an argument written beside a path put together, the read literal stays" "python3 -c 'import sys,glob; s=open(\"cl/a.md\").read(); open(sys.argv[1],\"w\").write(s); open(glob.glob(\"cl/*\")[0],\"w\")' out/o.md" '["cl/a.md","out/o.md"]'
 te "python: argv set in the code, the read literal stays" "python3 -c 'import sys,glob; s=open(\"cl/a.md\").read(); sys.argv[1]=glob.glob(\"cl/*\")[0]; open(sys.argv[1],\"w\").write(s)' out/o.md" '["cl/a.md","out/o.md"]'
 # deep read of #1317: each of these really wrote into the read file and had lost it as a target
-NAME=python3   # the word the cases carry, nothing is started
+NAME=python   # the word the cases carry, nothing is started
 RW='import sys; from pathlib import Path; s=open("cl/a.md").read(); open(sys.argv[1],"w").write(s);'
 for w in 'Path("cl").joinpath("a.md").unlink()' 'Path(sys.argv[1]).replace(Path("cl")/"a.md")' '(Path("cl")/"a.md").touch()' 'import zipfile; zipfile.ZipFile("z.zip").extractall("cl")' 'sys.argv.insert(1,"x")'; do
   case "$(wt "python3 -c '$RW $w' out/o.md")" in *'"cl/a.md"'*'"out/o.md"'*) ok "python: beside an argument the read literal stays: $w" ;; *) bad "python: lost a target beside: $w" ;; esac
