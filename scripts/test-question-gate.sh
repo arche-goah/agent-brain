@@ -455,6 +455,7 @@ autoq 2 "go on with the docs" "Docs done." block "question not named"
 autoq 3 "go on with the docs" "Docs done. One question about the release is open." block "question only mentioned"
 autoq 4 "stop autonomous mode" "Docs done. For you: Release 2.1.8 as a beta?" block "run ended by the operator"
 autoq 5 "go on with the docs" "Docs done. Ich arbeite weiter am Test. Token?" block "a short question inside other words" "Weiter?"
+autoq 7 "go on with the docs" "Docs done. Ich arbeite weiter am Test." block "a short question without its mark is no quote" "Weiter"
 autoq 6 "go on with the docs" "$(printf 'Docs done.\n> Release **2.1.8** as\n> a `beta`?')" allow "question with bold, code and quote marks"
 # --- the classifier readings (wortmuster-05-frage-2026-12-11, replay 2026-12-18 in the gate's comments)
 # Stop: a question the words miss ("Is the year right?" - no pattern) is a question when the reply classifier read the
