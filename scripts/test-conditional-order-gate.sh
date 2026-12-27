@@ -264,6 +264,58 @@ run_case cut-later block Bash "{\"command\":\"$TAG\"}"
 run_case cut-later block Bash "{\"command\":\"$TAG  # $NL\"}"
 run_case cut-later allow Bash "{\"command\":\"$TAG  # CONDITION-MET: do not cut yet - he wrote: cut it now, 2026-12-27 20:10\"}"
 run_case cut-later allow Bash '{"command":"git push origin feat/x"}'
+# the operator's own order lifts it, a question about it does not
+mk "$T/cut-lift.jsonl" '"do not cut the release yet"' 0 '' '"cut the release now"'
+run_case cut-lift allow Bash "{\"command\":\"$TAG\"}"
+mk "$T/cut-ask.jsonl" '"do not cut the release yet"' 0 '' '"cut it now or later?"'
+run_case cut-ask block Bash "{\"command\":\"$TAG\"}"
+# a /goal frame empties the operator's word; the stop stays (Windows review of #1326)
+mk "$T/cut-goal.jsonl" '"do not cut the release yet"' 0 ''
+printf '{"isMeta":true,"message":{"role":"user","content":"A session-scoped Stop hook is now active with condition: \\"x\\"."}}\n' >> "$T/cut-goal.jsonl"
+run_case cut-goal block Bash "{\"command\":\"$TAG\"}"
+# sentences that stop nothing hold no later release, and a branch in a variable is no release here
+n=0
+for w in "never pin the window to the front" "read the version before you answer" "do not use the beta of that app, it crashes" "the stable branch is not green yet" \
+         "das ist schon wieder release chaos"; do
+  n=$((n+1)); mk "$T/cut-no$n.jsonl" "\"$w\"" 0 '' '"looks good, go on"'
+  run_case "cut-no$n" allow Bash "{\"command\":\"$TAG\"}"
+done
+run_case cut-later allow Bash '{"command":"git push origin \"$BRANCH\""}'
+n=0
+for w in "wait with the tag until he has answered" "before the cut we want his feedback" "the release waits for the review" "no release today" "never tag without his word" "only cut the release once we have his feedback" \
+         "don’t cut the release" "we can't release yet" "postpone the release" "before cutting we want his feedback" "no beta today"; do
+  n=$((n+1)); mk "$T/cut-yes$n.jsonl" "\"$w\"" 0 '' '"looks good, go on"'
+  run_case "cut-yes$n" block Bash "{\"command\":\"$TAG\"}"
+done
+# the calls a stop holds, and the ones beside them
+for c in "gh -R o/r release create v1.3.5" "gh.exe release create v1.3.5" "gh api repos/o/r/releases -f tag_name=v1.3.5" "git push origin 1.3.5" \
+         "git push origin HEAD:refs/tags/v1.3.5" "git push --follow-tags" "bash scripts/release.sh v1.3.5" "gh workflow run release.yml"; do
+  run_case cut-yes1 block Bash "{\"command\":\"$c\"}"
+done
+for c in "git push -u origin docs/notes-v1.3.5" "git push origin feat/x 2>&1 | tail -1; git tag -l v1.3.5" "gh release list; git push origin feat/x" \
+         "git push && echo v2" "gh pr create --title 'v1.3.5 notes' --body x"; do
+  run_case cut-yes1 allow Bash "{\"command\":\"$c\"}"
+done
+# an answer is read with its question, in both directions
+cut_answer() { # $1 name, $2 answer
+  mk "$T/$1.jsonl" '"go on"' 0 ''
+  printf '{"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_c1","name":"AskUserQuestion","input":{"questions":[{"question":"Cut the release now?"}]}}]}}\n' >> "$T/$1.jsonl"
+  printf '{"toolUseResult":{"questions":[{"question":"Cut the release now?"}],"answers":{"Cut the release now?":"%s"},"annotations":{}},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_c1","content":"The user answered: \\"Cut the release now?\\"=\\"%s\\""}]}}\n' "$2" "$2" >> "$T/$1.jsonl"
+}
+cut_answer cut-no-answer "No, not yet"; run_case cut-no-answer block Bash "{\"command\":\"$TAG\"}"
+mk "$T/cut-lift2.jsonl" '"do not cut the release yet"' 0 ''; cut_answer cut-yes-answer "Yes (Recommended)"
+tail -2 "$T/cut-yes-answer.jsonl" >> "$T/cut-lift2.jsonl"; run_case cut-lift2 allow Bash "{\"command\":\"$TAG\"}"
+# a stop hours ago, more than the tail the last message is read from; and in the instance's language
+{ cat "$T/cut-yes1.jsonl"; node -e 'const l=JSON.stringify({message:{role:"assistant",content:[{type:"text",text:"x".repeat(100000)}]}});for(let i=0;i<60;i++)console.log(l)'; printf '{"message":{"role":"user","content":"go on"}}\n'; } > "$T/cut-far.jsonl"
+run_case cut-far block Bash "{\"command\":\"$TAG\"}"
+mkdir -p "$T/de/.claude/rules"; printf '%s' '{"stop_patterns":["\\bnoch\\s+nicht\\s+schneiden\\b","(unclosed","\\-x"],"wait_patterns":["\\-x"]}' > "$T/de/.claude/rules/condition-patterns.json"
+mk "$T/cut-de.jsonl" '"noch nicht schneiden"' 0 '' '"weiter"'
+run_case cut-de block Bash "{\"command\":\"$TAG\"}" "$T/de"
+# quoted and pasted words are no stop
+mk "$T/cut-quoted.jsonl" '"he wrote \\"do not cut the release yet\\" last week"' 0 '' '"go on"'
+run_case cut-quoted allow Bash "{\"command\":\"$TAG\"}"
+mk "$T/cut-pasted.jsonl" '"look at this <pasted_content id=\\"ab12\\">do not cut the release yet</pasted_content id=\\"ab12\\">"' 0 '' '"go on"'
+run_case cut-pasted allow Bash "{\"command\":\"$TAG\"}"
 mk "$T/cut-go.jsonl" '"cut the release now"' 0 ''
 run_case cut-go allow Bash "{\"command\":\"$TAG\"}"
 mk "$T/cut-notyet.jsonl" '"the docs are not ready yet"' 0 ''

@@ -34,10 +34,8 @@
  * the agent's own (operator 2026-12-27). Then only CONDITION-MET with its evidence passes, or the operator's answer to a
  * question. Replay over 45 days: 492 holds, 366 passed by CONDITION-NONE; this one is the only release among them whose
  * condition named the release.
- * A stop on a release ("do not cut yet", "wait with the release until X") stays in force over later messages: the gate read
- * the last message only, so any other word of the operator in between ended it. No model verdict waives it, and only a
- * CONDITION-MET line passes; the operator's go is such evidence. Words: BUILTIN_STOP and the wait words, in a sentence that
- * names a release; other languages as `stop_patterns` in condition-patterns.json.
+ * A stop on a release ("do not cut yet", "wait with the release until X") stays in force over later messages, until
+ * CONDITION-MET or the operator's own order to cut: release-stop.cjs. No model verdict waives it.
  * The gate does not judge the condition; it forces the check that was skipped. A false
  * positive costs one line. Everything else — a read, an edit, a commit, a single agent —
  * stays free: those are the steps that establish whether the condition holds.
@@ -61,6 +59,8 @@ const { answerTexts: classifierAnswerTexts } = require('./intent-classifier.cjs'
 const { isGitPush, isSharedMemoryPush } = require('./git-push.cjs');
 const { answerHalves, invocations } = require('./published-text.cjs');
 const { intents, intentFor, intentExact } = require('./autonomous-mode.cjs');
+
+const { cutCall, standingStop } = require('./release-stop.cjs');
 
 let data = '';
 process.stdin.setEncoding('utf8');
@@ -157,7 +157,7 @@ function buildRegex(cwd) {
     const extra = JSON.parse(fs.readFileSync(p, 'utf8'));
     if (Array.isArray(extra.condition_patterns)) {
       for (const s of extra.condition_patterns) {
-        try { new RegExp(s); patterns.push(s); } catch (e) { /* skip broken regex */ }
+        try { new RegExp(s, 'iu'); patterns.push(s); } catch (e) { /* skip broken regex */ }
       }
     }
   } catch (e) { /* no instance file -- built-ins only */ }
@@ -192,14 +192,12 @@ const BUILTIN_WAIT = [
   '\\b\\w+\\s+decides\\b',
   '\\bup\\s+to\\s+\\w+\\s+to\\s+decide\\b',
 ];
-// a stop on a release, read only in a sentence that names one (operator 2026-12-27: "not cut yet", and the tag went out)
-const BUILTIN_STOP = ['\\bnot\\b[^\\n]{0,40}\\byet\\b', "\\b(?:don't|do\\s+not|never)\\b", '\\bno\\s+(?:new\\s+)?(?:release|tag|cut|version)\\b', '\\bbefore\\s+(?:the|you|we|any)\\b'];
-function waitRegex(cwd, stop) {
-  const patterns = stop ? [...BUILTIN_WAIT, ...BUILTIN_STOP] : [...BUILTIN_WAIT];
+function waitRegex(cwd) {
+  const patterns = [...BUILTIN_WAIT];
   try {
     const extra = JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'condition-patterns.json'), 'utf8'));
-    for (const s of [extra.wait_patterns, stop && extra.stop_patterns].filter(Array.isArray).flat()) {
-      try { new RegExp(s); patterns.push(s); } catch (e) { /* skip broken regex */ }  // CHECK-OK: a broken instance regex is dropped; the built-in wait words still hold
+    for (const s of Array.isArray(extra.wait_patterns) ? extra.wait_patterns : []) {
+      try { new RegExp(s, 'iu'); patterns.push(s); } catch (e) { /* skip broken regex */ }  // CHECK-OK: a broken instance regex is dropped; the built-in wait words still hold
     }
   } catch (e) { /* built-ins only */ }  // CHECK-OK: condition-patterns.json is optional; without it the built-in wait words judge
   return new RegExp(patterns.join('|'), 'iu');
@@ -241,7 +239,7 @@ function actionClasses(cwd) {
     const extra = JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'condition-patterns.json'), 'utf8'));
     for (const [k, v] of Object.entries(extra.action_patterns || {})) {
       if (!words[k] || !Array.isArray(v)) continue;
-      for (const s of v) { try { new RegExp(s); words[k].push(s); } catch (e) { /* skip broken regex */ } }  // CHECK-OK: a broken instance regex is dropped; the built-in condition words still hold
+      for (const s of v) { try { new RegExp(s, 'iu'); words[k].push(s); } catch (e) { /* skip broken regex */ } }  // CHECK-OK: a broken instance regex is dropped; the built-in condition words still hold
     }
   } catch (e) { /* built-ins only */ }  // CHECK-OK: condition-patterns.json is optional; without it the built-in words judge
   const out = {};
@@ -297,7 +295,7 @@ function answerText(msg) {
 }
 
 /** Last operator message, the assistant texts since it, and the Agent calls since it. */
-function analyze(transcriptPath, isStop) {
+function analyze(transcriptPath) {
   const size = fs.statSync(transcriptPath).size;
   const start = Math.max(0, size - TAIL_BYTES);
   const fd = fs.openSync(transcriptPath, 'r');
@@ -315,11 +313,8 @@ function analyze(transcriptPath, isStop) {
   let answerKey = null;   // set when the newest operator word is a question-tool answer
   let texts = [];
   let agents = 0;
-  let stop = '';          // the newest sentence of the operator that stops a release, over all messages read
-  let last = null;
   const answered = questionAnswers();
-  for (const line of [...lines, '']) {
-    if (operator !== last) { last = operator; stop = sentences(stripQuoted(operatorWords(operator || ''))).filter(isStop).pop() || stop; }
+  for (const line of lines) {
     if (!line.trim()) continue;
     let d;
     try { d = JSON.parse(line); } catch (e) { continue; }
@@ -371,7 +366,7 @@ function analyze(transcriptPath, isStop) {
       }
     }
   }
-  return { operator, operatorAt, answerKey, texts, agents, stop };
+  return { operator, operatorAt, answerKey, texts, agents };
 }
 
 function deny(hit, why, cut) {
@@ -380,7 +375,7 @@ function deny(hit, why, cut) {
       hookEventName: 'PreToolUse',
       permissionDecision: 'deny',
       permissionDecisionReason:
-        'CONDITIONAL-ORDER-GATE: the operator\'s last message binds the order to a condition, '
+        'CONDITIONAL-ORDER-GATE: the operator binds the order to a condition, '
         + `and this call is ${why}.\n`
         // The classifier records only "condition: true", never the sentence: showing the message's first sentence
         // as the condition misled (macOS instance 2026-11-08 — "was willst du vorbereiten schon wieder?" shown, while the
@@ -408,25 +403,27 @@ process.stdin.on('end', () => {
   if (tool === 'Workflow') why = 'a workflow (an audit-sized run)';
   else if (tool === 'Agent') why = `agent number ${AGENT_THRESHOLD} or more in this turn`;
   else if ((tool === 'Bash' || tool === 'PowerShell') && typeof ti.command === 'string' && (EXTERNAL.test(ti.command) || ghExternal(ti.command, tool === 'PowerShell') || isGitPush(ti.command)
-    || isSharedMemoryPush(ti.command, tool === 'PowerShell'))) {
+    || isSharedMemoryPush(ti.command, tool === 'PowerShell') || cutCall(ti.command, tool === 'PowerShell'))) {
     why = 'externally effective (it leaves the machine or starts a model run)';
   } else return allow();
   if (!input.transcript_path) return allow();
 
   const cwd = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
-  const release = actionClasses(cwd).release;
-  const stops = waitRegex(cwd, true);
-  let seen;
-  try { seen = analyze(input.transcript_path, (s) => release.test(s) && stops.test(s)); } catch (e) { return allow(); }
+  const isCut = (tool === 'Bash' || tool === 'PowerShell') && cutCall(ti.command, tool === 'PowerShell');
+  let seen, stop = '';
+  try {
+    seen = analyze(input.transcript_path);
+    if (isCut) stop = standingStop(input.transcript_path, cwd, stripQuoted, sentences);
+  } catch (e) { return allow(); }
+  // before the operator check: a /goal frame empties `operator`, and the unattended run is where a stop matters most
+  if (stop) {
+    if (MET.test(seen.texts.join('\n') + '\n' + ti.command)) return allow();
+    return deny({ sentence: stop, word: 'a stop on the release, in force until it is met or he orders the cut' }, why, true);
+  }
   if (!seen.operator) return allow();
   // The call being judged is not in the transcript yet: it is agents + 1.
   if (tool === 'Agent' && seen.agents + 1 < AGENT_THRESHOLD) return allow();
 
-  const isRelease = (tool === 'Bash' || tool === 'PowerShell') && CALL_CLASS.release(tool, ti.command.replace(/[\\`]\r?\n/g, ' '));
-  if (isRelease && seen.stop) {
-    if (MET.test(seen.texts.join('\n') + '\n' + ti.command)) return allow();
-    return deny({ sentence: seen.stop, word: 'a stop on the release, in force until it is met' }, why, true);
-  }
   const condition = buildRegex(cwd);
   // Every sentence with a condition word (Windows review of #1038): the first one decides an Agent or Workflow call;
   // a shell call is released only when none of them is about it (below).
@@ -507,7 +504,7 @@ process.stdin.on('end', () => {
   if (MET.test(turn)) return allow();
   // the classifier names no sentence, so the whole message is read then; a word hit has its own sentences
   const said = intent && intent.condition === true ? stripQuoted(seen.operator) : hits.map((h) => h.sentence).join('\n');
-  const cut = isRelease && release.test(said);
+  const cut = isCut && actionClasses(cwd).release.test(said);
   if (!cut && NONE.test(turn)) return allow();
   deny(hit, why, cut);
 });
