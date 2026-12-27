@@ -37,6 +37,13 @@ te "an interpreter heredoc that only reads is no target" "$(printf "python3 -I -
 te "python: a path from constants is the one target" "python3 -c \"S='out/'; t=open('in/a.js').read(); open(S+'a.js','w').write(t)\"" '["out/a.js"]'
 te "python: a name bound twice keeps every literal" "python3 -c \"p='out/a.js'; p='in/a.js'; open(p,'w')\"" '["in/a.js","out/a.js"]'
 te "python: a write the reader does not know keeps every literal" "python3 -c \"import os; p='out/a.js'; q='in/a.js'; open(p,'w'); os.replace(p,q)\"" '["in/a.js","out/a.js"]'
+# 2026-12-27: the file of an open() that only reads was a target as soon as the write path came from sys.argv
+te "python: a file that is only read is no target beside a write to an argument" "python3 -c 'import sys; r=open(\"in/a.csv\").read(); open(sys.argv[1]+\"/o.csv\",\"w\").write(r)' \$D" '["/o.csv"]'
+te "python: read with a mode and an encoding, the same" "python3 -c 'import sys; r=open(\"in/a.csv\", \"r\", encoding=\"utf-8\").read(); open(sys.argv[1],\"w\").write(r)' out/o.csv" '["out/o.csv"]'
+te "python: a file read here and written through its name stays a target" "python3 -c 'import sys; f=open(\"in/a.csv\"); open(f.name if sys.argv[1:] else 0,\"w\")'" '["in/a.csv"]'
+te "python: a literal that stands in the code twice stays a target" "python3 -c 'import sys; r=open(\"in/a.csv\").read(); p=\"in/a.csv\"; open(p or sys.argv[1],\"w\").write(r)'" '["in/a.csv"]'
+te "python: a file opened for r+ stays a target" "python3 -c 'import sys; f=open(\"in/a.csv\",\"r+\"); open(sys.argv[1],\"w\")'" '["in/a.csv"]'
+te "python: a write to an argument names the argument" "python3 -c 'import sys; open(sys.argv[1],\"w\").write(\"1\")' docs/x.md" '["docs/x.md"]'
 te "node: every literal stays a target" "node -e \"const p='out/a.js', q='in/a.js'; require('fs').writeFileSync(p, q)\"" '["in/a.js","out/a.js"]'
 # review of #1073: a clobber redirect writes; the Windows launcher and a versioned python are interpreters
 te "a clobber redirect >| names its target" 'echo 1 >| out/c.json' '["out/c.json"]'

@@ -77,6 +77,7 @@ const PATHLIKE = /^[^\s$`*?{}]+$/;
 const looksPath = (w) => PATHLIKE.test(w) && (w.includes('/') || /\.[A-Za-z0-9]{1,6}$/.test(w));
 // inline code that writes a file (python -c / node -e): the literal paths in it are its targets
 const CODE_WRITES = /open\s*\([^)]*,\s*["'][wax]b?\+?["']|\.write_text\s*\(|\.write_bytes\s*\(|writeFileSync\s*\(|appendFileSync\s*\(|shutil\.(copy|move)|os\.(remove|rename|replace)\s*\(/;
+const READING_OPEN = /(?<![\w.])open\s*\(\s*(["'])([^"'\n]+)\1\s*(?:,\s*(?:mode\s*=\s*)?["']r[bt]?["']\s*)?(?:,\s*(?:encoding|errors|newline)\s*=\s*["'][\w-]*["']\s*)*\)/g;
 const CODE_LITERALS = /["']([^"'\n]{2,300})["']/g;
 // interpreter names: python, python3, python3.12, the Windows launcher py, node, perl, ruby (an .exe suffix too)
 const INTERP = /^(?:py|python[\d.]*|node|perl|ruby)(?:\.exe)?$/i;
@@ -209,7 +210,7 @@ function constantWrites(code) {
 }
 
 // The literal paths inline code writes (python -c / node -e, or an interpreter reading its script from a heredoc).
-function codeTargets(code, add, python) {
+function codeTargets(code, add, python, args = []) {
   if (!CODE_WRITES.test(code)) return;
   // a path put together from constants names its file: the other literals are read, or are text (2026-12-17: a script that
   // read a claimed file and wrote `S + 'copy.js'` in a scratch folder was held, every literal in it counted as a target)
@@ -221,7 +222,15 @@ function codeTargets(code, add, python) {
     .filter((m) => !/open\s*\(\s*[rbuf]?["\x27][^"\x27]+["\x27]\s*\)/.test(m[0]) && (/writeFileSync|appendFileSync/.test(m[0]) || /["\x27][wax]/.test(m[0].slice(m[0].lastIndexOf(',')))))
     .map((m) => m[1]);
   if (direct.length) direct.forEach(add);
-  else for (const m of code.matchAll(CODE_LITERALS)) if (looksPath(m[1])) add(m[1]);
+  else {
+    // a literal that stands in the code once, as the file of an open() that reads, is read; the write goes elsewhere
+    // (2026-12-27: `open("<claimed>/in.csv")` next to `open(sys.argv[1]+"/out.csv","w")` was held). `.name` could hand it on.
+    const read = new Set(!python || /\.name\b/.test(code) ? []
+      : [...code.matchAll(READING_OPEN)].map((m) => m[2]).filter((l) => code.split(l).length === 2));
+    for (const m of code.matchAll(CODE_LITERALS)) if (looksPath(m[1]) && !read.has(m[1])) add(m[1]);
+    // the path comes in as an argument: those words are what the code may write
+    if (python && /\bargv\b/.test(code)) args.filter(looksPath).forEach((a) => add(a));
+  }
 }
 
 function writeTargets(cmd, cwd) {
@@ -268,7 +277,7 @@ function writeTargets(cmd, cwd) {
     }
     else if (INTERP.test(prog)) {
       const ci = rest.findIndex((w) => w === '-c' || w === '-e');
-      codeTargets(ci >= 0 ? rest[ci + 1] || '' : '', add, /^py/i.test(prog));
+      codeTargets(ci >= 0 ? rest[ci + 1] || '' : '', add, /^py/i.test(prog), ci >= 0 ? rest.slice(ci + 2) : []);
     }
   }
   // an interpreter reading its script from a heredoc (`python3 - <<X`, allowed since 2026-12-06) writes what that script
