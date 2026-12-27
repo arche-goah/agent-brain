@@ -42,7 +42,11 @@ const push = {
     const one = () => [r.pick([`git -C ${dir} push`, `cd ${dir} && git push`, `git -C ${dir} -c push.default=${r.pick(['upstream', 'current', 'matching'])} push`]),
       opt(), r.pick(['', 'origin', 'origin', 'origin', 'origin', 'fork', "'>core'", 'https://github.com/example-org/core.git']), opt(), ...Array.from({ length: r.rnd(3) }, ref)].filter(Boolean).join(' ');
     const fresh = () => `${r.pick(['git clone https://github.com/example-org/core.git new', `git -C ${dir} worktree add new`])} && git -C new push origin ${ref()}`;
-    return { cmd: joined(r, some(r, 2, [one, one, one, one, fresh]), ['; ', '\n', ' && ', ' | tail -3; ']), ps: r.rnd(5) === 0 };
+    const ps = r.rnd(5) === 0;
+    // the output taken into a variable or a text, and in PowerShell the signs that are letters there
+    const taken = () => r.pick(ps ? [`$o = ${one()}`, `$o = $(${one()} 2>&1)`, `Write-Host "x $(${one()})"`, `echo a<<b; ${one()}`, one().replace(' push', ` push ${r.pick(['-ox>', '-ox<<', '-o *<', '-o 7>'])}`)]
+      : [`o=$(${one()})`, `o=\`${one()}\``, `echo "x $(${one()} 2>&1)"`]);
+    return { cmd: joined(r, some(r, 2, [one, one, one, one, fresh, taken]), ['; ', '\n', ' && ', ' | tail -3; ']), ps };
   },
   held(mod, job) {
     const said = mod.judge({ tool_name: job.ps ? 'PowerShell' : 'Bash', tool_input: { command: job.cmd }, cwd: job.dir });
