@@ -18,7 +18,11 @@ reading holds). Stdlib only.
 import json
 import os
 import re
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
 
 SHA = re.compile(r"\b[0-9a-f]{7,40}\b")
 
@@ -93,6 +97,10 @@ def own_open_requests(repo=None):
             texts[f] = f.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
+    # The machines that post. `next` of a group request names retired ids too, and none of those ever declines (review of #1321).
+    parties = json_file.load(root / "parties.json", missing={}, notes=[])   # unreadable: every name counts, the stricter reading
+    people = parties.get("people") if isinstance(parties, dict) else None
+    posting = {d for p in (people or {}).values() for d in (p.get("devices") or {})}
     out = {}
     for f, text in texts.items():
         if not text.startswith("---"):
@@ -109,6 +117,7 @@ def own_open_requests(repo=None):
             continue
         # Everyone who was to move said "not here": the request is the asker's move again.
         asked = {x.strip() for x in field("next").strip("[]").split(",") if x.strip()}
+        asked = asked & posting or asked
         said_no = {m.group(1) for g, t in texts.items() if t.startswith("---") for fr in [t.split("\n---", 2)[0]]
                    if any(f.stem in row for row in re.findall(r"^\s+declines:(.*)$", fr, re.M))
                    for m in [re.search(r"^\s*von:\s*(\S+)", fr, re.M)] if m}

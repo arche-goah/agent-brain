@@ -689,6 +689,14 @@ def main() -> int:
     status = (a.status or STATUS[a.kind]).lower()
     if status not in _lint.VALID_STATUS:
         return refuse(f"status '{status}' is not in {sorted(_lint.VALID_STATUS)}")
+    # `--body <path>` (2026-12-27: three entries went out whose whole text was the path of a temp file on the posting machine)
+    word = a.body.strip()
+    if not a.body_file and word and not re.search(r"\s", word) and len(word) < 1000 and Path(word).is_absolute():
+        if not Path(word).is_file():
+            print(f"shared-memory-post: the body is only a path, and there is no such file: {word} - pass the text, or --body-file <file>", file=sys.stderr)
+            return 2
+        a.body_file = word
+        print(f"--body names a file: its text is the body ({word})")
     body = Path(a.body_file).read_text(encoding="utf-8") if a.body_file else a.body
     # A reply or claim reports on a check (its own, or the one it takes) and goes back to its sender; only a
     # request or note can ASK one (2026-11-06, Windows instance: a reply "I run the Windows hand check at the

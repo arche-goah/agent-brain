@@ -242,6 +242,15 @@ printf '#!/bin/sh\nexit 49\n' | tee "$T/bin-pl/python3" > "$T/bin-pl/python"; ch
 ( cd "$T/brain-pl" && PATH="$T/bin-pl:$PATH" HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" env -u BRAIN_DIR bash "$V" "$T/brain-pl" >/dev/null 2>&1 )
 line=$(grep -a ' 2 Plugins' "$T/brain-pl/docs/maintenance/$NAME"); rm -f "$T/bin-pl/python3" "$T/bin-pl/python"
 case "$line" in "FAIL  2 Plugins"*"core channel=present scope UNCHECKED"*"exit 49"*) ok "the scope checker did not run: FAIL, said as unchecked";; *) bad "scope checker without Python: '$line'";; esac
+# Three more ways to an unknown scope (own read of #1311): no --json answer, an answer nobody understands, a checker that
+# crashes (exit 1, the code of a duplicate, but without an entry).
+scope2() { ( cd "$T/brain-pl" && PATH="$T/bin-pl:$PATH" HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" env -u BRAIN_DIR bash "$V" "$T/brain-pl" >/dev/null 2>&1 ); grep -a ' 2 Plugins' "$T/brain-pl/docs/maintenance/$NAME"; }
+for a in "" "not json"; do
+  printf '#!/bin/sh\nif [ "$3" = "--json" ]; then printf "%%s" "%s"; else echo "brain-core@fx"; fi\n' "$a" > "$T/bin-pl/claude"
+  line=$(scope2); case "$line" in "WARN  2 Plugins"*"core channel=present scope UNCHECKED"*) ok "--json answers '$a': WARN, scope unchecked";; *) bad "--json answers '$a': '$line'";; esac
+done
+line=$(plugins2 true >/dev/null; printf '#!/bin/sh\nexit 1\n' | tee "$T/bin-pl/python3" > "$T/bin-pl/python"; chmod +x "$T/bin-pl/python3" "$T/bin-pl/python"; scope2); rm -f "$T/bin-pl/python3" "$T/bin-pl/python"
+case "$line" in *"TWO scopes"*) bad "a crash is reported as a duplicate: '$line'";; "FAIL  2 Plugins"*"scope UNCHECKED"*) ok "a crash of the checker is no duplicate";; *) bad "crash: '$line'";; esac
 # A project install is enabled only for a caller inside the project; the documented call stands somewhere else.
 b="$T/brain-pl"; b_real="$(cd "$b" && pwd -P)"
 printf '#!/bin/sh\n[ "$(pwd -P)" = "%s" ] && e=true || e=false\nif [ "$3" = "--json" ]; then echo "[{\\"id\\":\\"brain-core@fx\\",\\"scope\\":\\"project\\",\\"enabled\\":$e}]"; else echo "brain-core@fx"; fi\n' "$b_real" > "$T/bin-pl/claude"
