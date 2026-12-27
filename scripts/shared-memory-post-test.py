@@ -980,8 +980,8 @@ def main() -> int:
               and (a_dir / "core" / "draft.md").is_file(), g(a_dir, "status", "--short").stdout)
 
         # the race: a hook of a's checkout lets b push first, right before a's push leaves
-        def race(times: int, script: str) -> None:
-            hook = a_dir / ".git" / "hooks" / "pre-push"
+        def race(times: int, script: str, name: str = "pre-push") -> None:
+            hook = a_dir / ".git" / "hooks" / name
             hook.parent.mkdir(exist_ok=True)
             hook.write_bytes(("#!/bin/sh\n" + f'n=$(cat "{Path(tmp).as_posix()}/n" 2>/dev/null || echo 0)\n[ "$n" -ge {times} ] && exit 0\n'
                             + f'echo $((n+1)) > "{Path(tmp).as_posix()}/n"\nunset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX\n'
@@ -1001,6 +1001,23 @@ def main() -> int:
         subprocess.run([sys.executable, str(HERE / "shared-memory-index.py"), "--repo", str(a_dir), "--write"], capture_output=True)
         check("--push: the pushed pages are the ones the generator writes",
               not g(a_dir, "status", "--short", "--untracked-files=no").stdout, g(a_dir, "diff").stdout)
+
+        # the other entry lands before the COMMIT, under the real pre-commit hook, which refuses a checkout that is behind
+        race(0, "")                                  # the pre-push hook lets everything through
+        real = f'\nexec bash "{(HERE.parent / "helpers" / "git-hooks" / "pre-commit").as_posix()}"'
+        race(1, other.replace("Other $n", "Early $n") + real, "pre-commit")
+        r = req(a_dir, "Push early", "--push")
+        idx = remote("core/INDEX.md").stdout
+        check("--push: an entry that lands before the commit is a race too, both arrive",
+              r.returncode == 0 and "after 1 rebase(s)" in r.stdout and "Push early" in idx and "Early 0" in idx
+              and not g(a_dir, "status", "--short", "--untracked-files=no").stdout, r.stdout + r.stderr)
+        # control: the hook itself still refuses a hand-made commit in that state
+        race(1, other.replace("Other $n", "Hand $n") + real, "pre-commit")
+        c = g(a_dir, "commit", "-q", "--allow-empty", "-m", "by hand")
+        check("--push: the hook still refuses a commit by hand on a checkout that is behind (control)",
+              c.returncode != 0 and "is behind" in c.stdout + c.stderr, c.stdout + c.stderr)
+        (a_dir / ".git" / "hooks" / "pre-commit").unlink()
+        g(a_dir, "pull", "-q")
 
         # the ref moves while the push is received: git names that race with another reason than "fetch first"
         g(b_dir, "pull", "-q")
