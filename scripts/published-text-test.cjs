@@ -90,5 +90,16 @@ ok('PowerShell: a backslash before $( escapes nothing, the value stays',
 ok('no gh/git: nothing blanked', p.withoutPublished('tool --body "x"', false) === 'tool --body "x"');
 ok('an unreadable line returns null', p.withoutPublished('git commit -m "open', false) === null);
 
+// PowerShell's block comment, and Bash heredocs whose end word is quoted (review of #1304)
+const words = (c, ps) => JSON.stringify((p.shellSegments(c, ps) || []).map((s) => [...s]));
+for (const [c, want] of [['<# a "b #> ls x', '[["ls","x"]]'], ['ls <# a\n b #> x', '[["ls","x"]]'], ['a<#b#> x', '[["a<#b#>","x"]]'], ["'<#' x '#>'", '[["<#","x","#>"]]']])
+  ok(`PowerShell block comment: ${JSON.stringify(c)}`, words(c, true) === want, words(c, true));
+for (const [c, want] of [
+  ["cat <<'E' > f\nbody's\nE\nls", 'cat   > f\nls'], ['x="$(cat <<\\E\n)"\nE\n)"; ls', 'x="$(cat  \n)"; ls'],
+  ["cat <<'A' <<B\n1\nA\n2\nB\nls", 'cat   <<B\n2\nB\nls'], ["cat <<-'E'\n\tx\n\tE\r\nls", 'cat  \nls'],
+]) ok(`quoted heredoc taken out: ${JSON.stringify(c)}`, p.withoutQuotedHeredocs(c) === want, JSON.stringify(p.withoutQuotedHeredocs(c)));
+for (const c of ["echo \"<<'E'\"\nls\nE", "echo '<<\"E\"'\nls\nE", "# <<'E'\nls\nE", "cat <<<'E'\nls\nE", "cat <<E\n<<'F'\nE\nls\nF", "cat <<'E'\nno end", "cat <<'E'F\nx\nEF", "echo $'it\\'s <<\\'E\\''\nls\nE"])
+  ok(`control, stays as it stands: ${JSON.stringify(c)}`, p.withoutQuotedHeredocs(c) === c, JSON.stringify(p.withoutQuotedHeredocs(c)));
+
 console.log(fail ? `published-text: ${fail} FAILED` : 'published-text: all checks passed');
 process.exit(fail ? 1 : 0);

@@ -90,6 +90,9 @@ check('... and the marked default before both', `gh ${M} 5`, 'o/home#5', false, 
 check('PowerShell: a pipe', `5,6 | % { gh ${M} $_ -R o/r }`, '!', true);
 check('PowerShell: a variable', `$n=5; gh ${M} $n -R o/r`, 'o/r#5', true);
 check('PowerShell: foreach', `foreach ($n in 5,6) { gh ${M} $n -R o/r }`, 'o/r#5 o/r#6', true);
+check("PowerShell: a merge behind a block comment", `<# c #> gh ${M} 5 -R o/r`, "o/r#5", true);
+check("control: PowerShell, a merge in a block comment runs nothing", `<# gh ${M} 5 -R o/r #> ls`, "", true);
+check("PowerShell: ... nor names the repo of the merge beside it", "gh pr " + "merge 5 -R $r; <# gh pr " + "merge 7 -R a/b #>", "!", true);
 check('PowerShell: $env:GH_REPO', `$env:GH_REPO="o/x"; gh ${M} 5`, 'o/x#5', true, home);
 
 // third read of #1231: most cases run inside another clone (o/home), where a repo that is not read becomes the wrong one

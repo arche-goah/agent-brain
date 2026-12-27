@@ -54,6 +54,15 @@ EVERYONE = {"alle", "all", "everyone", "alle-collaborator"}
 TOKEN = re.compile(r"(?:(?:os|person|group):)?[\w-]+")
 
 
+RELATIONS = re.compile(r"^[^\S\n]+(answers|claims|closes|declines):(.*(?:\n[^\S\n]*- .*)*)$", re.M)
+
+
+def relation_rows(head: str) -> list[tuple[str, str]]:
+    """(field, value) of every relation field in a front matter, a block list (`- a` lines under the key) as one value. The
+    one reader: the lint and the index took a block list, four patterns elsewhere saw an empty field (review of #1321)."""
+    return [(f, re.sub(r"\n\s*- ", ", ", v)) for f, v in RELATIONS.findall(head)]
+
+
 def tokens(s: str) -> set[str]:
     return {t for t in TOKEN.findall((s or "").lower()) if t}
 

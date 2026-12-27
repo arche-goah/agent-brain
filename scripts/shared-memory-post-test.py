@@ -188,6 +188,20 @@ def main() -> int:
         check("a decline is no answer for the asker, a reply is",
               not answers(req3, Path("d.md"), said, "kim-pc")
               and answers(req3, Path("d.md"), said.replace("declines:", "answers:"), "kim-pc"))
+        # The same decline with a block list, as a hand may write it (review of #1321).
+        df = next((repo / "core").glob("decline-*.md"))
+        block = said.replace(f"  declines: {req3}\n", f"  declines:\n    - request-of-another-day\n    - {req3}\n")
+        df.write_text(block, encoding="utf-8")
+        check("a decline as a block list: gone for the decliner, open for the other", block != said
+              and req3 not in inbox(repo, "alex-win") and req3 in inbox(repo, "alex-mac"))
+        check("... and no answer for the asker", not answers(req3, Path("d.md"), block, "kim-pc")
+              and answers(req3, Path("d.md"), block.replace("declines:", "answers:"), "kim-pc"))
+        r = post(repo, "claim", "--area", "core", "--to", "kim-pc", "--title", "after a block list", "--answers", req3, me="alex-win")
+        check("... and a claim beside it is refused", r.returncode == 2 and "decline-" in r.stdout, r.stdout + r.stderr)
+        df.write_text(said, encoding="utf-8")
+        rows = import_module("shared-memory-parties").relation_rows
+        check("control: a block list ends at the next field", rows("---\n  claims:\n    - a\n  topics:\n    - b\n  answers: c, d")
+              == [("claims", ", a"), ("answers", " c, d")], str(rows("---\n  claims:\n    - a\n  topics:\n    - b\n  answers: c, d")))
         # Claimed first, as the tool asks, then declined: the claim is gone for everyone (review of #1321).
         r = post(repo, "request", "--area", "core", "--to", "alex-mac,alex-win", "--title", "Open the second file")
         req4 = f"request-open-the-second-file-{STATE}"

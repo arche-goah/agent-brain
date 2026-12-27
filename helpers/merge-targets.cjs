@@ -455,7 +455,7 @@ function reading(command, ps, cwd, asked) {
   // the repo next to that number elsewhere in the line counts. For a single call only - next to another call it paired
   // this number with that call's repo (builder's deep review of #1065, 2026-12-17).
   if (readable && count === 1 && !out.length && out.unread.length) {
-    const t = lineTarget(heredocs(cmd).text);
+    const t = lineTarget(heredocs(ps ? cmd.replace(/<#[^]*?#>/g, ' ') : cmd).text);   // a repo in a block comment is no answer
     if (t && new RegExp(`(?:\\s|/pull/|#)${t.nr}(?!\\d)`).test(out.unread[0])) { add(t); out.unread.length = 0; out.blind.length = 0; }
   }
   return out;

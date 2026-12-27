@@ -310,7 +310,6 @@ def log_section_senders(text: str) -> list[tuple[str, str]]:
 # saw them — two questions to another party's AI were never shown there.
 REQUEST_PREFIXES = ("request", "question", "anfrage", "rueckfrage", "frage", "pruefbitte",
                     "bitte", "abstimmung")
-REL_ROW = re.compile(r"^\s+(answers|claims|closes|declines):(.*)$", re.M)
 
 
 def claimed_note(claimers: list[str], me: set[str]) -> str:
@@ -410,7 +409,7 @@ def open_items(repo: Path, ref: str, me: set[str], days: int,
                 # TOOK it: settled for everyone else, still open for the one who took it until
                 # an answer or a close (counter-check on #33 — a claim never followed by an answer
                 # used to vanish from every list, the claimer's included).
-                fields = {f for f, v in REL_ROW.findall(hhead) if stem in v}
+                fields = {f for f, v in _parties.relation_rows(hhead) if stem in v}
                 if fields == {"claims"}:
                     claimers.append(von or "?")
                     continue
@@ -546,7 +545,7 @@ def log_only_items(texts: dict[str, str], me: set[str], floor: str,
             continue
         head = text.split("\n---", 1)[0]
         von = (re.search(r"^\s+von:\s*(\S+)", head, re.M) or [None, "?"])[1]
-        for field, line in REL_ROW.findall(head):
+        for field, line in _parties.relation_rows(head):
             for r in _parties.LOG_ID.findall(line):
                 if field == "claims":
                     claims.setdefault(r, []).append(von)

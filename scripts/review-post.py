@@ -380,8 +380,12 @@ def main():
     if closing:
         to = ",".join(sorted({c[1] for c in closing if c[1]}))
         word = "approve" if a.verdict == "approve" else "changes requested"
-        print("review-post: then close the request(s) in the shared memory with this line (the review alone leaves them open):")
-        print(f"\"{Path(sys.executable).as_posix()}\" \"{(Path(HERE) / 'shared-memory-post.py').as_posix()}\" reply --area {closing[0][0]} --to {to} "
+        run = Path(sys.executable).as_posix()
+        # a quoted path in front is a call in Bash and a mere text in PowerShell: quoted only where it has to be
+        plain = re.fullmatch(r"[\w./:+-]+", run)
+        print("review-post: then close the request(s) in the shared memory with this line (the review alone leaves them open"
+              + ("" if plain else "; in PowerShell put `& ` in front") + "):")
+        print((run if plain else f"\"{run}\"") + f" \"{(Path(HERE) / 'shared-memory-post.py').as_posix()}\" reply --area {closing[0][0]} --to {to} "
               f"--title \"Review {a.repo}#{a.pr}: {word} at {head[:8]}\" "
               f"--body \"Review of {a.repo}#{a.pr} posted on the PR: {word} at {head}.\" "
               f"--answers {','.join(c[2] for c in closing)} --status answered")

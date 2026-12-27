@@ -84,6 +84,18 @@ plain "origin > log main" "origin|main"
 plain "2> log2> log > a> b origin" "origin"
 plain "-o'x>' '>core' \"2>x\" a\\> 'm>'in" "-ox>|>core|2>x|a>|m>in"
 plain "'2'>log '>'log x'>'>log 12>log" "2|>log|x>"
+# a folder from a substitution keeps the last one that can be read (`known`); a plain or variable folder has none (review of #1304)
+known() { # $1 command, $2 want
+  out=$(node -e 'const {gitCalls}=require(process.argv[1]);const c=gitCalls(process.argv[2],"/cwd",false).pop();process.stdout.write(String(c.known).replace(/\\/g,"/").replace(/^[A-Za-z]:/,""))' "$GT" "$1")
+  [ "$out" = "$2" ] && ok "known: $1" || bad "known: $1 - got '$out', want '$2'"
+}
+known 'cd "$(git rev-parse --show-toplevel)" && git status' "/cwd"
+known 'cd /work/a && cd `pwd` && git status' "/work/a"
+known 'git -C "$(pwd)" status' "/cwd"
+known 'cd "$(pwd)" && cd /work/b && git status' "undefined"
+known 'cd "$(git -C / rev-parse --show-toplevel)" && git status' "/"
+known 'cd "$(echo /not-there-x*)" && cd sub && git status' "undefined"
+known 'git -C $NOT_SET_HERE status' "undefined"
 # Control: the old regex reader (watch-gate, content-review-gate, public-text-guard before 2026-11-23)
 old=$(node -e 'const m=/\bgit\s+-C\s+("[^"]+"|'"'"'[^'"'"']+'"'"'|\S+)/.exec(process.argv[1]);process.stdout.write(m?m[1]:"")' 'git commit -m "ledger: git -C reader in train" -- docs/x.md')
 [ "$old" = "reader" ] && ok "control: the old regex reader took 'reader' inside the message for the repo" || bad "control: old reader gave '$old'"

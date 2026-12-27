@@ -388,7 +388,6 @@ inrepo() { verdict "in a core checkout: $1" "$(node -e 'process.stdout.write(JSO
 inrepo "control: the push there" "o=\$(git push origin HEAD:main)" block
 inrepo "a push in another repo" "cd $OPN && o=\$(git push origin HEAD:main)" allow
 inrepo "... behind Push-Location" "Push-Location $OPN; \$o = \$(git push origin HEAD:main)" allow PowerShell
-inrepo "... behind a folder from a substitution" "cd \"\$(dirname $OPN/x)\" && o=\$(git push origin HEAD:main)" allow
 inrepo "... behind a commit with a heredoc" "cd $OPN && git commit -m \"\$(cat <<'EOF'
 it's a text
 EOF
@@ -400,5 +399,71 @@ git commit -m 'docs: \`git push origin HEAD:main\` is held'" allow
 for e in "\\EOF:EOF" "'PR-BODY':PR-BODY" "\"END 1\":END 1"; do inrepo "a heredoc with the end word ${e%%:*}" "cat > f <<${e%%:*}
 \`git push origin HEAD:main\` is held
 ${e##*:}" allow; done
+# leftovers of the two reviews of #1304: the blank, the braces, the comma and `<# c #>` were run on Windows PowerShell 5.1 there,
+# the index and the joined forms follow from them
+for w in "[string] \$o = $P origin HEAD:main" "\${o} = $P origin HEAD:main" "\$a, \$b = $P origin HEAD:main" "\$a,\$b=$P origin HEAD:main" "[string]\$a, [int] \$b = $P origin HEAD:main" "\$h['a'] = $P origin HEAD:main" \
+  "<# c #> $P origin HEAD:main" "<# c #> \$o = \$($P origin HEAD:main)" "Write-Host 'a' <# x #>; \$o = \$($P origin HEAD:main)" "<# a #><# b #> \$o = \$($P origin HEAD:main)" "<#
+it's a note #> $P origin HEAD:main" "git <# x #> -C $RN push origin HEAD:main"; do
+  pverdict "an assignment or a block comment in front: $w" "$w" block
+done
+for w in "[string] \$o = $P origin HEAD:fix/m" "\$a, \$b = $P origin HEAD:fix/m" "<# c #> $P origin HEAD:fix/m" "<# \$($P origin HEAD:main) #> ls" "<#
+$P origin HEAD:main
+#> ls" "ls # <# x
+ls" "\$o $P origin HEAD:main"; do
+  pverdict "control: $w" "$w" allow
+done
+# a folder from a substitution is the one its text names, else the last one that can be read
+for w in "cd \"\$(git rev-parse --show-toplevel)\" && git push origin HEAD:main" "cd \"\$(git rev-parse --show-toplevel)\" && o=\$(git push origin HEAD:main)" "cd \`git rev-parse --show-toplevel\` && git push origin HEAD:main" \
+  "D=\$(pwd); git -C \"\$D\" push origin HEAD:main" "git -C \"\$(pwd)\" push https://github.com/example-org/core.git HEAD:main" "cd \"\$(dirname x)\" && o=\$(git push origin HEAD:main)"; do
+  inrepo "a folder from a substitution: $w" "$w" block
+done
+for w in "cd \"\$(git -C $RN rev-parse --show-toplevel)\" && git push origin HEAD:main" "cd \"\$(git -C $RN rev-parse --show-toplevel 2> /dev/null)\" && o=\$(git push origin HEAD:main)" "W=\$(cd $RN && pwd); git -C \$W push origin HEAD:main"; do
+  mprobe "a substitution that names a core checkout: $w" "$w" block
+done
+for w in "cd \"\$(dirname $OPN/x)\" && git push origin HEAD:main" "cd \"\$(dirname $OPN/x)\" && o=\$(git push origin HEAD:main)" "W=\$(echo $OPN*); git -C \$W push origin HEAD:main" "cd \"\$(git -C $OPN rev-parse --show-toplevel)\" && git push origin HEAD:main" "S=\$(echo $OPN*); cd \$S && cd sub && git push origin HEAD:main"; do
+  inrepo "control: a substitution that names another folder: $w" "$w" allow
+done
+inrepo "control: ... a member's push" "cd \"\$(git rev-parse --show-toplevel)\" && git push origin HEAD:fix/m" allow
+inrepo "control: ... behind another repo" "cd $OPN && cd \"\$(git rev-parse --show-toplevel)\" && git push origin HEAD:main" allow
+mprobe "control: ... in a session outside the core" "cd \"\$(dirname $OPN/x)\" && git push origin HEAD:main" allow
+mprobe "... from a core checkout into one" "cd $RN && cd \"\$(git rev-parse --show-toplevel)\" && git push origin HEAD:main" block
+# a heredoc with a quoted end word is text where nothing runs it, and only a real opener opens one
+for w in "cat > n.md <<'EOF'
+\$($P origin HEAD:main)
+EOF" "cat > n.md <<'EOF'
+it's how:
+$P origin HEAD:main
+EOF" "git commit -F - <<\"END\" && ls
+$P origin HEAD:main
+END" "cat <<-'EOF'
+	$P origin HEAD:main
+	EOF"; do mprobe "control: a text nothing runs: $w" "$w" allow; done
+for w in "bash <<'EOF'
+$P origin HEAD:main
+EOF" "cat <<'EOF' | bash
+$P origin HEAD:main
+EOF" "cat > p.sh <<'EOF'
+$P origin HEAD:main
+EOF
+bash p.sh" "x=\$(bash <<'EOF'
+$P origin HEAD:main
+EOF
+)" "cat <<'EOF'
+x
+EOF
+$P origin HEAD:main" "cat <<'EOF'
+  EOF
+EOF
+$P origin HEAD:main" "echo \"<<'EOF'\"
+o=\$($P origin HEAD:main)
+EOF" "# see <<'EOF'
+o=\$($P origin HEAD:main)
+EOF" "cat <<E
+<<'EOF'
+E
+o=\$($P origin HEAD:main)
+EOF" "cat <<<'EOF'
+o=\$($P origin HEAD:main)
+EOF"; do mprobe "a push behind or in a heredoc that runs: $w" "$w" block; done
 [ $fail -eq 0 ] && echo "core-merge-lint-gate: all passed" || echo "core-merge-lint-gate: FAILED"
 exit $fail

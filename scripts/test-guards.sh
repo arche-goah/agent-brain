@@ -959,7 +959,10 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: parallel-sessions, PIPESTATUS behind the pipe" Bash command "bash core/scripts/parallel-sessions.sh | head -20; echo \${PIPESTATUS[0]}" block
   tr_probe "mechanism-guard/core rule: parallel-sessions, the exit code in braces" Bash command "bash core/scripts/parallel-sessions.sh | head -20; echo rc=\${?}" block
   tr_probe "mechanism-guard/core rule: parallel-sessions, zsh's status" Bash command "bash core/scripts/parallel-sessions.sh | head -20; echo rc=\$status" block
-  tr_probe "mechanism-guard/core rule: parallel-sessions, a status of its own (control)" Bash command "bash core/scripts/parallel-sessions.sh | head -20; status=1; echo \$status" allow
+  tr_probe "mechanism-guard/core rule: parallel-sessions, a status of its own is held too" Bash command "bash core/scripts/parallel-sessions.sh | head -20; status=1; echo \$status" block
+  tr_probe "mechanism-guard/core rule: parallel-sessions, zsh's status behind a comment that names it" Bash command "# status in brief
+bash core/scripts/parallel-sessions.sh | head -20; echo \$status" block
+  tr_probe "mechanism-guard/core rule: parallel-sessions, a variable of another name (control)" Bash command "bash core/scripts/parallel-sessions.sh | head -20; read -r st < f; echo \$st" allow
   tr_probe "mechanism-guard/core rule: parallel-sessions, a longer variable name (control)" Bash command "bash core/scripts/parallel-sessions.sh | head -20; echo \$statusline" allow
   tr_probe "mechanism-guard/core rule: parallel-sessions, PowerShell's exit code" PowerShell command "bash core/scripts/parallel-sessions.sh | head -20; if (\$LASTEXITCODE -eq 0) { git status }" block
   tr_probe "mechanism-guard/core rule: parallel-sessions, PowerShell's exit code, small and global" PowerShell command "bash core/scripts/parallel-sessions.sh | head -20; \$global:lastexitcode" block

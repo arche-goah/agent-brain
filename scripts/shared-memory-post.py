@@ -82,7 +82,7 @@ def foreign_claims(repo: Path, target: str, me: set[str]) -> list[str]:
             continue
         head = text.split("\n---", 1)[0]
         von = (re.search(r"^\s+von:\s*(\S+)", head, re.M) or [None, "?"])[1]
-        rows = {f: v for f, v in re.findall(r"^\s+(claims|declines):(.*)$", head, re.M) if target in v}
+        rows = {f: v for f, v in _parties.relation_rows(head) if f in ("claims", "declines") and target in v}
         if "declines" in rows:
             declined.add(von.lower())
         elif rows and von.lower() not in me:
@@ -95,8 +95,7 @@ def own_decline(repo: Path, target: str, me: set[str]) -> str:
     for p in repo.glob("*/decline-*.md"):
         head = p.read_text(encoding="utf-8", errors="replace").split("\n---", 1)[0]
         von = (re.search(r"^\s+von:\s*(\S+)", head, re.M) or [None, "?"])[1]
-        row = re.search(r"^\s+declines:(.*)$", head, re.M)
-        if row and target in row.group(1) and von.lower() in me:
+        if von.lower() in me and any(f == "declines" and target in v for f, v in _parties.relation_rows(head)):
             return p.relative_to(repo).as_posix()
     return ""
 
