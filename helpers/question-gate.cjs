@@ -260,6 +260,16 @@ function gate(input) {
   // by id or by its sentence — passes; it stays open in the state and reaches the next start.
   const ends = closeOpenEnds(r, { sessionId: input.session_id, since, calls });
   if (ends) pending = pending.filter((id) => !(listed(ends, [id]) || listed(ends, [squash(state[id].q)])));
+  // An autonomous run may not ask: its question goes into this ledger and stands word for word in the closing message,
+  // where the operator reads it. That is all the run can do, so it holds no turn end (2026-12-27, macOS instance: five
+  // holds in one evening over such a question, the operator read the same message twice). It stays open here.
+  if (pending.length) {
+    const fin = squash((replies[replies.length - 1] || {}).fin);
+    const told = (id) => { const q = squash(state[id].q).replace(/[?.!\s]+$/u, ''); return !!q && fin.includes(q); };
+    let auto = false;
+    try { auto = pending.some(told) && require('./autonomous-mode.cjs').autonomousMode(input.transcript_path, r); } catch (e) { /* holds as before */ }  // CHECK-OK: no mode reader = the hold stands
+    if (auto) pending = pending.filter((id) => !told(id));
+  }
   if (!pending.length) return;
   const list = pending.slice(0, 5).map((id) => `${id} "${state[id].q}"`).join(' · ');
   process.stdout.write(JSON.stringify(declare({
