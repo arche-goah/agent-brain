@@ -953,11 +953,17 @@ def ahead(repo: Path) -> list[str]:
     return r.stdout.split() if r is not None and r.returncode == 0 else []
 
 
+# The pre-commit hook refuses a commit on a checkout the upstream moved past, so that its push is not refused later. Here the
+# push below answers that by itself; refused at the commit, the entry stayed staged and held the next post too (2 of 6 posts
+# on 2026-12-27, Windows). The hook's own switch, for this commit only: every other check of it still runs.
+COMMIT = ("-c", "brain.preCommitFetch=false", "commit", "-q")
+
+
 def commit_and_push(repo: Path, paths: list[str], subject: str, trailers: list[str]) -> int:
     tail = "\n\n" + "\n".join(t.strip() for t in trailers) if trailers else ""
     r = _git(repo, "add", "--", *paths)
     if r is not None and r.returncode == 0:
-        r = _git(repo, "commit", "-q", "-m", subject + tail, "--", *paths, timeout=300)
+        r = _git(repo, *COMMIT, "-m", subject + tail, "--", *paths, timeout=300)
     if r is None or r.returncode != 0:
         print(f"NOT pushed: the commit failed - {_last(r)}")
         print("the written files are in place: " + " ".join(paths))
@@ -1020,7 +1026,7 @@ def rebase_own(repo: Path, own: list[str], tail: str) -> str:
     pages = [p for p in changed_paths(repo) if p.rsplit("/", 1)[-1] in GENERATED]
     if pages:
         _git(repo, "add", "--", *pages)
-        c = _git(repo, "commit", "-q", "-m", "index: pages written anew after a rebase" + tail, "--", *pages, timeout=300)
+        c = _git(repo, *COMMIT, "-m", "index: pages written anew after a rebase" + tail, "--", *pages, timeout=300)
         if c is None or c.returncode != 0:           # the same hook: give the pages back, the next try writes them again
             _git(repo, "restore", "--staged", "--worktree", "--", *pages)
         else:
