@@ -32,4 +32,8 @@ B="$(sed -n '/^FULL_FINDINGS=/p;/^if \[\[ -f "$HERE\/..\/scripts\/brain-check.sh
 got="$(BOOTUP_FULL_FINDINGS=1 HERE="$T/helpers" R="$T" HOOK_INPUT='' bash -c "$B")"
 if [ "$got" = "[unset]" ]; then echo "ok   the self-test is not handed the wish for every finding line"
 else echo "FAIL the self-test is not handed the wish for every finding line: ${got:-nothing ran}"; fail=1; fi
+# ... but the background build of the same report still gets it
+bg=$(grep -n 'session-bootup-bg.sh" start' "$SRC" | tail -1 | cut -d: -f1); fu=$(grep -n '^FULL_FINDINGS=' "$SRC" | cut -d: -f1)
+if [ -n "$bg" ] && [ -n "$fu" ] && [ "$bg" -lt "$fu" ]; then echo "ok   the background build starts before the wish is taken out"
+else echo "FAIL the background build starts before the wish is taken out (start line ${bg:-?}, unset line ${fu:-?})"; fail=1; fi
 [ "$fail" = 0 ] && echo "bootup-compact: all cases pass" || { echo "bootup-compact: FAILURES"; exit 1; }

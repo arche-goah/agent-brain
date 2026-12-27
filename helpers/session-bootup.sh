@@ -23,8 +23,6 @@ R="${CLAUDE_PROJECT_DIR:-$PWD}"
 # This helper's own directory: sibling helpers are called by absolute path, because the
 # hook's working directory is the instance, not the core.
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
-# read here, given to its one reader below: the background self-test inherited it and reported a green suite red (2026-12-27)
-FULL_FINDINGS="${BOOTUP_FULL_FINDINGS:-}"; unset BOOTUP_FULL_FINDINGS
 # Auto-memory path: Claude Code turns the project path into a folder name by replacing
 # EVERY character outside [A-Za-z0-9] with '-' — and it does so on the path in
 # PLATFORM notation. On Windows that's the Windows path, not the MSYS path that
@@ -65,6 +63,8 @@ if bg_wanted && printf '%s\n' "$HOOK_INPUT" | bash "$HERE/session-bootup-bg.sh" 
 # started from a background start showed "switch child: no done/out" in 178 sessions; green when run by hand). The same
 # for the plugin's folder: a fixture below that runs a session start must not read this session's plugin.
 unset BOOTUP_BG_CHILD CLAUDE_PLUGIN_ROOT
+# read here, behind the start of the background build (it inherits the wish), given to its one reader below: the background self-test inherited it and reported a green suite red (2026-12-27)
+FULL_FINDINGS="${BOOTUP_FULL_FINDINGS:-}"; unset BOOTUP_FULL_FINDINGS
 # Own directory for the parallel-session check — MUST stay top-level: inside a
 # function, $0 in zsh returns the function name instead of the script path.
 PSC_SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
