@@ -150,6 +150,19 @@ out=$(cd "$T/brain" && unset CLAUDE_PROJECT_DIR && bash -c "$order" 2>&1 </dev/n
 has "END BOOTUP" "$out" && ok "  ... and brings the report from the AI's own shell" || bad "ordered fetch: '$out'"
 start s-cwd >/dev/null; out=$(cd "$T" && unset CLAUDE_PROJECT_DIR && bash "$T/brain/core/helpers/session-bootup-bg.sh" fetch s-cwd 2>&1 </dev/null)
 has "END BOOTUP" "$out" && ok "  ... also from another folder, by its full path" || bad "fetch from elsewhere: '$out'"
+# a rebuild from another folder reports on the brain it was asked for (deep read of #1314: branch and state of the other folder)
+printf '#!/usr/bin/env bash\nsleep "${FAKE_S:-0}"\nprintf "%%s\\n" "brain:${CLAUDE_PROJECT_DIR:-none}" "part of $$" "=== END BOOTUP ===" "</session-bootup>"\n' > "$T/where.sh"
+export BOOTUP_BG_SCRIPT="$T/where.sh"
+FAKE_S=30 start s-far >/dev/null; kill_child s-far; : > "$S/s-far.out.77"
+out=$(cd "$T" && unset CLAUDE_PROJECT_DIR && bash "$T/brain/core/helpers/session-bootup-bg.sh" fetch s-far 2>&1 </dev/null)
+case "$out" in *"brain:"*"/brain"*) ok "a rebuild from another folder reports on its own brain" ;; *) bad "rebuild from elsewhere: '$out'" ;; esac
+ls "$S"/s-far.out.* >/dev/null 2>&1 && bad "the dead build's file stayed: $(ls "$S"/s-far.out.*)" || ok "  ... and takes away what the dead build left"
+# two start hooks of one session at the same moment: each build has a file of its own
+for i in 1 2 3; do FAKE_S=1 start "s-two$i" >/dev/null & FAKE_S=1 start "s-two$i" >/dev/null & done; wait
+await s-two1; await s-two2; await s-two3; sleep 1
+[ "$(grep -ac 'part of' "$S/s-two1.out")$(grep -ac 'part of' "$S/s-two2.out")$(grep -ac 'part of' "$S/s-two3.out")" = 111 ] \
+  && ok "two starts at once never mix their lines" || bad "mixed report: $(cat "$S/s-two1.out")"
+export BOOTUP_BG_SCRIPT="$T/fake-bootup.sh"
 # what the child starts sees neither its flag nor this session's plugin (review of #1052: the unset had no case)
 { sed '/^unset BOOTUP_BG_CHILD/q' "$BOOT"; printf '%s\n' "bash -c 'echo \"seen:\${BOOTUP_BG_CHILD:-none}:\${CLAUDE_PLUGIN_ROOT:-none}\"'"; } > "$T/head.sh"
 out=$(printf '%s\n' '{"session_id":"s-env","source":"startup"}' | BOOTUP_BG_CHILD=1 CLAUDE_PLUGIN_ROOT=/x bash "$T/head.sh")

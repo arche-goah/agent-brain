@@ -278,6 +278,23 @@ check "a fetched report relayed in full" "$f" allow "$EN"
 # controls: before the report was handed over nothing is judged, and a later turn is none of this gate's
 f="$T/13n.jsonl"; fetched 13n; { boot_ok startup "$BG_START"; at "$EARLY" "fix the lamp"; asst "Lamp fixed."; } > "$f"
 check "a turn that ended before the fetch handed the report over" "$f" allow "$EN"
+# what stands between the hand-over and the notice reaches no AI (deep read of #1314: 8 of 70 real starts)
+fetch_call() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_f1","name":"Bash","input":{"command":"bash core/helpers/session-bootup-bg.sh fetch s1","run_in_background":true}}]}}\n'; }
+late_end() { printf '{"type":"system","subtype":"turn_duration","durationMs":1000,"timestamp":"%s"}\n' "$LATE"; }
+enqueue() { printf '{"type":"queue-operation","operation":"enqueue","timestamp":"%s","content":"<task-notification> <tool-use-id>toolu_f1</tool-use-id>"}\n' "$LATE"; }
+IDNOTE="<task-notification> <tool-use-id>toolu_f1</tool-use-id> fetch completed</task-notification>"
+start13() { boot_ok startup "$BG_START"; at "$EARLY" "fix the lamp"; fetch_call; asst "Lamp fixed."; }
+f="$T/13v.jsonl"; fetched 13v; { start13; enqueue; } > "$f"
+check "the notice is queued, the AI has not seen it" "$f" allow "$EN"
+f="$T/13q.jsonl"; fetched 13q; { start13; at "$LATE" "tool result of another call"; asst "Still on it."; } > "$f"
+check "another record after the hand-over is not the report" "$f" allow "$EN"
+f="$T/13r.jsonl"; fetched 13r; { start13; enqueue; late_end; at "$LATE" "$IDNOTE"; asst "$GOOD_EN"; } > "$f"
+check "stoppen-gate: the turn end between queue and notice" "$f" allow "$EN" false "$SG"
+check "... and its relay is judged" "$f" allow "$EN"
+f="$T/13s.jsonl"; fetched 13s; { start13; enqueue; late_end; at "$LATE" "$IDNOTE"; asst "Lamp is done."; } > "$f"
+check "... a report nobody relayed" "$f" block "$EN"
+f="$T/13t.jsonl"; fetched 13t; { start13; late_end; printf '{"type":"attachment","timestamp":"%s","attachment":{"type":"queued_command","prompt":"%s"}}\n' "$LATE" "$IDNOTE"; asst "Lamp is done."; } > "$f"
+check "... the notice as an attachment" "$f" block "$EN"
 f="$T/13o.jsonl"; fetched 13o; { boot_ok startup "$BG_START"; at "$EARLY" "fix the lamp"; asst "Lamp fixed."; turn_end; at "$LATE" "$NOTE"; asst "$GOOD_EN"; turn_end; at "$LATE" "and the switch"; asst "Switch fixed."; } > "$f"
 check "the turn after the fetched report was relayed" "$f" allow "$EN"
 f="$T/13p.jsonl"; { boot_ok startup "$BG_START"; at "$EARLY" "fix the lamp"; asst "Lamp fixed."; turn_end; at "$LATE" "$NOTE"; asst "Lamp is done."; } > "$f"

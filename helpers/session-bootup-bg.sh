@@ -73,8 +73,8 @@ gone() {
   [[ "$err" != *"not permitted"* ]]
 }
 # The report goes into a file of its own and is moved into place: two builds (a false "gone") never mix their lines.
-build() {
-  BOOTUP_BG_CHILD=1 bash "$SCRIPT" < "$F.in" > "$F.out.$1" 2>&1
+build() {   # the brain it was found for, also when a fetch runs from another folder
+  CLAUDE_PROJECT_DIR="$R" BOOTUP_BG_CHILD=1 bash "$SCRIPT" < "$F.in" > "$F.out.$1" 2>&1
   mv -f "$F.out.$1" "$F.out" && date +%s > "$F.done"
 }
 one_shot() { [[ "${CLAUDE_CODE_ENTRYPOINT:-}" == sdk-cli || "${CLAUDE_CODE_ENTRYPOINT:-}" == claude-code-github-action ]]; }
@@ -91,7 +91,7 @@ case "$mode" in
     rec start
     # Detached: the hook returns at once. Whether the child outlives its hook is the harness's and the system's matter
     # (macOS: 161 of 162 did); where it does not, fetch finds it gone and builds.
-    ( build bg; find "$DIR" -type f -mtime +30 -exec rm -f {} + ) </dev/null >/dev/null 2>&1 &
+    ( build "$$"; find "$DIR" -type f -mtime +30 -exec rm -f {} + ) </dev/null >/dev/null 2>&1 &
     printf '%s\n' "$!" > "$F.pid"
     disown 2>/dev/null || true  # CHECK-OK: a shell without job control has nothing to disown
     if one_shot; then
@@ -128,6 +128,7 @@ case "$mode" in
       printf '%s\n' "$$" > "$F.pid"   # a second fetch waits for this one instead of building a third time
       echo "!! the background build of the session start report was gone without a report (seen after $waited s) - built now by this fetch."
       rec rebuild ",\"why\":\"child gone\",\"waited\":$waited"
+      rm -f "$F.out."*   # what the dead build left
       build "$$"
     fi
     rm -f "$F.fetch"

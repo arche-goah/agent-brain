@@ -146,6 +146,8 @@ function persistedText(text) {
   try { return fs.readFileSync(m[1], 'utf8'); } catch (e) { return text; }
 }
 
+const FETCH_CALL = /session-bootup-bg\.sh["']?\s+fetch\b/;
+const REPORT_HEAD = '-> Claude: the session start report (whole text:';   // print_report in session-bootup-bg.sh
 /**
  * A background start report the AI fetched itself: {at, text} or null. A fetch leaves no hook record, and the AI often
  * reads its output through a filter, so the transcript cannot say that it came; the helper's own files can: `.delivered`
@@ -178,6 +180,7 @@ function readTurn(tp) {
   let since = ''; // when the running turn began (the close stamp must be no older)
   let ended = false; // the first turn has ended (turn-kind isTurnEnd)
   let fetched;       // fetchedReport, read once
+  const calls = [];  // the ids of the AI's fetch calls
   const arrived = (text) => {
     boot = { kind: 'ok', source: boot.source, text };
     if (ended || prompts > 1) { prompts = 1; ended = false; reply = []; first = lastPrompt; }
@@ -187,9 +190,14 @@ function readTurn(tp) {
     let d;
     try { d = JSON.parse(line); } catch (e) { continue; }
     const att = d.attachment;
-    // The first thing that reaches the AI after the fetch handed the report over (its completion notice, a tool result, a
-    // prompt): the report is the start's text from here on, as with a delivery by the hook below.
-    if (boot && boot.pending && d.type !== 'assistant') {
+    // The fetch's own notice or result, once it handed the report over: the report is the start's text from here on, as with a
+    // delivery by the hook below. Never an earlier record: the notice is queued first and the turn may end before the AI sees
+    // it (2026-12-27, 8 of 70 real starts: held for points it had not been shown, and not judged in the turn it reported them).
+    // A transcript without the call: the first record that reaches the AI.
+    if (boot && boot.pending && Array.isArray((d.message || {}).content)) {
+      for (const b of d.message.content) if (b.type === 'tool_use' && FETCH_CALL.test(String((b.input || {}).command || ''))) calls.push(b.id);
+    }
+    if (boot && boot.pending && (d.type === 'user' || att) && (!calls.length || calls.some((id) => line.includes(id)) || line.includes(REPORT_HEAD))) {
       if (fetched === undefined) fetched = fetchedReport(tp, d.cwd);
       if (fetched && Date.parse(d.timestamp || '') >= fetched.at) arrived(fetched.text);
     }
