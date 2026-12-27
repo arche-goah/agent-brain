@@ -21,7 +21,8 @@
 # hook the harness ended it; in the background a report that hung on one question stayed for good and fetch had nothing to
 # show. What it had written by then is the report, marked incomplete. A job the report starts to outlive it (the updates of
 # session-bootup.sh) has a process group of its own and runs on. Known limit: a hook killed together with this script leaves
-# a hanging report without its watcher; the next fetch builds its own.
+# a hanging report without its watcher; the next fetch builds its own. On Windows the stop reaches the shells and the native
+# program they wait for, not what that program started itself (measured there 2026-12-27: python ended, its ping went on).
 #
 # Delivered ONCE, whoever comes first: `.delivered` is created with noclobber (one atomic create), so two deliver hooks
 # (the plugin's and one an instance still wires itself) or a deliver and a fetch never print the same report twice.

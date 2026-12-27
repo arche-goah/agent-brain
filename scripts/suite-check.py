@@ -620,7 +620,8 @@ def context_index_findings(repo: Path, rel: str = CONTEXT_INDEX) -> list:
                                     "(date · version · measured / measured once, or derived, not tried, n/a, see <where>)"))
     dead = []
     for m in TICK_PATH.finditer(text):
-        if not (_there(repo / m.group(1)) or _there(doc.parent / m.group(1))):
+        # one word with a slash behind it may be a branch prefix (`feat/`): only a folder inside a folder is surely a path
+        if not re.fullmatch(r"[^/]+/", m.group(1)) and not (_there(repo / m.group(1)) or _there(doc.parent / m.group(1))):
             dead.append(m.group(1))
     for m in MD_LINK.finditer(text):
         target = m.group(1).split("#", 1)[0]

@@ -264,8 +264,10 @@ function gate(input) {
   // where the operator reads it. That is all the run can do, so it holds no turn end (2026-12-27, macOS instance: five
   // holds in one evening over such a question, the operator read the same message twice). It stays open here.
   if (pending.length) {
-    const fin = squash((replies[replies.length - 1] || {}).fin);
-    const told = (id) => { const q = squash(state[id].q).replace(/[?.!\s]+$/u, ''); return !!q && fin.includes(q); };
+    // bold, code and quote marks are the message's dress; whole words with their question mark, or `Ok?` stands in "Token" (review of #1332)
+    const plain = (t) => ` ${squash(String(t || '').replace(/^[ \t]*>+/gm, ' ').replace(/[*`]/g, '')).replace(/[^\p{L}\p{N}?]+/gu, ' ').replace(/ \?/g, '?').trim()} `;
+    const fin = plain((replies[replies.length - 1] || {}).fin);
+    const told = (id) => { const q = plain(state[id].q); return !!q.trim() && fin.includes(q); };
     let auto = false;
     try { auto = pending.some(told) && require('./autonomous-mode.cjs').autonomousMode(input.transcript_path, r); } catch (e) { /* holds as before */ }  // CHECK-OK: no mode reader = the hold stands
     if (auto) pending = pending.filter((id) => !told(id));

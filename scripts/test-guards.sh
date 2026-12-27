@@ -1074,6 +1074,7 @@ git status | cat" allow
   for c in "os.replace('a',sys.argv[1])" "open(sys.argv[1],mode='w')" "pathlib.Path(sys.argv[1]).open('w')"; do
     tr_probe "mechanism-guard/core rule: pin written over lines by $c" Bash command "python3 -c \"import sys\n$c\n\" m/.claude-plugin/marketplace.json" block
   done
+  tr_probe "mechanism-guard/core rule: pin written over lines by the py launcher" Bash command "py -3 -c \"import sys\nopen(sys.argv[1],'w')\n\" m/.claude-plugin/marketplace.json" block
   tr_probe "mechanism-guard/core rule: pin written over lines by python3.12" Bash command "python3.12 -c \"import sys\nopen(sys.argv[1],'w')\n\" m/.claude-plugin/marketplace.json" block
   tr_probe "mechanism-guard/core rule: pin read over lines beside gzip.open('archive.gz') and mode='all' (control)" Bash command "python3 -c \"import sys,gzip\ngzip.open('archive.gz'); f(mode='all')\nprint(open(sys.argv[1]).read())\n\" m/.claude-plugin/marketplace.json" allow
   tr_probe "mechanism-guard/core rule: pin written over lines by Path.open('w+b')" Bash command "python3 -c \"import sys,pathlib\npathlib.Path(sys.argv[1]).open('w+b')\n\" m/.claude-plugin/marketplace.json" block
