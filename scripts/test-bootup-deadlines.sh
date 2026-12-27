@@ -42,6 +42,8 @@ run "a writing check is refused -> OVERDUE"   "## $yday — a trap\n\ncheck: ech
 [ -f "$T/brain/written.txt" ] && { echo "  FAIL the refused check wrote a file"; fail=1; } || echo "  OK  the refused check wrote nothing"
 # a refused check is said on the entry's line (2026-11-20: a `python3 -c` check was skipped silently)
 run "a refused check is named on the line"    "## $in2 — done but unreadable\n\ncheck: python3 -c 'pass'\n" "its check is refused" "DONE"
+run "check: none is no refused check"          "## $in2 — by hand only\n\ncheck: none — only the operator can read it\n" "in 2 d" "refused"
+run "check: none, overdue -> OVERDUE"         "## $yday — by hand only\n\ncheck: none — only the operator can read it\n" "deadline OVERDUE" "refused"
 run "a permitted check names no refusal"      "## $in2 — plain\n\ncheck: test -f missing.txt\n" "in 2 d" "refused"
 # the instance's allow list replaces the default, as in ledger-reconcile.py
 mkdir -p "$T/brain/.claude/rules"
