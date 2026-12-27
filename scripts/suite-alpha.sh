@@ -15,7 +15,7 @@
 # harness files. The marketplace plugin `<plugin>-next` is disabled for THIS brain only (--scope local beats the
 # project's enabledPlugins) and enabled again by `off`; its pin is never touched.
 #
-#   suite-alpha.sh <suite> status          which commit runs, alpha on/off, clone vs origin/main (read-only)
+#   suite-alpha.sh <suite> status          which commit runs, alpha on/off, clone vs origin/main, servers older than the clone
 #   suite-alpha.sh <suite> on [--until YYYY-MM-DD]   clone/fast-forward to origin/main, install the alpha, declare it
 #   suite-alpha.sh <suite> on --pr <n>     run the head of the OPEN suite PR <n> instead of main (operator 2026-12-10:
 #                                          a PR is tried as a local alpha before it merges); the clone is detached at it
@@ -28,7 +28,7 @@
 # Refuses: a dirty clone, a clone with commits origin/main does not have (ahead or diverged; the recorded PR head is
 # the one exception), a PR that is not open, a PR state that cannot be read, a suite without remote or consumer plugin. The alpha is declared in .claude/rules/local-machinery.json as `plugin:<plugin>-alpha@suite-alpha`
 # (kind test, `until` = --until or 14 days, record .claude-state/suite-alpha.jsonl - one line per run of this script).
-# Seams for the fixture: CLAUDE_BIN (the claude binary), GH_BIN, SUITE_ALPHA_HOME, BRAIN_ROOT. Needs git, python,
+# Seams for the fixture: CLAUDE_BIN (the claude binary), GH_BIN, PS_BIN, SUITE_ALPHA_HOME, BRAIN_ROOT. Needs git, python,
 # claude, and gh for the PR mode.
 set -uo pipefail
 
@@ -148,6 +148,30 @@ v = settings_layers.enabled_plugins(os.environ["B"], os.environ["H"]).get(os.env
 print({True: "enabled", False: "disabled", None: "not set"}[v])'
 }
 
+# The clone is loaded in place, but a server reads its code once, at its start. The session start moves the clone while the client
+# is already starting the servers: 2026-12-27 one started at 18:09:58, the clone moved at 18:10:01, and `status` said "0 behind"
+# while a fixed tool still counted wrong. $1 = only servers younger than that many minutes (the ones of a start), empty = all.
+older_servers() {
+  local at; at=$(git -C "$CLONE" log -g -1 --date=unix --format=%gd 2>/dev/null | sed 's/.*{\([0-9]*\)}.*/\1/')
+  "${PS_BIN:-ps}" -axo pid=,etime=,command= 2>/dev/null | AT="${at:-0}" DIR="$CLONE/" MAX="${1:-}" NAME="$SUITE" "$PY" -c '
+import os, sys, time
+at, now, old = int(os.environ["AT"]), time.time(), []
+for row in sys.stdin.buffer.read().decode("utf-8", "replace").splitlines():
+    f = row.split(None, 2)
+    if len(f) < 3 or os.environ["DIR"] not in f[2] or not f[0].isdigit():
+        continue
+    days, _, clock = f[1].rpartition("-")
+    sec = 0
+    for x in clock.split(":"):
+        sec = sec * 60 + int(x)
+    sec += int(days or 0) * 86400
+    if now - sec < at and (not os.environ["MAX"] or sec < int(os.environ["MAX"]) * 60):
+        old.append(time.strftime("%d.%m. %H:%M:%S", time.localtime(now - sec)) + " (pid " + f[0] + ")")
+if old:
+    print("suite-alpha " + os.environ["NAME"] + ": /mcp needed - started before the clone moved at "
+          + time.strftime("%H:%M:%S", time.localtime(at)) + ", so on the older code: " + ", ".join(old))'
+}
+
 case "$CMD" in
   status)
     head=-; behind=-
@@ -157,6 +181,7 @@ case "$CMD" in
     fi
     echo "suite-alpha $SUITE: alpha $ALPHA $(enabled_state "$ALPHA"), marketplace plugin $NEXT $(enabled_state "$NEXT")"
     echo "  clone $CLONE: $( [ "$head" = - ] && echo "absent" || echo "at $head, $behind behind origin/main")"
+    [ "$head" = - ] || older_servers
     [ -z "$PR_N" ] || { s="$(pr_state "$PR_N")"; echo "  runs PR #$PR_N (${s:-state not readable}), not main"; }
     # the record measures a running alpha; a status with the alpha off writes nothing (status stays read-only)
     if [ "$(enabled_state "$ALPHA")" = enabled ]; then record "$head" status; fi ;;
@@ -188,7 +213,8 @@ case "$CMD" in
       esac
     else fast_forward; fi
     c=$(git -C "$CLONE" rev-parse --short=8 HEAD); record "$c" update
-    echo "suite-alpha $SUITE: clone at $c ($src). Loaded in place: /reload-plugins or a new session picks it up." ;;
+    echo "suite-alpha $SUITE: clone at $c ($src). Loaded in place: /reload-plugins or a new session picks it up."
+    older_servers 15 ;;
   off)
     "$CLAUDE" plugin uninstall "$ALPHA" --scope local || echo "suite-alpha: uninstall of $ALPHA reported an error - check status" >&2
     "$CLAUDE" plugin enable "$NEXT" --scope local || [ "$(enabled_state "$NEXT")" = enabled ] || die "enable of $NEXT failed"

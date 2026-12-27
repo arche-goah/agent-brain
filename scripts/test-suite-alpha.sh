@@ -68,6 +68,19 @@ printf 'x\n' > "$T/remote/new.txt"; g -C "$T/remote" add -A; g -C "$T/remote" co
 case "$(run demo-suite status)" in *"1 behind origin/main"*) ok "status says the clone is behind a new main commit" ;; *) bad "behind not said" ;; esac
 out=$(run demo-suite update); rc=$?
 [ "$rc" = 0 ] && [ "$(git -C "$T/alpha/demo-suite" rev-parse --short=8 HEAD)" = "$c2" ] && ok "update fast-forwards the clone to origin/main" || bad "update: rc=$rc $out"
+# a server started before the clone moved runs the older code (2026-12-27); a stand-in ps, both directions
+cat > "$T/ps" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$FAKE_PS"
+EOF
+chmod +x "$T/ps"
+D="$T/alpha/demo-suite/mcp/src/index.ts"
+aged() { PS_BIN="$T/ps" FAKE_PS="$1" run demo-suite "$2" | grep -a '/mcp needed'; }
+out=$(aged "4242 01:00 node $D" status); case "$out" in *"(pid 4242)"*) ok "status names a server older than the clone's last move" ;; *) bad "older server not named: $out" ;; esac
+sleep 1; out=$(aged "4242 00:00 node $D" status); [ -z "$out" ] && ok "a server started after it is none (control)" || bad "current server named: $out"
+out=$(aged "4242 01:00 node /elsewhere/mcp/src/index.ts" status); [ -z "$out" ] && ok "a server from another folder is none (control)" || bad "foreign server named: $out"
+out=$(aged "4242 01:00 node $D
+77 2-03:00:00 node $D" update); case "$out" in *"(pid 77)"*) bad "update names a server of an old session: $out" ;; *"(pid 4242)"*) ok "update names the server of this start only" ;; *) bad "update names no server: $out" ;; esac
 
 printf 'local edit\n' >> "$T/alpha/demo-suite/new.txt"
 out=$(run demo-suite update); rc=$?
