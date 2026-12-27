@@ -37,6 +37,53 @@ te "an interpreter heredoc that only reads is no target" "$(printf "python3 -I -
 te "python: a path from constants is the one target" "python3 -c \"S='out/'; t=open('in/a.js').read(); open(S+'a.js','w').write(t)\"" '["out/a.js"]'
 te "python: a name bound twice keeps every literal" "python3 -c \"p='out/a.js'; p='in/a.js'; open(p,'w')\"" '["in/a.js","out/a.js"]'
 te "python: a write the reader does not know keeps every literal" "python3 -c \"import os; p='out/a.js'; q='in/a.js'; open(p,'w'); os.replace(p,q)\"" '["in/a.js","out/a.js"]'
+# 2026-12-27: an argument that is written was in no list. The literals stay beside it, a read one too
+te "python: a read literal stays beside a written argument" "python3 -c 'import sys; r=open(\"in/a.csv\").read(); open(sys.argv[1]+\"/o.csv\",\"w\").write(r)' out/d" '["/o.csv","in/a.csv","out/d/o.csv"]'
+te "python: read with a mode and an encoding, the same" "python3 -c 'import sys; r=open(\"in/a.csv\", \"r\", encoding=\"utf-8\").read(); open(sys.argv[1],\"w\").write(r)' out/o.csv" '["in/a.csv","out/o.csv"]'
+te "python: a file read here and written through its name stays a target" "python3 -c 'import sys; f=open(\"in/a.csv\"); open(f.name if sys.argv[1:] else 0,\"w\")'" '["in/a.csv"]'
+te "python: a literal that stands in the code twice stays a target" "python3 -c 'import sys; r=open(\"in/a.csv\").read(); p=\"in/a.csv\"; open(p or sys.argv[1],\"w\").write(r)'" '["in/a.csv"]'
+te "python: a file opened for r+ stays a target" "python3 -c 'import sys; f=open(\"in/a.csv\",\"r+\"); open(sys.argv[1],\"w\")'" '["in/a.csv"]'
+te "python: a write to an argument names the argument" "python3 -c 'import sys; open(sys.argv[1],\"w\").write(\"1\")' docs/x.md" '["docs/x.md"]'
+te "python: an argument that is only read is no target beside the written one" "python3 -c 'import sys; open(sys.argv[2],\"w\").write(open(sys.argv[1]).read())' cl/in.md out/o.md" '["out/o.md"]'
+te "python: arguments through names, only the written one" "python3 -c 'import sys; p=sys.argv[1]; q=sys.argv[2]; s=open(p).read(); open(q,\"w\").write(s)' cl/in.md out/o.md" '["out/o.md"]'
+te "python: a name bound twice stands for no argument" "python3 -c 'import sys; p=sys.argv[1]; p=sys.argv[2]; open(p,\"w\")' cl/in.md out/o.md" '[]'
+te "python: a written argument reaches a script in a heredoc" "$(printf "python3 - cl/a.md <<'X'\nimport sys\nopen(sys.argv[1],'w').write('1')\nX")" '["cl/a.md"]'
+te "python: the folder of an argument, joined" "python3 -c 'import os,sys; r=open(\"in/a.csv\").read(); open(os.path.join(sys.argv[1],\"o.csv\"),\"w\").write(r)' out/d" '["out/d/o.csv"]'
+# review of #1317: the file just read, written again through a path put together, passed
+te "python: written through Path(dir)/name, the read literal stays" "python3 -c 'from pathlib import Path; s=open(\"cl/a.md\").read(); q=Path(\"cl\")/\"a.md\"; q.write_text(s)'" '["a.md","cl/a.md"]'
+te "python: written through a glob, the read literal stays" "python3 -c 'import glob; s=open(\"cl/a.md\").read(); t=glob.glob(\"cl/*.md\")[0]; open(t,\"w\").write(s)'" '["cl/a.md"]'
+te "python: written through the environment, the read literal stays" "P=cl/a.md python3 -c 'import os; s=open(\"cl/a.md\").read(); open(os.environ[\"P\"],\"w\").write(s)'" '["cl/a.md"]'
+te "python: written through getattr, the read literal stays" "python3 -c 'f=open(\"cl/a.md\"); p=getattr(f,\"name\"); open(p,\"w\")'" '["cl/a.md"]'
+te "python: an argument written beside a path put together, the read literal stays" "python3 -c 'import sys,glob; s=open(\"cl/a.md\").read(); open(sys.argv[1],\"w\").write(s); open(glob.glob(\"cl/*\")[0],\"w\")' out/o.md" '["cl/a.md","out/o.md"]'
+te "python: argv set in the code, the read literal stays" "python3 -c 'import sys,glob; s=open(\"cl/a.md\").read(); sys.argv[1]=glob.glob(\"cl/*\")[0]; open(sys.argv[1],\"w\").write(s)' out/o.md" '["cl/a.md","out/o.md"]'
+# deep read of #1317: each of these really wrote into the read file and had lost it as a target
+NAME=python   # the word the cases carry, nothing is started
+RW='import sys; from pathlib import Path; s=open("cl/a.md").read(); open(sys.argv[1],"w").write(s);'
+for w in 'Path("cl").joinpath("a.md").unlink()' 'Path(sys.argv[1]).replace(Path("cl")/"a.md")' '(Path("cl")/"a.md").touch()' 'import zipfile; zipfile.ZipFile("z.zip").extractall("cl")' 'sys.argv.insert(1,"x")'; do
+  case "$(wt "python3 -c '$RW $w' out/o.md")" in *'"cl/a.md"'*'"out/o.md"'*) ok "python: beside an argument the read literal stays: $w" ;; *) bad "python: lost a target beside: $w" ;; esac
+done
+for w in '"$F"' "'cl/a.*'" '$(ls cl/a.md)' '~/cl/a.md'; do
+  case "$(wt "F=cl/a.md; $NAME -c '$RW' $w")" in *'"cl/a.md"'*) ok "python: an argument nobody can read whole, the literal stays: $w" ;; *) bad "python: lost the literal behind $w" ;; esac
+done
+te "python: a heredoc behind cd names no relative argument of the wrong folder" "$(printf "cd elsewhere && $NAME - cl/a.md <<'X'\nimport sys\nopen(sys.argv[1],'w')\nX")" '[]'
+T0=$(date +%s); wt "python3 -c 'p=sys.argv[1]
+$(printf 'p %.0s' $(seq 1 30000))
+open(p,\"w\")' out/o.md" >/dev/null; T1=$(date +%s); [ $((T1 - T0)) -lt 5 ] && ok "python: 60 kB of one repeated name are read in time" || bad "python: slow on a repeated name: $((T1 - T0)) s"
+# deep read of the third version: blanks, brackets and a long index took 29 s or threw, and a gate without an answer passes the call
+for w in blanks brackets index; do
+  T0=$(date +%s); got="$(node -e '
+    const {writeTargets}=require(process.argv[1]), n=120000;
+    const front={blanks:"a"+" ".repeat(n)+"b = sys.argv[1]\n",brackets:"a"+")".repeat(n)+"b = sys.argv[1]\n",index:"p=sys.argv["+" ".repeat(n)+"1]\n"+"p ".repeat(n/2)+"\n"}[process.argv[2]];
+    process.stdout.write(JSON.stringify(writeTargets("python3 -c \x27"+front+"open(\"cl/a.md\",\"w\")\x27 out/o.md")))' "$S" "$w" 2>&1)"; T1=$(date +%s)
+  case "$got" in *'"cl/a.md"'*) [ $((T1 - T0)) -lt 4 ] && ok "python: 120 kB of $w are read in time" || bad "python: slow on $w: $((T1 - T0)) s" ;; *) bad "python: no target behind 120 kB of $w: ${got:0:200}" ;; esac
+done
+te "python: a file only read is no new target beside mode=" "python3 -c 'import sys; s=open(\"cl/r.md\").read(); open(sys.argv[1],mode=\"w\").write(s)' out/o.md" '["out/o.md"]'
+te "python: the text mode wt" "python3 -c 'import sys; s=open(\"cl/r.md\").read(); open(sys.argv[1],\"wt\").write(s)' out/o.md" '["out/o.md"]'
+te "python: with open(name) as f" "$(printf "python3 -c 'import sys\np=sys.argv[1]\nwith open(p,\"w\") as f: f.write(\"x\")' cl/a.md")" '["cl/a.md"]'
+te "python: a loop that binds the name again" "python3 -c 'import sys; p=sys.argv[1]; [open(p,\"w\") for p in sys.argv[2:]]' cl/a.md out/b.md" '[]'
+te "python: a walrus that binds the name again" "python3 -c 'import sys; p=sys.argv[1]; print(p:=sys.argv[2]); open(p,\"w\")' cl/a.md out/b.md" '[]'
+te "python: arguments moved along name none" "python3 -c 'import sys; sys.argv.pop(1); open(sys.argv[1],\"w\")' cl/a.md out/b.md" '[]'
+te "python: a heredoc behind pushd names no relative argument" "$(printf "pushd other && $NAME - cl/a.md <<'X'\nimport sys\nopen(sys.argv[1],'w')\nX")" '[]'
 te "node: every literal stays a target" "node -e \"const p='out/a.js', q='in/a.js'; require('fs').writeFileSync(p, q)\"" '["in/a.js","out/a.js"]'
 # review of #1073: a clobber redirect writes; the Windows launcher and a versioned python are interpreters
 te "a clobber redirect >| names its target" 'echo 1 >| out/c.json' '["out/c.json"]'

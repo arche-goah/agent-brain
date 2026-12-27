@@ -91,6 +91,7 @@ known:     scripts/alpha_catch_up.py=6
 known:     scripts/open-end-check.py=3
 known:     scripts/feedback-change-check.py=1
 known:     scripts/own-writes.py=3
+known:     scripts/test-shell-segments.sh=1
 known:     scripts/own-writes-test.py=18
 known:     scripts/folder-hygiene.py=6
 known:     scripts/always-loaded.py=4
