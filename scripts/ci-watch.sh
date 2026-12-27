@@ -277,7 +277,7 @@ rl_wait() {
 # A transport failure is weather, not a verdict (2026-10-27: `pr 157` ended UNKNOWN on one
 # "TLS handshake timeout" while its CI kept running). ghq retries it a poll later, up to
 # CI_WATCH_NET_MAX in a row (default 5); the waited time extends the deadline like a block.
-NET_RE='TLS handshake timeout|i/o timeout|connection reset|connection refused|unexpected EOF|no such host|context deadline exceeded|HTTP 50[234]'
+NET_RE='TLS handshake timeout|i/o timeout|connection reset|connection refused|unexpected EOF|no such host|context deadline exceeded|error connecting to|dial tcp|operation timed out|HTTP 50[234]'
 NET_MAX=${CI_WATCH_NET_MAX:-5}
 net_fails=0
 ghq() {

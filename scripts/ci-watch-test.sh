@@ -70,6 +70,9 @@ case "${CI_WATCH_STUB:?}" in
   net_flip)   f="${CI_WATCH_STATE:?}"
               if [[ -f "$f" ]]; then echo '[{"bucket":"pass"}]'
               else touch "$f"; echo 'Post "https://api.github.com/graphql": net/http: TLS handshake timeout' >&2; exit 1; fi ;;
+  net_offline) f="${CI_WATCH_STATE:?}"
+              if [[ -f "$f" ]]; then echo '[{"bucket":"pass"}]'
+              else touch "$f"; echo 'error connecting to api.github.com' >&2; exit 1; fi ;;
   net_dead)   echo 'Post "https://api.github.com/graphql": net/http: TLS handshake timeout' >&2; exit 1 ;;
   # point 6: every gh call is counted, each answer takes real time, so a second watch can attach.
   pr_slow)    echo x >> "${CI_WATCH_STATE:?}.calls"; "$REAL_SLEEP" 1; echo '[{"bucket":"pass"}]' ;;
@@ -525,6 +528,7 @@ check "gh hard error = unknown"         gh_broken  2 pr 12
 grep -q "gh pr checks failed (rc=1): .*HTTP 500 boom" "$TMP/out" && echo "  OK   the hard-error verdict names the failed gh call" \
   || { echo "  FAIL the hard-error verdict does not name the failed gh call"; sed 's/^/       /' "$TMP/out"; fails=$((fails+1)); }
 check "one network timeout, then green = GREEN" net_flip 0 pr 12 30
+check "gh without a connection once, then green = GREEN" net_offline 0 pr 12 30
 check "network down on every poll = unknown(2)" net_dead 2 pr 12 30
 check "pr unparseable once, then green" pr_garbage_flip 0 pr 12
 check "pr unparseable three polls = unknown(2)" pr_garbage 2 pr 12 30
