@@ -657,6 +657,14 @@ function gate(input, script) {
         { stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).toString().replace(/\s+\d+\s+[+-]\d{4}\s*$/, '');
       const who = 'the commit author - set git config --local user.name/user.email to the account and its noreply address';
       scanAuthor(ident, who);
+      // The advice above is already followed when the address is a noreply one: then the login is missing in the list, and
+      // the message says that (2026-12-27: a collaborator's clone was right, its brain's list had no `accounts`).
+      const login = (/<(?:\d+\+)?([^@<>]+)@users\.noreply\.github\.com>/i.exec(ident) || [])[1];
+      if (login && ident.startsWith(login + ' <') && !accounts.some((x) => x.toLowerCase() === login.toLowerCase())) {
+        for (const [w, where] of found) {
+          if (where === who) found.set(w, `the commit author - the login "${login}" is missing under \`accounts\` in .claude/rules/leak-names.json, the list of public logins`);
+        }
+      }
     } catch (e) { /* no identity: git refuses the commit itself */ }
     // ...and an author the command names itself overrides the clone's: --author, -c user.name/user.email, a
     // GIT_AUTHOR_*/GIT_COMMITTER_* prefix or a PowerShell $env: assignment (review of #1051, Windows instance: each

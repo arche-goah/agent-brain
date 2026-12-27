@@ -85,7 +85,7 @@ const SCRATCHPAD_RE = /[\\/]claude(?:-\d+)?[\\/][^\\/]+[\\/][0-9a-f-]{36}[\\/]|[
 
 function isCliCall(args) {
   const first = (args || '').trim().split(/\s+/)[1] || '';
-  return /^(plugin|mcp|config|update|doctor|install|setup-token|migrate-installer|--version|-v|--help|-h)$/.test(first);
+  return /^(plugin|mcp|config|update|doctor|install|setup-token|migrate-installer|--ant-search-server|--version|-v|--help|-h)$/.test(first);
 }
 
 // Every other claude session on this machine, as {pid, cwd|null}.

@@ -27,6 +27,11 @@ case "$out" in *'!!'*) bad "machine-wide line carries !!: '$out'";; *) ok "no !!
 run "$EXE" "$EXE -p do-something"
 [ "$rc" = 1 ] && ok "a headless -p run counts as a session" || bad "headless: rc=$rc '$out'"
 
+# the search helper of a session is a child process of the same image (measured 2026-12-27, Windows)
+run "$EXE" "rg --ant-search-server"
+[ "$rc" = 0 ] && case "$out" in *'1 claude session'*) true;; *) false;; esac \
+  && ok "a session's own search helper is not a second session" || bad "search helper: rc=$rc '$out'"
+
 run "/usr/local/bin/claude" "claude mcp list"
 [ "$rc" = 0 ] && ok "unquoted paths: mcp call is not a session" || bad "unquoted: rc=$rc '$out'"
 

@@ -26,6 +26,8 @@
 # reported "2 claude sessions" while only one ran. A process whose first argument is a
 # CLI subcommand or an info flag is not counted; `-p`/`--print` stays counted — a
 # headless run works in the repo like any session.
+# The same holds for the search helper a session starts itself: claude.exe with the command line
+# `rg --ant-search-server`, its parent is the session (measured 2026-12-27, Windows).
 set -u
 R="${1:-$PWD}"
 R="$(cd "$R" 2>/dev/null && pwd)" || { echo "parallel-sessions: path unreadable: $1"; exit 2; }
@@ -35,7 +37,7 @@ is_cli_call() {
   local args
   args=$(printf '%s' "$1" | tr -d '\r' | sed -E 's/^("[^"]*"|[^ ]+) *//')
   case "${args%% *}" in
-    plugin|mcp|config|update|doctor|install|setup-token|migrate-installer|--version|-v|--help|-h) return 0 ;;
+    plugin|mcp|config|update|doctor|install|setup-token|migrate-installer|--ant-search-server|--version|-v|--help|-h) return 0 ;;
   esac
   return 1
 }
