@@ -121,6 +121,8 @@ case "$scope_rc" in
   0) [ -n "$pl_json" ] && [ -z "$scope_note" ] && { p1=1; scope_note="core plugin listed but enabled in no scope"; };;
   1) p1=1; scope_note="$scope_note — same plugin enabled in TWO scopes; keep exactly ONE (either scope is fine, see ONBOARDING.md step 2)";;
   2) scope_note="scope UNCHECKED ($scope_note)";;
+  # any other code = the checker never ran (no working Python: 49 from the Store stub, 127); presence alone went green here
+  *) p1=1; scope_note="scope UNCHECKED (plugin-scope-check.py ended with exit $scope_rc, is there a working Python?)";;
 esac
 check 2 "Plugins" $p1 "core channel=$([ $present -eq 0 ] && echo present || echo MISSING)${scope_note:+ $scope_note} (brain-core or brain-core-next; suites are opt-in — default is core only)"
 

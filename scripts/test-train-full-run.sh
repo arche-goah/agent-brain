@@ -20,8 +20,9 @@ if [ "$n" -gt 0 ]; then echo $((n-1)) > "$A/down"; echo "HTTP 502" >&2; exit 1; 
 case "$*" in
   *commits/train/next*) cat "$A/head";;
   *"--event push"*) cat "$A/push";;
-  *"--event workflow_dispatch"*"--commit"*) cat "$A/full";;
-  *"--event workflow_dispatch"*) cat "$A/full" "$A/other" 2>/dev/null; exit 0;;
+  *"--event workflow_dispatch"*)   # as many rows as the real gh lists: 20, or what -L says
+    max=20; q="$*"; case "$q" in *"-L "*) max="${q#*-L }"; max="${max%% *}";; esac
+    case "$*" in *"--commit"*) cat "$A/full";; *) cat "$A/full" "$A/other" 2>/dev/null;; esac | head -n "$max"; exit 0;;
   *"/jobs?per_page"*) k="${2%/jobs*}"; cat "$A/jobs-${k##*/}" 2>/dev/null || cat "$A/jobs";;
   *annotations*) k="${2%/annotations}"; cat "$A/why-${k##*/}" 2>/dev/null; exit 0;;
   *actions/runs/*) cat "$A/runhead";;
@@ -70,6 +71,8 @@ reset; printf '8 2 completed failure\n7 1 completed failure\n' > full; run "star
 reset; echo 2 > down; run "retry: two failed answers are asked again" "rerun 7" 0 retry 7
 reset; echo 99 > down; run "retry: no answer three times ends red" "" 1 retry 7
 reset; echo "9 1 in_progress " > other; run "start: a full run of an older head goes on" "" 0 start
+reset; { for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do echo "1$i 1 completed success"; done; echo "9 2 in_progress "; } > other; run "start: a run under way behind 20 newer ones" "" 0 start
+reset; echo "failure reached its time limit" > why-11; run "retry: a shard cancelled for another reason than a runner is red for real" "" 0 retry 7
 reset; echo "9 1 completed failure" > other; run "start control: a finished run of an older head says nothing" new 0 start
 reset; echo "9 1 queued " > other; run "retry: a full run of another head goes on" "" 0 retry 7
 reset; echo "7 1 in_progress " > full; run "retry: its own run, still listed as running, is no other run" "rerun 7" 0 retry 7
@@ -89,5 +92,10 @@ reset; run "no command: usage" "" 2 nothing
 W="$D/../.github/workflows/train-full-run.yml"
 if [ -f "$W" ]; then
   grep -q 'train-full-run.sh start' "$W" && grep -q 'train-full-run.sh retry "\$RUN"' "$W" && ok "the workflow runs this script" || bad "the workflow does not run this script"
+  [ "$(grep -c '^    concurrency:$' "$W")" = 2 ] && [ "$(grep -c '^      group: train-full-run$' "$W")" = 2 ] && [ "$(grep -c '^      queue: max$' "$W")" = 2 ] && ok "start and retry wait for each other, none is thrown out" || bad "start and retry can run at the same time"
+  for w in "$W" "${W%/*}/ci.yml"; do
+    jobs=$(grep -c '^    runs-on:' "$w"); limits=$(grep -c '^    timeout-minutes: [0-9]' "$w")
+    [ "$jobs" -gt 0 ] && [ "$jobs" = "$limits" ] && ok "every job of ${w##*/} has a time limit" || bad "${w##*/}: $jobs jobs, $limits with a time limit"
+  done
 fi
 fixture_end

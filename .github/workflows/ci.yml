@@ -42,6 +42,8 @@ concurrency:
   group: ci-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-full' || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+# Every job has a limit; without one GitHub lets a hanging job run 6 hours, and the full run holds its branch that long. Longest seen
+# in 36 runs up to 2026-12-26: a Windows shard 35 min, every other job at most 3. At the limit GitHub cancels the job, and a cancelled job is never green.
 jobs:
   # The big runs (portability on three OS, python-floor) run ONCE per content (operator 2026-11-02: "the big
   # runs only once"). A push to main or a tag on the merge commit of a train whose tree equals the train head
@@ -59,6 +61,7 @@ jobs:
   # this repo's train/next, and only someone with write access can start one.
   proven:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read   # gh run list: the parent's full run on train/next
@@ -163,6 +166,7 @@ jobs:
 
   leaks:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     # The watch list arrives as a secret (never in the repo); LEAK_NAMES_REQUIRED makes a
     # missing secret red instead of a silent pass. Findings are printed redacted.
     env:
@@ -195,6 +199,7 @@ jobs:
 
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -352,6 +357,7 @@ jobs:
     needs: proven
     if: needs.proven.outputs.same != 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -381,6 +387,7 @@ jobs:
   # findings are text-level, not OS-level.
   shellcheck:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: shellcheck (severity error) over helpers/ and scripts/
@@ -395,6 +402,7 @@ jobs:
   dependency-review:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
@@ -409,6 +417,7 @@ jobs:
   release-tag:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -444,6 +453,7 @@ jobs:
       # still requires the macOS and Windows checks. The list comes from job `proven` (step plan).
       matrix: ${{ fromJSON(needs.proven.outputs.shards) }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -537,6 +547,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.proven.outputs.oses || '["ubuntu-latest","macos-latest","windows-latest"]') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: every suite shard ran green, or the release commit sits on a proven train/next head
         env:
@@ -551,6 +562,7 @@ jobs:
 
   contract:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
