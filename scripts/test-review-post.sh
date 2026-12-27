@@ -65,6 +65,16 @@ refuses "a release review without member lines" "needs one --member" -- --kind r
 refuses "a verdict without a full head" "no full head sha" -- "${C[@]}" --head abc1234
 refuses "a --head that is no sha" "is no sha" -- "${C[@]}" --head HEAD
 refuses "a post without an instance key" "no instance key" SHARED_MEMORY_SELF= -- "${C[@]}"
+DP=(--kind deep --verdict approve --model claude-opus-5-5 --fit "$FIT" --design "$DESIGN" --cost "$COST" --gaps "$GAPS" --details-file "$DET")
+out=$(w REVIEW_POST_AUTHOR_KEY=$OWN -- "${DP[@]}")
+[ "$(cat "$T/rc")" = 0 ] && case "$(printf '%s' "$out" | node "$(native "$RB")" parse)" in *'"kind":"deep"'*) true;; *) false;; esac \
+  && ok "the deep read of the poster's own PR is written and reads back" || bad "own deep read: ${out:0:300}"
+refuses "a deep read of another side's PR" "the building side's" -- "${DP[@]}"
+mkdir -p "$T/reg"; OWN2="$(node -e 'console.log(require(process.argv[1]).keyFor("mac"))' "$(native "$ROOT/helpers/instance-key-gate.cjs")")"
+printf '{"people": {"a": {"github": "a-gh", "devices": {"win": {"os": "windows"}, "mac": {"os": "macos"}}}}}\n' > "$T/reg/parties.json"
+w SHARED_MEMORY_REPO="$(native "$T/reg")" REVIEW_POST_AUTHOR_KEY=$OWN2 -- "${DP[@]}" > "$T/two.txt"
+[ "$(cat "$T/rc")" = 0 ] && ok "a deep read from the second device of the same party is written" || bad "second device: $(head -c 300 "$T/two.txt")"
+refuses "a deep read without its content lines" "--gaps is missing" REVIEW_POST_AUTHOR_KEY=$OWN -- "${DP[@]}" --gaps ""
 refuses "a content review of the poster's own PR" "your own instance key" REVIEW_POST_AUTHOR_KEY=$OWN -- "${C[@]}"
 refuses "an OS-only post on another instance's PR" "--kind content+os" -- --kind os --os Windows --verdict approve --model claude-opus-5-5 --details-file "$DET"
 refuses "an OS kind without --os" "needs --os" -- --kind content+os --verdict approve --model claude-opus-5-5 --fit "$FIT" --design "$DESIGN" --cost "$COST" --gaps "$GAPS" --details-file "$DET"
