@@ -84,8 +84,9 @@ const OWNER_FILE = 'claude-op-owner';
 const SCRATCHPAD_RE = /[\\/]claude(?:-\d+)?[\\/][^\\/]+[\\/][0-9a-f-]{36}[\\/]|[\\/]claude(?:-\d+)?[\\/]s[\\/]\d+[\\/]scratchpad[\\/]/;
 
 function isCliCall(args) {
-  const first = (args || '').trim().split(/\s+/)[1] || '';
-  return /^(plugin|mcp|config|update|doctor|install|setup-token|migrate-installer|--version|-v|--help|-h)$/.test(first);
+  // the program first, quoted when its path has a space - as parallel-sessions.sh reads it (held equal by test-parallel-sessions.sh)
+  const first = (args || '').trim().replace(/^("[^"]*"|\S+)\s*/, '').split(/\s+/)[0];
+  return /^(plugin|mcp|config|update|doctor|install|setup-token|migrate-installer|--ant-search-server|--version|-v|--help|-h)$/.test(first);
 }
 
 // Every other claude session on this machine, as {pid, cwd|null}.
@@ -507,3 +508,5 @@ process.stdin.on('end', () => {
   }
   process.exit(0);
 });
+
+module.exports = { isCliCall }; // for test-parallel-sessions.sh

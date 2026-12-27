@@ -95,6 +95,15 @@ expect "  ... its message still blocks with the bare name"     block "$T/acctclo
 expect "a post naming the listed account passes"              allow "$T" 'gh pr comment 1 -R o/pub --body "thanks @Zorbalina-lights"'
 git -C "$T/acctclone" config user.name "Zorbalina-other"; git -C "$T/acctclone" config user.email "124+Zorbalina-other@users.noreply.github.com"
 expect "a login that is not listed still blocks (control)"    block "$T/acctclone" 'git commit -m "clean message"'
+said() { CMD='git commit -m "clean message"' CWD="$(native "$1")" node -e 'process.stdout.write(JSON.stringify({tool_name: "Bash", cwd: process.env.CWD, tool_input: {command: process.env.CMD}}))' | CLAUDE_PROJECT_DIR="$NT/brain" node "$GATE" 2>&1; }
+case "$(said "$T/acctclone")" in *'"Zorbalina-other" is missing under `accounts`'*) ok "  ... and the message names the missing entry" ;; *) bad "the missing accounts entry is not named" ;; esac
+case "$(said "$T/namedclone")" in *'missing under `accounts`'*) bad "a person's name is offered as an account" ;; *"set git config"*) ok "a named author without a login gets the old advice (control)" ;; *) bad "named author: no advice" ;; esac
+# a person's name typed into both fields is no login, and a login that IS a watched word is not freed by the list
+who() { git -C "$T/acctclone" config user.name "$1"; git -C "$T/acctclone" config user.email "$2@users.noreply.github.com"; said "$T/acctclone"; }
+case "$(who "Zorbalina Example" "Zorbalina Example")" in *'`accounts`'*) bad "a full name in both fields is offered as an account" ;; *"set git config"*) ok "a full name in both fields gets the old advice" ;; *) bad "full name: no advice" ;; esac
+for l in Zorbalina zorba-rig; do
+  case "$(who "$l" "9+$l")" in *'missing under `accounts`'*) bad "the watched word $l is offered as an account" ;; *'`accounts` does not free it'*) ok "a login that is the watched word $l: the message says the list does not free it" ;; *) bad "$l: no advice" ;; esac
+done
 # Review of #1051 (Windows instance, non-blocking, follow-up): an author named IN the command - --author, -c user.name /
 # user.email, GIT_AUTHOR_*/GIT_COMMITTER_* as a prefix (bash) or $env: (PowerShell) - is the commit's author too; the
 # guard read only the clone's configuration (git var).
