@@ -305,6 +305,47 @@ function substitutionSpans(cmd, ps, comments) {
   }
   return out;
 }
+/** The PowerShell command without its comments, a blank for a block comment: what stands in one never runs, sets nothing and
+ *  names nothing. A `#` or `<#` in a quoted text, a here-string or a word is none. With `--%` or a typographic quote this reader is not
+ *  sure, and the command comes back as it stands. Behind a quote or a comment that never closes nothing is taken out (a parse
+ *  error, nothing runs). */
+function withoutCommentsPs(cmd) {
+  if (!cmd.includes('#') || /--%|[\u2018-\u201f]/.test(cmd)) return cmd;
+  let out = '';
+  const outer = [];      // the round brackets open in the text around each `$(` that stands in double quotes
+  let q = ''; let depth = 0;
+  let start = true;      // a comment opens where a word may start
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i];
+    if (q === "'") { if (c === "'") q = ''; out += c; continue; }
+    if (c === '`') { out += cmd.slice(i, i + 2); i++; start = false; continue; }
+    if (q) {
+      if (c === '$' && cmd[i + 1] === '(') { outer.push(depth); q = ''; depth = 0; out += '$('; i++; start = true; continue; }
+      if (c === '"') q = '';
+      out += c;
+      continue;
+    }
+    const here = c === '@' && /^@(['"])[ \t]*\r?\n/.exec(cmd.slice(i, i + 200));
+    const end = here ? cmd.indexOf(`\n${here[1]}@`, i + here[0].length - 1) : -1;
+    if (end >= 0) {   // one that never closes is read as a plain quote
+      out += cmd.slice(i, end + 3); i = end + 2; start = false;
+      continue;
+    }
+    if (start && blockComment(cmd, i)) { out += ' '; i = blockComment(cmd, i) - 1; continue; }
+    if (start && cmd.startsWith('<#', i)) return out + cmd.slice(i);
+    if (start && c === '#') {
+      i = (cmd.indexOf('\n', i) + 1 || cmd.length + 1) - 2;
+      continue;
+    }
+    if (c === "'" || c === '"') q = c;
+    else if (c === '(') depth++;
+    else if (c === ')' && depth) depth--;
+    else if (c === ')' && outer.length) { q = '"'; depth = outer.pop(); }
+    start = /[\s;&|(){},]/.test(c);
+    out += c;
+  }
+  return out;
+}
 /** The Bash command without its heredocs that have a quoted end word: body, end line and opener are gone, for nothing runs in
  *  them - unless a program reads them as a script, that is the caller's question. An opener counts only where the shell takes
  *  it for one, not in a quoted text, a comment or the body of another heredoc (review of #1304: `echo "<<'EOF'"` hid the push
@@ -581,4 +622,4 @@ function answerHalves(text) {
   return [...String(text || '').matchAll(ANSWER_PAIR)].map((m) => m[1]).join('\n');
 }
 
-module.exports = { ghOrder, isGh, shellSegments, redirectReadings, publishedText, ranTexts, substitutions, substitutionSpans, withoutQuotedHeredocs, invocations, withoutPublished, unquote, expandVars, nativePath, answerHalves, scriptBodies, GH_WRITES, ghWrites };
+module.exports = { ghOrder, isGh, shellSegments, redirectReadings, publishedText, ranTexts, substitutions, substitutionSpans, withoutQuotedHeredocs, withoutCommentsPs, invocations, withoutPublished, unquote, expandVars, nativePath, answerHalves, scriptBodies, GH_WRITES, ghWrites };

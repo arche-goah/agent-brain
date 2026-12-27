@@ -417,12 +417,14 @@ for w in "cd \"\$(git rev-parse --show-toplevel)\" && git push origin HEAD:main"
   "D=\$(pwd); git -C \"\$D\" push origin HEAD:main" "git -C \"\$(pwd)\" push https://github.com/example-org/core.git HEAD:main" "cd \"\$(dirname x)\" && o=\$(git push origin HEAD:main)"; do
   inrepo "a folder from a substitution: $w" "$w" block
 done
-for w in "cd \"\$(git -C $RN rev-parse --show-toplevel)\" && git push origin HEAD:main" "cd \"\$(git -C $RN rev-parse --show-toplevel 2> /dev/null)\" && o=\$(git push origin HEAD:main)" "W=\$(cd $RN && pwd); git -C \$W push origin HEAD:main"; do
+for w in "cd \"\$(git -C $RN rev-parse --show-toplevel)\" && git push origin HEAD:main" "cd \"\$(git -C $RN rev-parse --show-toplevel 2> /dev/null)\" && o=\$(git push origin HEAD:main)" "W=\$(cd $RN && pwd); git -C \$W push origin HEAD:main" \
+  "cd \"\$(git -C $(dirname "$RN") rev-parse --show-toplevel)/$(basename "$RN")\" && git push origin HEAD:main" "R=\$(git -C $(dirname "$RN") rev-parse --show-toplevel); git -C \"\$R/$(basename "$RN")\" push origin HEAD:main"; do
   mprobe "a substitution that names a core checkout: $w" "$w" block
 done
 for w in "cd \"\$(dirname $OPN/x)\" && git push origin HEAD:main" "cd \"\$(dirname $OPN/x)\" && o=\$(git push origin HEAD:main)" "W=\$(echo $OPN*); git -C \$W push origin HEAD:main" "cd \"\$(git -C $OPN rev-parse --show-toplevel)\" && git push origin HEAD:main" "S=\$(echo $OPN*); cd \$S && cd sub && git push origin HEAD:main"; do
   inrepo "control: a substitution that names another folder: $w" "$w" allow
 done
+for w in "T=\$(mktemp -qd); git -C \"\$T\" push origin HEAD:main" "cd \"\$(mktemp -qd)\" && git init -q && git push origin HEAD:main"; do inrepo "control: a new folder is no core checkout: $w" "$w" allow; done
 inrepo "control: ... a member's push" "cd \"\$(git rev-parse --show-toplevel)\" && git push origin HEAD:fix/m" allow
 inrepo "control: ... behind another repo" "cd $OPN && cd \"\$(git rev-parse --show-toplevel)\" && git push origin HEAD:main" allow
 mprobe "control: ... in a session outside the core" "cd \"\$(dirname $OPN/x)\" && git push origin HEAD:main" allow
@@ -435,7 +437,9 @@ it's how:
 $P origin HEAD:main
 EOF" "git commit -F - <<\"END\" && ls
 $P origin HEAD:main
-END" "cat <<-'EOF'
+END" "sleep 1; cat > n.md <<'EOF'
+$P origin HEAD:main
+EOF" "cat <<-'EOF'
 	$P origin HEAD:main
 	EOF"; do mprobe "control: a text nothing runs: $w" "$w" allow; done
 for w in "bash <<'EOF'
@@ -462,6 +466,12 @@ EOF" "cat <<E
 <<'EOF'
 E
 o=\$($P origin HEAD:main)
+EOF" "git -c alias.r='!bash' r <<'EOF'
+$P origin HEAD:main
+EOF" "gh codespace ssh <<'EOF'
+$P origin HEAD:main
+EOF" "cat > .git/hooks/post-commit <<'EOF'
+$P origin HEAD:main
 EOF" "cat <<<'EOF'
 o=\$($P origin HEAD:main)
 EOF"; do mprobe "a push behind or in a heredoc that runs: $w" "$w" block; done

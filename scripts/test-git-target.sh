@@ -95,6 +95,8 @@ known 'git -C "$(pwd)" status' "/cwd"
 known 'cd "$(pwd)" && cd /work/b && git status' "undefined"
 known 'cd "$(git -C / rev-parse --show-toplevel)" && git status' "/"
 known 'cd "$(echo /not-there-x*)" && cd sub && git status' "undefined"
+known 'cd "$(mktemp -qd)" && git status' "undefined"
+known 'T=$(mktemp -qd); git -C "$T" status' "undefined"
 known 'git -C $NOT_SET_HERE status' "undefined"
 # Control: the old regex reader (watch-gate, content-review-gate, public-text-guard before 2026-11-23)
 old=$(node -e 'const m=/\bgit\s+-C\s+("[^"]+"|'"'"'[^'"'"']+'"'"'|\S+)/.exec(process.argv[1]);process.stdout.write(m?m[1]:"")' 'git commit -m "ledger: git -C reader in train" -- docs/x.md')

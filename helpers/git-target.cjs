@@ -111,12 +111,15 @@ const SUBST = /\$\(|`/;
 const NAMED = /(?:^|[\s("'`=])((?:~|[A-Za-z]:)?[\\/][^\s"'`()]*)/;
 function knownDir(base, d, vars) {
   const s = expand(d, vars); const sub = SUBST.test(s);
+  if (sub && /\bmktemp\b/.test(s)) return null;   // a new folder is none the reader knows
   const m = sub ? NAMED.exec(s.replace(/\d*>+\s*[^\s)]+/g, '')) : [s, s];
-  if (!m) return base;
+  const tail = sub ? (/[)`]"?[\\/]+([^()`]*)$/.exec(s) || [])[1] : '';   // `$(git rev-parse --show-toplevel)/core`
+  const inside = (p) => { const t = p && tail && path.join(p, tail); return t && fs.existsSync(t) ? t : p; };
+  if (!m) return inside(base);
   if (base === null && !path.isAbsolute(nativePath(m[1])) && !m[1].startsWith('~')) return null;
   const p = abs(base || '.', m[1], vars);
   if (!sub) return p;
-  try { return fs.statSync(p).isDirectory() ? p : path.dirname(p); } catch (e) { return null; }   // CHECK-OK: not there = unknown, as before
+  try { return fs.statSync(p).isDirectory() ? inside(p) : path.dirname(p); } catch (e) { return null; }   // CHECK-OK: not there = unknown, as before
 }
 const isGit = (w) => String(w).replace(/\\/g, '/').replace(/^.*\//, '').replace(/\.exe$/i, '') === 'git';
 

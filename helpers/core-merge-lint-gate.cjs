@@ -125,10 +125,11 @@ function textReadings(text, ps) {
 
 /** Does no program of this Bash command, nor of a substitution in it, run a text it is handed? Then a heredoc with a quoted end
  *  word is only written or sent. Any other program (`bash`, `ssh`, a script just written) may run it, and its body stays judged. */
-const RUNS_NO_TEXT = /^(?:cat|tee|cd|echo|printf|git|gh|ls|mkdir|rm|head|tail|wc|grep)$/;
+const RUNS_NO_TEXT = /^(?:cat|tee|cd|echo|printf|git|gh|ls|mkdir|rm|head|tail|wc|grep|sleep|true)$/;
+const RUNS_IT_AFTER_ALL = /\balias\.|\bhooks[\\/]|\bgh(?:\.exe)?\s+(?:codespace|cs)\b/i;
 function runsNoText(cmd) {
   const { shellSegments, substitutionSpans } = require('./published-text.cjs');
-  const segs = shellSegments(cmd);
+  const segs = RUNS_IT_AFTER_ALL.test(cmd) ? null : shellSegments(cmd);
   return Boolean(segs) && segs.every((s) => RUNS_NO_TEXT.test(s.find((w) => !/^\w+=/.test(w)) || 'cd'))
     && substitutionSpans(cmd).every(([a, b]) => runsNoText(cmd.slice(a, b)));
 }

@@ -86,8 +86,8 @@ const merge = {
       return { names: t.map((x) => `${String(x.repo).toLowerCase()}#${x.nr}`), all: (t.blind || []).length > 0 };
     };
     const said = ask(job.cmd);
-    // a merge that only stands in PowerShell's block comment never runs: holding it is no floor (`free` cannot say so, it lets no `$` go)
-    const bare = job.ps && !said.wrong ? job.cmd.replace(/<#[^]*?#>/g, ' ') : job.cmd;
+    // a merge that only stands in a PowerShell comment never runs: holding it is no floor (`free` cannot say so, it lets no `$` go)
+    const bare = job.ps && !said.wrong && job.cmd.includes('#') ? require('../helpers/published-text.cjs').withoutCommentsPs(job.cmd) : job.cmd;
     if (bare === job.cmd) return said;
     const runs = ask(bare);
     return runs.wrong ? runs : { names: said.names.filter((x) => runs.names.includes(x)), all: said.all && runs.all };
