@@ -3,7 +3,7 @@
  * The ONE reader of the review block - the machine-readable line scripts/review-post.py writes into every review
  * comment, read by content-review-gate.cjs, os-review.cjs and merge-request-gate.cjs:
  *
- *     <!-- review: kind=<content|os|content+os|release> verdict=<approve|changes-requested> head=<40 hex>
+ *     <!-- review: kind=<content|os|content+os|release|deep> verdict=<approve|changes-requested> head=<40 hex>
  *                  model=<id> os=<macOS|Windows|Linux|-> findings=<n blocking open> members=<n:a,n:c,...|-> -->
  *
  * (one line). WHY (operator order 2026-12-11, translated: "the form of a review must not block all the time; often a
@@ -21,6 +21,8 @@
  * trusted(text, ctx) / trustedIn(comment, pr): the block only when its key differs from the PR author's key (both
  * known), its head IS the PR's current head (40 hex, compared whole), AND the comment's GitHub login owns that key in
  * the parties registry (see registry() below). Anything else is read by the old prose path.
+ * deepIn(comment, pr): a `deep` block - the building side's own deep read of a high-risk PR, by a fresh agent. The one kind
+ * the author's key may post; it counts for merge-request-gate.cjs `deepOpen` alone, never as another side's review.
  * cutoff() / proseCounts(comment): `review_block_from` in pr-risk.json (null = both paths open). From that date on a
  * prose review only HOLDS (a negative verdict, a finding) and no longer counts as an OK; readers apply it.
  *
@@ -32,9 +34,11 @@
 const fs = require('fs');
 const path = require('path');
 
-const KINDS = ['content', 'os', 'content+os', 'release'];
+const KINDS = ['content', 'os', 'content+os', 'release', 'deep'];
 /** The kinds that are a content review (the four lines checked by the writer). */
 const CONTENT_KINDS = ['content', 'content+os', 'release'];
+/** The kinds whose four content lines the writer asks for. */
+const LABEL_KINDS = [...CONTENT_KINDS, 'deep'];
 const OSES = ['macOS', 'Windows', 'Linux'];
 const FIELDS = ['kind', 'verdict', 'head', 'model', 'os', 'findings', 'members'];
 const BLOCK_RX = /<!--\s*review:([^>]*?)-->/gi;
@@ -194,6 +198,24 @@ const ctxOf = (c, pr) => ({ author: authorKey(pr && pr.body), authorLogin: pr &&
 /** trusted() for a comment object of a PR object. */
 const trustedIn = (c, pr) => trusted(String((c && c.body) || ''), ctxOf(c, pr));
 
+/** Do two instance keys belong to one party? The same key, or two devices under one login of the registry: a brain moves its
+ * work between its machines (Windows review of #1328). */
+function sameParty(a, b) {
+  const [x, y] = [a, b].map((k) => String(k || '').toLowerCase());
+  return !!x && (x === y || Object.values(registry() || {}).some((keys) => keys.has(x) && keys.has(y)));
+}
+
+/** The deep read of comment `c` when the building side posted it: a `deep` block by a device of the PR author's party (of the
+ * PR's login when the body carries no key), from the login that owns the key. Its head is the caller's to compare. */
+function deepIn(c, pr) {
+  const b = parse(c && c.body), ctx = ctxOf(c, pr);
+  const login = String(ctx.login || '').toLowerCase();
+  const own = login === String(ctx.authorLogin || '').toLowerCase();
+  if (!b || b.kind !== 'deep' || !login || !(ctx.author ? sameParty(b.key, ctx.author) : own)) return null;
+  const reg = registry();
+  return (reg ? reg[login] && reg[login].has(b.key) : own) ? b : null;
+}
+
 const DATE_RX = /^\d{4}-\d{2}-\d{2}$/;
 /** The cutoff date, or null. pr-risk.json `review_block_from`; REVIEW_BLOCK_FROM (fixture seam) can only set an
  * EARLIER date, never lift one. */
@@ -238,15 +260,16 @@ if (require.main === module) {
   process.stdin.on('data', (c) => { data += c; });
   process.stdin.on('end', () => {
     if (cmd === 'parse') { process.stdout.write(JSON.stringify(parse(data)) + '\n'); return; }
+    if (cmd === 'same-party') { process.stdout.write(JSON.stringify(sameParty(kind, process.argv[4])) + '\n'); return; }
     if (cmd === 'labels' && KINDS.includes(kind)) {
-      const need = CONTENT_KINDS.includes(kind) ? require('./content-review-gate.cjs').missing(data) : [];
+      const need = LABEL_KINDS.includes(kind) ? require('./content-review-gate.cjs').missing(data) : [];
       process.stdout.write(JSON.stringify(need) + '\n');
       return;
     }
-    process.stderr.write('usage: review-block.cjs parse | labels <content|os|content+os|release>   (text on stdin)\n');
+    process.stderr.write('usage: review-block.cjs parse | same-party <key> <key> | labels <content|os|content+os|release|deep>   (text on stdin)\n');
     process.exitCode = 2;
   });
   process.stdin.resume();
 }
 
-module.exports = { parse, trusted, trustedIn, ctxOf, authorKey, cutoff, proseCounts, asProse, memberVerdicts, KINDS, CONTENT_KINDS, OSES };
+module.exports = { parse, trusted, trustedIn, deepIn, sameParty, ctxOf, authorKey, cutoff, proseCounts, asProse, memberVerdicts, KINDS, CONTENT_KINDS, LABEL_KINDS, OSES };

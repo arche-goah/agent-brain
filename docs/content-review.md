@@ -100,7 +100,7 @@ finding count, "our two findings" read as open, a Cost line under 25 characters)
 (#970, #979). So the form is checked once, when the review is WRITTEN:
 
 ```
-python3 scripts/review-post.py <owner/repo> <pr> --head <the head sha you read> --kind content|os|content+os|release \
+python3 scripts/review-post.py <owner/repo> <pr> --head <the head sha you read> --kind content|os|content+os|release|deep \
   --verdict approve|changes-requested --model <the model it ran on> --details-file <what you read and ran> \
   [--os macOS|Windows|Linux] [--fit … --design … --cost … --gaps …] \
   [--finding <builder> blocking|non-blocking <what>]… [--member <n> approve|changes-requested <reason>]…
@@ -147,6 +147,14 @@ its prose still HOLDS (a negative verdict, a finding), it no longer passes.
 
 ## Merge trains — one review at the train head
 
+**In a suite, by risk** (operator 2026-12-27, translated: "no unnecessary extra rounds, ever" - "the only exception are risky
+features, as in the core: they get one extra review"). Low and medium: one side builds, the other reviews, then in. The
+builder's test IS the check of its system: `scripts/pr-form.cjs body --ran "<what ran, its result>"` writes it as the line
+the merge gate counts, so nobody asks for it after the review; after a new head `scripts/review-post.py --kind os`. High:
+after the other side's review and its fixes, a fresh agent of the building side reads the change in depth and posts it with
+`--kind deep`; `helpers/merge-request-gate.cjs` holds the merge until it stands at the head. Text, data and release-only
+changes owe none.
+
 **The release path `train/next` (operator, translated - 2026-12-08: "a review of the whole train by the second side"; 2026-12-10:
 "no loose features, the review traceable").** A PR into `train/next` goes in by its risk. The gates let every one through on its automatic
 PR CI — no local lint (a member owes no stamp), no content review of its own, no merge lint (the merged tree is the head the PR CI judged), no hand OS check at its head (`merge-request-gate.cjs`).
@@ -157,8 +165,8 @@ rules point here:
 - **`Risk: high`:** the other side's content review comes FIRST, at the member's head, and its findings are fixed; then
   the builder's side has a fresh agent read it in depth, in this order and never the other way round (operator
   2026-12-13, 2026-12-15: "only high risk in the core needs a renewed review, also by the builder"). Then in. The deep read leaves a trace: a
-  plain comment on the PR that names the head sha, the model and what it found (`scripts/review-post.py` refuses a
-  content review of one's own PR, and this comment does not count as one). The risk is the higher of the `Risk:` line and
+  comment on the PR written with `scripts/review-post.py --kind deep` (head sha, model, what it found; it never counts as the
+  other side's content review). The risk is the higher of the `Risk:` line and
   the files' floor (`pr-risk.json`); `scripts/release-scope.py queue` prints no merge command for a high one.
 - No merge over an open finding, at any risk.
 

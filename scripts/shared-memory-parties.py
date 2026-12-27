@@ -314,7 +314,7 @@ def log_ids_in(text: str, area: str) -> list[str]:
 def addressees(title: str) -> str | None:
     """`AN x + y: title` -> `x + y`; None when the heading names nobody. The colon of an
     audience category (`AN os:windows: title`) is not the end of the addressees."""
-    safe = re.sub(r"\b(os|person):(?=[\w-])", "\\1\x00", title or "")
+    safe = re.sub(r"\b(os|person|group):(?=[\w-])", "\\1\x00", title or "")
     # A reason in parentheses ("(one-machine: why)") carries a colon of its own and is no addressee
     # (measured 2026-10-19: the heading was cut inside it and "<device> (one-machine" was read).
     safe = re.sub(r"\s*\([^()]*\)", "", safe)

@@ -316,6 +316,8 @@ with tempfile.TemporaryDirectory() as td:
         ("a dead .ps1", "tool `ex_state`", "`scripts/gone.ps1`", "scripts/gone.ps1"),
         ("a path longer than a file name can be", "tool `ex_state`", "`" + "a" * 300 + ".md`", "does not resolve"),
     ]
+    f = cx(ci_repo("cx-prefix", doc=GOOD.replace("tool `ex_state`", "a branch `feat/` or `wip/`, tool `ex_state`")))
+    ok(not f, f"a branch prefix in backticks is no dead folder ({f})")
     fenced = GOOD.replace("| When | Read |", "```\n| When | Read |").replace("\n## Ways that work", "```\n\n## Ways that work")
     f = cx(ci_repo("cx-fence", doc=fenced))
     ok([m for _, m in f] == ["references/context-index.md: no `## Mandatory reading` table"], f"a table that only stands in a code fence: WARN ({f})")

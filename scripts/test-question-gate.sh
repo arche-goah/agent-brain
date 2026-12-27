@@ -441,19 +441,22 @@ idq="$(cli "$R" list | sed -n 's/^- \[open\] [0-9-]* \([0-9a-f]\{8\}\) Release n
 case "$(cli "$R" resolve "$idq=deferred:later, not now")" in *'-> deferred'*) ok "an added question can be deferred with the operator's words";; *) bad "an added question could not be deferred";; esac
 # An autonomous run may not ask: a ledger question quoted word for word in its closing message holds no turn end and stays
 # open (2026-12-27). Unquoted, half quoted, or outside an autonomous run it holds as before.
-autoq() { # $1 name, $2 the operator's newest prompt, $3 closing message, $4 want
-  local r="$T/autoq-$1" id="bbbbbbbb-1111-2222-3333-44444444444$1" t; fresh "$r"; t="$T/cfgq/projects/p/$id.jsonl"
+autoq() { # $1 name, $2 the operator's newest prompt, $3 closing message, $4 want, $6 the question
+  local ask="${6:-Release 2.1.8 as a beta?}" r="$T/autoq-$1" id="bbbbbbbb-1111-2222-3333-44444444444$1" t; fresh "$r"; t="$T/cfgq/projects/p/$id.jsonl"
   user "work autonomously" > "$t"
-  CLAUDE_CONFIG_DIR="$(native "$T/cfgq")" CLAUDE_CODE_SESSION_ID="$id" cli "$r" add "Release 2.1.8 as a beta?" >/dev/null
+  CLAUDE_CONFIG_DIR="$(native "$T/cfgq")" CLAUDE_CODE_SESSION_ID="$id" cli "$r" add "$ask" >/dev/null
   sleep 1
   { printf '{"timestamp":"%s","message":{"role":"user","content":%s}}\n' "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" "$(js "$2")"; asst "$3"; } >> "$t"
   SID="$id" check "autonomous run, $5" "$t" "$4" "$r"
-  case "$(cli "$r" list)" in *'Release 2.1.8 as a beta?'*) ok "the question stays open ($5)";; *) bad "the question left the ledger ($5)";; esac
+  case "$(cli "$r" list)" in *"$ask"*) ok "the question stays open ($5)";; *) bad "the question left the ledger ($5)";; esac
 }
 autoq 1 "go on with the docs" "Docs done. For you: Release 2.1.8 as a beta?" allow "question quoted in the closing message"
 autoq 2 "go on with the docs" "Docs done." block "question not named"
 autoq 3 "go on with the docs" "Docs done. One question about the release is open." block "question only mentioned"
 autoq 4 "stop autonomous mode" "Docs done. For you: Release 2.1.8 as a beta?" block "run ended by the operator"
+autoq 5 "go on with the docs" "Docs done. Ich arbeite weiter am Test. Token?" block "a short question inside other words" "Weiter?"
+autoq 7 "go on with the docs" "Docs done. Ich arbeite weiter am Test." block "a short question without its mark is no quote" "Weiter"
+autoq 6 "go on with the docs" "$(printf 'Docs done.\n> Release **2.1.8** as\n> a `beta`?')" allow "question with bold, code and quote marks"
 # --- the classifier readings (wortmuster-05-frage-2026-12-11, replay 2026-12-18 in the gate's comments)
 # Stop: a question the words miss ("Is the year right?" - no pattern) is a question when the reply classifier read the
 # closing message as asking the operator; its "no question" never removes a word hit (the replay's one disagreement was
