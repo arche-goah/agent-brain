@@ -989,7 +989,7 @@ for e in entries:
         continue
     # `check: none - <why>` is the ledgers' own word for "not machine-checkable": no command, so nothing was refused
     # (2026-12-27: such an entry was reported as a check that may already be done).
-    if lr.NONE.match(e["check"]):
+    if lr.NONE.match(e["check"].strip(" " + chr(96))):   # backticks off, as the ledgers read the field (chr: a backtick here breaks bash 3.2)
         continue
     # A refused check is said, never skipped silently: measured 2026-11-20 (macOS instance), a `python3 -c` check
     # was refused without a word and a part done three days earlier stayed reported as due.

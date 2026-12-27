@@ -34,8 +34,10 @@ Usage:
   acceptance.py check <result>            exit 0 = accepted, 1 = not
   acceptance.py open  <result>            opens the result ONLY when accepted: in the default browser, or with the
                                           instance's own opener, `.claude/rules/acceptance.json`
-                                          {"opener": ["scripts/show.sh"]} - a command and its arguments, the file's URI
-                                          comes last; a relative command counts from the project folder
+                                          {"opener": ["scripts/show.sh"]} - a command and its arguments, run in the project
+                                          folder. The file's path comes last, or its URI where an argument says {uri}. On
+                                          Windows a script needs its interpreter first (["powershell", "-File", "x.ps1"]).
+                                          The call waits for the opener: name one that hands off and returns
   acceptance.py selftest
 """
 import hashlib
@@ -157,22 +159,25 @@ def write(path, inventory, facts, report, answers, claims=None):
     return check(path)
 
 
-def show(uri):
+def show(path):
     """Open the accepted result; the error as text, "" when it went well. A configured opener that fails is named and
     nothing else opens: the operator set it because the default window is the wrong one."""
     try:
         conf = json_file.load(project() / ".claude" / "rules" / "acceptance.json", {})
     except json_file.Unreadable as e:
         return str(e)
+    path = Path(path).resolve()
     cmd = conf.get("opener") if isinstance(conf, dict) else None
     if not cmd:
-        webbrowser.open(uri)  # browser, not the OS image viewer: it renders at once
+        webbrowser.open(path.as_uri())  # browser, not the OS image viewer: it renders at once
         return ""
     if not isinstance(cmd, list) or not all(isinstance(c, str) for c in cmd):
         return "acceptance.json: `opener` is a list of strings, the command and its arguments"
     own = project() / cmd[0]
     try:
-        rc = subprocess.run([str(own) if own.is_file() else cmd[0], *cmd[1:], uri]).returncode
+        rest = [a.replace("{uri}", path.as_uri()) for a in cmd[1:]]
+        rest += [] if rest != cmd[1:] else [str(path)]
+        rc = subprocess.run([str(own) if own.is_file() else cmd[0], *rest], cwd=project()).returncode
     except OSError as e:
         return "opener %s: %s" % (cmd[0], e.strerror or e)
     return "opener %s ended with exit code %d" % (cmd[0], rc) if rc else ""
@@ -180,7 +185,7 @@ def show(uri):
 
 def open_result(path):
     ok, why = check(path)
-    err = show(Path(path).resolve().as_uri()) if ok else ""
+    err = show(path) if ok else ""
     return (False, "accepted, but not opened - " + err) if err else (ok, why)
 
 
@@ -214,7 +219,9 @@ def selftest():
     assert open_result(p)[0] and len(opened) == 1, "without a setting the default browser opens it"
     setting = [sys.executable, str(Path(d) / "opener.py"), str(seen)]
     (rules / "acceptance.json").write_bytes(json.dumps({"opener": setting}).encode())
-    assert open_result(p)[0] and seen.read_bytes() == Path(p).resolve().as_uri().encode(), "the instance's opener gets the URI"
+    assert open_result(p)[0] and seen.read_bytes() == str(Path(p).resolve()).encode(), "the instance's opener gets the path"
+    (rules / "acceptance.json").write_bytes(json.dumps({"opener": [sys.executable, "opener.py", str(seen), "{uri}"]}).encode())
+    assert open_result(p)[0] and seen.read_bytes() == Path(p).resolve().as_uri().encode(), "the URI where asked, the opener's folder is the project"
     for bad in ('{"opener": ["no-such-opener"]}', '{"opener": "a string"}', "{broken",
                 json.dumps({"opener": [sys.executable, "-c", "raise SystemExit(3)"]})):
         (rules / "acceptance.json").write_bytes(bad.encode())
