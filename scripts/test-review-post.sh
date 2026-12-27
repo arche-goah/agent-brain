@@ -119,7 +119,7 @@ out=$(env SHARED_MEMORY_SELF=win REVIEW_POST_LIVE_HEAD=$H REVIEW_POST_AUTHOR_KEY
 # --- --answers: a named request is resolved in the shared memory and its closing reply line is printed
 mkdir -p "$T/sm/core"; printf -- '---\nmetadata:\n  von: other-mac\n  status: open\n---\nplease review\n' > "$T/sm/core/request-review-5.md"
 out=$(env SHARED_MEMORY_REPO="$(native "$T/sm")" SHARED_MEMORY_SELF=win REVIEW_POST_LIVE_HEAD=$H REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" "$(native "$WRITER")" o/r 5 --head $H "${C[@]}" --answers request-review-5 2>&1); rc=$?
-case "$out" in *"shared-memory-post.py reply --area core --to other-mac "*"--answers request-review-5 --status answered"*) [ "$rc" = 0 ] && ok "--answers prints the reply that closes the request, to its author in its area" || bad "answers rc=$rc";; *) bad "answers line: ${out:0:400}";; esac
+case "$out" in *"/shared-memory-post.py\" reply --area core --to other-mac "*"--answers request-review-5 --status answered"*) [ "$rc" = 0 ] && ok "--answers prints the reply that closes the request, to its author in its area" || bad "answers rc=$rc";; *) bad "answers line: ${out:0:400}";; esac
 out=$(env SHARED_MEMORY_REPO="$(native "$T/sm")" SHARED_MEMORY_SELF=win REVIEW_POST_LIVE_HEAD=$H REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" "$(native "$WRITER")" o/r 5 --head $H "${C[@]}" 2>&1)
 case "$out" in *"shared-memory-post.py"*) bad "a review without --answers prints a closing line";; *) ok "  ... and without --answers no closing line";; esac
 refuses "--answers naming no request in the shared memory" "no such request" SHARED_MEMORY_REPO="$(native "$T/sm")" -- "${C[@]}" --answers request-nowhere

@@ -72,8 +72,8 @@ HANDOVER_AREAS = ("core", "ops")   # core and AI mechanics, what touches several
 
 
 def foreign_claims(repo: Path, target: str, me: set[str]) -> list[str]:
-    """Who else already claimed `target` (a file stem or a LOG id) in the working tree."""
-    out = []
+    """Who else already claimed `target` (a file stem or a LOG id) in the working tree and has not declined it since."""
+    out, declined = [], set()
     for p in repo.rglob("*.md"):
         if ".git" in p.parts:
             continue
@@ -82,10 +82,23 @@ def foreign_claims(repo: Path, target: str, me: set[str]) -> list[str]:
             continue
         head = text.split("\n---", 1)[0]
         von = (re.search(r"^\s+von:\s*(\S+)", head, re.M) or [None, "?"])[1]
-        row = re.search(r"^\s+claims:(.*)$", head, re.M)
-        if row and target in row.group(1) and von.lower() not in me:
-            out.append(f"{von} ({p.relative_to(repo).as_posix()})")
-    return out
+        rows = {f: v for f, v in re.findall(r"^\s+(claims|declines):(.*)$", head, re.M) if target in v}
+        if "declines" in rows:
+            declined.add(von.lower())
+        elif rows and von.lower() not in me:
+            out.append((von, p.relative_to(repo).as_posix()))
+    return [f"{von} ({rel})" for von, rel in out if von.lower() not in declined]
+
+
+def own_decline(repo: Path, target: str, me: set[str]) -> str:
+    """This machine's own decline of `target`: a claim beside it would read as withdrawn (deep read of #1321)."""
+    for p in repo.glob("*/decline-*.md"):
+        head = p.read_text(encoding="utf-8", errors="replace").split("\n---", 1)[0]
+        von = (re.search(r"^\s+von:\s*(\S+)", head, re.M) or [None, "?"])[1]
+        row = re.search(r"^\s+declines:(.*)$", head, re.M)
+        if row and target in row.group(1) and von.lower() in me:
+            return p.relative_to(repo).as_posix()
+    return ""
 
 
 def refuse(msg: str) -> int:
@@ -670,6 +683,9 @@ def main() -> int:
         taken = foreign_claims(a.repo, key, {t.lower() for t in me}) if a.kind == "claim" else []
         if taken:
             return refuse(f"'{x}' is already claimed by {'; '.join(taken)} - the work is theirs")
+        own = own_decline(a.repo, key, {t.lower() for t in me}) if a.kind == "claim" else ""
+        if own:
+            return refuse(f"this machine declined '{x}' in {own}, and the decline stands: do the work and reply, or remove that entry first")
     status = (a.status or STATUS[a.kind]).lower()
     if status not in _lint.VALID_STATUS:
         return refuse(f"status '{status}' is not in {sorted(_lint.VALID_STATUS)}")

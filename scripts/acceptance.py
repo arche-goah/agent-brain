@@ -61,7 +61,7 @@ SOURCE_RE = re.compile(r"\b20\d\d-\d\d-\d\d\b|/|\bmeasured\b|\bgemessen\b", re.I
 
 
 def project():
-    return Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+    return Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()).resolve()
 
 
 def store():

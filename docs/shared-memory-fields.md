@@ -60,7 +60,8 @@ within a day that stays. `open-items.py` keys a LOG request by the same id, so i
 repeat counter stay with it when its wording changes.
 
 `declines` (`shared-memory-post.py decline --answers <id>`) says "not on this machine": no access, no such
-program. The request leaves the list of the one who wrote it and stays open for everyone else it reaches.
+program. The request leaves the list of the one who wrote it and stays open for everyone else it reaches. It withdraws the
+writer's own `claims:`, so the next one can take it. A decline stands: whoever can after all writes the answer.
 An `answers:` that says the work was not done closes it for all of them.
 
 ## The condition field: `done`

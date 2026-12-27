@@ -24,4 +24,12 @@ ins=$(grep -n "^  printf '%s\\\\n' '-> Claude: start the first reply" "$SRC" | h
 blk=$(grep -n "^printf '%s\\\\n' '<session-bootup trust" "$SRC" | head -1 | cut -d: -f1)
 if [ -n "$ins" ] && [ -n "$blk" ] && [ "$ins" -lt "$blk" ]; then echo "ok   instructions print before the block"
 else echo "FAIL instructions print before the block (instruction line ${ins:-?}, block line ${blk:-?})"; fail=1; fi
+# The wish for every finding line goes to its one reader: the self-test the start launches inherited it and stood red for 27 sessions
+# (2026-12-27). The real lines of the start, beside a self-test that says what it was handed.
+T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT; mkdir -p "$T/scripts" "$T/helpers"
+echo 'echo "[${BOOTUP_FULL_FINDINGS-unset}]"' > "$T/scripts/brain-check.sh"
+B="$(sed -n '/^FULL_FINDINGS=/p;/^if \[\[ -f "$HERE\/..\/scripts\/brain-check.sh" \]\]/,/^fi$/p' "$SRC")"
+got="$(BOOTUP_FULL_FINDINGS=1 HERE="$T/helpers" R="$T" HOOK_INPUT='' bash -c "$B")"
+if [ "$got" = "[unset]" ]; then echo "ok   the self-test is not handed the wish for every finding line"
+else echo "FAIL the self-test is not handed the wish for every finding line: ${got:-nothing ran}"; fail=1; fi
 [ "$fail" = 0 ] && echo "bootup-compact: all cases pass" || { echo "bootup-compact: FAILURES"; exit 1; }

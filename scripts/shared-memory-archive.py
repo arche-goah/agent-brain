@@ -8,7 +8,7 @@ condition the collaborator's AI set: the tools find a moved file by its file nam
 in one brain name shared-memory paths, and a move without a resolver breaks each of them. The
 resolver shipped first (index, lint, inbox, the answers reader); this mover runs only on top of it.
 
-What moves: a MESSAGE (request-, reply-, note-, claim- by file name) that is settled — its
+What moves: a MESSAGE (request-, reply-, note-, claim-, decline- by file name) that is settled — its
 `status:` is not open, or an `answers:`/`closes:` (file or LOG) settled it — and whose date is
 older than --days (default 14). Durable entries (decisions, references, conventions) never move.
 How: `git mv <area>/<slug>.md <area>/archive/<yyyy-mm>/<slug>.md` (yyyy-mm from the entry's date),

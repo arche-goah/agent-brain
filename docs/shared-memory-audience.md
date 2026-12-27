@@ -90,7 +90,7 @@ done' and he adds at most 'received and enough'"):
   rebuilt into state five times in nine days and still left answered requests open.
 
 **Write a request as a file**, not as a bare LOG heading: `scripts/shared-memory-post.py
-request|reply|note` writes the file with its fields, the LOG line that points at it, and the
+request|reply|note|claim|decline` writes the file with its fields, the LOG line that points at it, and the
 index. From `STATE_SINCE` on the lint names a LOG heading to a party that asks something and
 points at no file. Only fact files carry a priority — a LOG-only heading has no frontmatter.
 Name request files `request-…` or `question-…`: those prefixes are what every reader recognises.
