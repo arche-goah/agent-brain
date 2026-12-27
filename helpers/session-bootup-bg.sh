@@ -19,7 +19,9 @@
 #            fetch builds the report itself, says so, and records it.
 # A build is stopped after BOOTUP_BG_LIMIT seconds (default 540: the longest of 162 took 259, and a fetch waits 600). As a
 # hook the harness ended it; in the background a report that hung on one question stayed for good and fetch had nothing to
-# show. What it had written by then is the report, marked incomplete.
+# show. What it had written by then is the report, marked incomplete. A job the report starts to outlive it (the updates of
+# session-bootup.sh) has a process group of its own and runs on. Known limit: a hook killed together with this script leaves
+# a hanging report without its watcher; the next fetch builds its own.
 #
 # Delivered ONCE, whoever comes first: `.delivered` is created with noclobber (one atomic create), so two deliver hooks
 # (the plugin's and one an instance still wires itself) or a deliver and a fetch never print the same report twice.

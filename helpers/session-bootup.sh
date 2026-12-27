@@ -347,9 +347,12 @@ if [[ -n "$upd" ]]; then
   if [[ -z "$bu_hold" ]]; then
     # The rc file is the "run ended" signal, so it is written LAST, after the lock is gone (train 711, Windows CI
     # 2026-11-28: the fixture saw the rc file while the lock still stood - "the lock outlived the run").
+    # A process group of its own: the background start stops a report that hangs with everything below it, the update runs on.
+    set -m
     ( bash "$HERE/../scripts/brain-update.sh" < /dev/null > "$BU_LOG" 2>&1; bu_rc=$?
       printf '%s\n%s\n' "$bu_rc" "$(date +%s)" > "$BU_LAST"; rmdir "$BU_LOCK"
       printf '%s\n%s\n' "$bu_rc" "$(date '+%F %T')" > "$BU_RC.tmp" && mv -f "$BU_RC.tmp" "$BU_RC" ) >/dev/null 2>&1 &
+    set +m
     echo "core update started automatically: $upd — runs in the background (log $BU_LOG); plugin changes load at the next start of Claude Code, which reports how the run ended"
   else
     echo "!! update available: $upd — automatic update held: $bu_hold; ask the operator, then ONE command updates everything: bash core/scripts/brain-update.sh (restart Claude Code afterwards if it says so)"
@@ -443,7 +446,9 @@ if [[ -z "$sa_src" || "$sa_src" == startup ]] && compgen -G "${SUITE_ALPHA_HOME:
    && [[ "$(bash "$HERE/../scripts/core-update-hold.sh" 2>/dev/null | tr -d '\r')" == "-" ]]; then
   mkdir -p .claude-state
   : > "$SA_LOG.tmp"
+  set -m   # its own process group, like the core update above
   ( bash "$HERE/../scripts/suite-alpha.sh" all update < /dev/null > "$SA_LOG.tmp" 2>&1; mv -f "$SA_LOG.tmp" "$SA_LOG" ) >/dev/null 2>&1 &
+  set +m
   # The report built in the background keeps nobody waiting: it waits up to 20 s for the move and says which server of this start
   # is older than the code it was started from (2026-12-27).
   if [[ -n "${IS_BG_CHILD:-}" ]]; then

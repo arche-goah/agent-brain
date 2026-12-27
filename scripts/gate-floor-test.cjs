@@ -125,6 +125,11 @@ check('an unknown gate is not measured', run('nosuch'), 2, 'unknown argument nos
   gate("if (/--thin/.test(c)) throw new Error('y'); return word.test(c);");
   check('... not while the new one crashes too', run('push'), 2, 'the base gave no answer');
   gate('return word.test(c) && !/--tags/.test(c);'); check('... and a loss beside it is found', run('push'), 1, 'LOST the hold of the whole command', '--tags');
+  fs.writeFileSync(W, text); gate("throw new Error('x');"); git('commit', '-qam', 'a base that always breaks');
+  gate('return false;'); entry("[/push/, 'the base crashes here']");
+  check('... and a new version that holds nothing of it is no floor', run('push'), 2, '(0 of them held now)', 'that is no floor');
+  gate('return word.test(c);'); check('... one that holds is', run('push'), 0, ' 0 lost');
+  fs.writeFileSync(W, text); gate("if (/--thin/.test(c)) throw new Error('x'); return word.test(c);"); git('commit', '-qam', 'the base that breaks on one form');
   entry("[/--quiet-not-there/, 'another form']"); gate('return word.test(c);'); check('... an entry for another form names nothing', run('push'), 2, 'the base gave no answer');
   fs.writeFileSync(W, text);
   gate("if (/--thin/.test(c) && /--tags/.test(c)) throw new Error('x'); return word.test(c);"); git('commit', '-qam', 'a base that breaks now and then'); gate('return word.test(c);');

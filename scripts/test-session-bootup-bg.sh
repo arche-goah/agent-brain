@@ -43,7 +43,9 @@ t0=$(date +%s); out=$(deliver s-new); t1=$(date +%s)
 has "still being built" "$out" && [ "$(reports "$out")" = 0 ] && ok "deliver before the report is done says so and prints no report" || bad "early deliver: '$out'"
 [ $((t1 - t0)) -lt 3 ] && ok "  ... and does not hold the prompt" || bad "early deliver took $((t1 - t0)) s"
 has "fetch s-new" "$out" && has "Never ask the operator" "$out" && ok "  ... and names the AI's own fetch" || bad "early deliver hint: '$out'"
-await s-new; out=$(deliver s-new)
+# without a first report every later case only waits out its limit (12 minutes, over the mutation probe's limit)
+await s-new || { bad "the first report never came - the rest is not run"; echo "RESULT $pass/$total"; exit 1; }
+out=$(deliver s-new)
 has "memory: 12/200 lines" "$out" && has "END BOOTUP" "$out" && ok "deliver after it prints the whole report" || bad "deliver: '$out'"
 out=$(deliver s-new); [ -z "$out" ] && ok "the report is delivered once" || bad "delivered twice: '$out'"
 FAKE_S=8 start s-fx >/dev/null; fetch s-fx > "$T/fx.txt" 2>&1 & fpid=$!
@@ -101,6 +103,13 @@ BOOTUP_BG_LIMIT=2 BOOTUP_BG_SCRIPT="$T/hangs.sh" start s-hang >/dev/null
 out=$(BOOTUP_BG_FETCH_WAIT=30 fetch s-hang 2>&1); rc=$?
 [ "$rc" = 0 ] && has "INCOMPLETE" "$out" && has "git: branch=main" "$out" && has "stopped after 2 s" "$out" && ok "a hanging build is stopped, and its half report says so" || bad "hanging build rc=$rc: '$out'"
 kill -0 "$(cat "$T/below")" 2>/dev/null && { bad "what the hanging build had started still runs"; kill -9 "$(cat "$T/below")"; } || ok "  ... with what it had started"
+# ... but not a job in a process group of its own, as session-bootup.sh starts its two updates
+printf '#!/usr/bin/env bash\necho "git: branch=main"\nset -m\n( sleep 60 ) >/dev/null 2>&1 &\nset +m\necho $! > "%s"\nsleep 300\n' "$T/own" > "$T/hangs2.sh"
+BOOTUP_BG_LIMIT=2 BOOTUP_BG_SCRIPT="$T/hangs2.sh" start s-own >/dev/null; await s-own
+kill -0 "$(cat "$T/own")" 2>/dev/null && { ok "  ... a job in its own process group runs on"; kill -9 -- "-$(cat "$T/own")" 2>/dev/null; } || bad "the stop also ended a job in its own process group"
+for j in brain-update suite-alpha; do   # the two jobs are started that way: `set -m` stands right before each
+  grep -aB1 "^ *( bash \"\$HERE/../scripts/$j.sh\"" "$BOOT" | grep -aq '^ *set -m' && ok "  ... $j.sh is started so" || bad "$j.sh is not started in its own process group"
+done
 FAKE_S=3 BOOTUP_BG_LIMIT=20 start s-slow >/dev/null; await s-slow; out=$(deliver s-slow)
 has "END BOOTUP" "$out" && ! has "stopped after" "$out" && ok "  ... and a slow one within the limit is whole (control)" || bad "slow build: '$out'"
 

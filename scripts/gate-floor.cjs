@@ -158,7 +158,7 @@ async function measure(name, world, { root, base, tmp, opt, git, was, listed }) 
   const limit = Number(opt.limit) * 1000;
   // both are asked the way the base's list says: a list that calls everything held would hide every loss
   const [old, now] = [base, root].map((r) => new Side(r, name, limit, was && listed));
-  const n = { commands: 0, held: 0, free: 0, noOld: 0, read: 0 }; const found = new Map(); const used = new Map();
+  const n = { commands: 0, held: 0, free: 0, noOld: 0, read: 0, kept: 0 }; const found = new Map(); const used = new Map();
   // Let go on purpose? Each call of the line is asked alone: the ones lost alone must all have a free form, and the base must hold
   // none of the others - else the line had a hold of its own that is gone. A line whose calls hang together is never let go: a
   // clone and the push in it, a variable, a line continuation, a sign in quotes. Cut apart, the piece that was lost is held by
@@ -181,7 +181,7 @@ async function measure(name, world, { root, base, tmp, opt, git, was, listed }) 
     const [a, b] = await Promise.all([old.ask(job), now.ask(job)]);
     // a base that crashes says nothing about the line: somebody has read it when a new entry names it and the new version answers
     const form = a.error && !b.error && world.free.find(([rx]) => rx.test(job.cmd));
-    if (form) { n.commands++; n.read++; note(form, job); return; }
+    if (form) { n.commands++; n.read++; if (b.all || b.names.length) n.kept++; note(form, job); return; }
     n.commands++; if (a.error) n.noOld++; else if (a.all || a.names.length) n.held++;
     const gone = lost(a, b); if (!gone.length) return;
     const free = !b.error && await allowed(job);
@@ -196,7 +196,7 @@ async function measure(name, world, { root, base, tmp, opt, git, was, listed }) 
   await old.close(); await now.close();
   const count = [...found.values()].reduce((a, x) => a + x.length, 0);
   console.log(`${name}: ${random_.commands} random commands${opt.transcripts ? ` and ${n.commands - random_.commands} past ones` : ''}, ${random_.held}${opt.transcripts ? ` and ${n.held - random_.held}` : ''} held by the base, ${count} lost`
-    + `${n.free ? `, ${n.free} let go on purpose` : ''}${n.read ? `, ${n.read} without an answer of the base but named by an entry` : ''}${n.noOld ? `, ${n.noOld} without an answer of the base` : ''} (seed ${opt.seed})`);
+    + `${n.free ? `, ${n.free} let go on purpose` : ''}${n.read ? `, ${n.read} without an answer of the base but named by an entry (${n.kept} of them held now)` : ''}${n.noOld ? `, ${n.noOld} without an answer of the base` : ''} (seed ${opt.seed})`);
   for (const [kind, cmds] of [...found].slice(0, 6)) {
     console.log(`  LOST ${kind} - ${cmds.length}x, the shortest:`);
     for (const c of cmds.sort((a, b) => a.length - b.length).slice(0, 2)) console.log(`    ${JSON.stringify(c)}`);
@@ -210,7 +210,8 @@ async function measure(name, world, { root, base, tmp, opt, git, was, listed }) 
   if (count) return 1;
   // asked for past commands and found none: a wrong folder is no pass (review of #1310)
   if (opt.transcripts && n.commands === random_.commands) { console.log(`${name}: NOT compared with past commands - ${opt.transcripts} holds none of this world`); return 2; }
-  if (random_.held + random_.read < 20) { console.log(`  not measured: the base held ${random_.held} of the random commands, that is no floor`); return 2; }
+  // a line the base crashed on counts only where the new version holds it: a repair that holds nothing is no floor
+  if (random_.held + random_.kept < 20) { console.log(`  not measured: the base held ${random_.held} of the random commands${random_.read ? ` and the new version ${random_.kept} of those the base crashed on` : ''}, that is no floor`); return 2; }
   // the random and the past commands each for themselves, or many of the one hide the other
   for (const [part, noOld, of] of [['random', random_.noOld, random_.commands], ['past', n.noOld - random_.noOld, n.commands - random_.commands]]) {
     if (noOld * 100 > of) { console.log(`  not measured: the base gave no answer to ${noOld} of ${of} ${part} commands, more than one in 100`); return 2; }

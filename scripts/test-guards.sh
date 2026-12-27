@@ -1075,6 +1075,8 @@ git status | cat" allow
     tr_probe "mechanism-guard/core rule: pin written over lines by $c" Bash command "python3 -c \"import sys\n$c\n\" m/.claude-plugin/marketplace.json" block
   done
   tr_probe "mechanism-guard/core rule: pin written over lines by python3.12" Bash command "python3.12 -c \"import sys\nopen(sys.argv[1],'w')\n\" m/.claude-plugin/marketplace.json" block
+  tr_probe "mechanism-guard/core rule: pin read over lines beside gzip.open('archive.gz') and mode='all' (control)" Bash command "python3 -c \"import sys,gzip\ngzip.open('archive.gz'); f(mode='all')\nprint(open(sys.argv[1]).read())\n\" m/.claude-plugin/marketplace.json" allow
+  tr_probe "mechanism-guard/core rule: pin written over lines by Path.open('w+b')" Bash command "python3 -c \"import sys,pathlib\npathlib.Path(sys.argv[1]).open('w+b')\n\" m/.claude-plugin/marketplace.json" block
   tr_probe "mechanism-guard/core rule: pin read over lines, text replaced and mode r (control)" Bash command "python3 -c \"import sys\nprint(open(sys.argv[1],mode='r').read().replace('a','b'))\n\" m/.claude-plugin/marketplace.json" allow
   tr_probe "mechanism-guard/core rule: commit text naming the path with backslashes (control)" Bash command 'git commit -m \"Set-Content on m\.claude-plugin\marketplace.json\"' allow
   tr_probe "mechanism-guard/core rule: style copied in by cp -t" Bash command "cp -t .claude/output-styles/ caveman.md" block
