@@ -307,7 +307,7 @@ function substitutionSpans(cmd, ps, comments) {
 }
 /** The PowerShell command without its comments, a blank for a block comment: what stands in one never runs, sets nothing and
  *  names nothing. A `#` or `<#` in a quoted text, a here-string or a word is none. With `--%` or a typographic quote this reader is not
- *  sure, and the command comes back as it stands. Behind a quote or a comment that never closes nothing is taken out (a parse
+ *  sure, nor with a `#` glued to a quote or a `=` in front of another quote, and the command comes back as it stands. Behind a quote or a comment that never closes nothing is taken out (a parse
  *  error, nothing runs). */
 function withoutCommentsPs(cmd) {
   if (!cmd.includes('#') || /--%|[\u2018-\u201f]/.test(cmd)) return cmd;
@@ -318,7 +318,9 @@ function withoutCommentsPs(cmd) {
   for (let i = 0; i < cmd.length; i++) {
     const c = cmd[i];
     if (q === "'") { if (c === "'") q = ''; out += c; continue; }
-    if (c === '`') { out += cmd.slice(i, i + 2); i++; start = false; continue; }
+    if (c === '`') { out += cmd.slice(i, i + 2); i++; start = /[\r\n]/.test(cmd[i] || ''); continue; }
+    const whole = c === '$' && /^\$(?:\$|\{[^}]*\})/.exec(cmd.slice(i, i + 300));   // `$$` and `${n}`: one piece, no word starts in or behind it
+    if (whole) { out += whole[0]; i += whole[0].length - 1; start = false; continue; }
     if (q) {
       if (c === '$' && cmd[i + 1] === '(') { outer.push(depth); q = ''; depth = 0; out += '$('; i++; start = true; continue; }
       if (c === '"') q = '';
@@ -334,9 +336,11 @@ function withoutCommentsPs(cmd) {
     if (start && blockComment(cmd, i)) { out += ' '; i = blockComment(cmd, i) - 1; continue; }
     if (start && cmd.startsWith('<#', i)) return out + cmd.slice(i);
     if (start && c === '#') {
-      i = (cmd.indexOf('\n', i) + 1 || cmd.length + 1) - 2;
+      while (i + 1 < cmd.length && !/[\r\n]/.test(cmd[i + 1])) i++;
       continue;
     }
+    // a comment in an expression, a part of the word in an argument: only a quote in it would turn the ones behind it round
+    if (/["'=]/.test(cmd[i - 1] || '') && /^(?:#[^\r\n"']*["']|<#(?:(?!#>)[^"'])*["'])/.test(cmd.slice(i, i + 2000))) return cmd;
     if (c === "'" || c === '"') q = c;
     else if (c === '(') depth++;
     else if (c === ')' && depth) depth--;

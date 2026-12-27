@@ -91,7 +91,7 @@ ok('no gh/git: nothing blanked', p.withoutPublished('tool --body "x"', false) ==
 ok('an unreadable line returns null', p.withoutPublished('git commit -m "open', false) === null);
 
 for (const [c, want] of [['a <# b #> c', 'a   c'], ['<# a\n#>b', ' b'], ["'<#' x '#>'", null], ['"<#" x "#>"', null], ['# <#\nx\n# #>', '\nx\n'], ['x # a { b }\ny a=#b c#d', 'x \ny a=#b c#d'], ['"#" \'#\' `# ${a#b}', null], ["@'\nx\n' | y <# a #>", "@'\nx\n' | y  "], ["@'\n<#\n'@ | x\n'#>'", null], ['@"\n<#\n"@; x; "#>"', null],
-  ['"$(a <# " #> b)" <# c #>', '"$(a   b)"  '], ['"`"<#" x "#>"', null], ['a<#b#> x', null], ['x <# never', null], ['<# a #>x <# never', ' x <# never'], ["<# a #>x 'open <# b #>", " x 'open <# b #>"], ["it's <# a #>", null], ['cmd --% <# a #>', null], ["'a''<#' x '#>'", null]])
+  ['"$(a <# " #> b)" <# c #>', '"$(a   b)"  '], ['"`"<#" x "#>"', null], ['a<#b#> x', null], ['v ${n}#a; x', null], ['${#a} = 1; x', null], ['"$$( # "; x', null], ['${a #b} = 1; x', null], ["ls `\n# it's\n' # '; x", "ls `\n\n' # '; x"], ["$x = 'a'# it's\n' # '; x", null], ["$x=# it's\n' # '; x", null], ["'a'<# it's #> ' # '; x", null], ['# a\rx', '\rx'], ['x <# never', null], ['<# a #>x <# never', ' x <# never'], ["<# a #>x 'open <# b #>", " x 'open <# b #>"], ["it's <# a #>", null], ['cmd --% <# a #>', null], ["'a''<#' x '#>'", null]])
   ok(`PowerShell without comments: ${JSON.stringify(c)}`, p.withoutCommentsPs(c) === (want === null ? c : want), JSON.stringify(p.withoutCommentsPs(c)));
 // PowerShell's block comment, and Bash heredocs whose end word is quoted (review of #1304)
 const words = (c, ps) => JSON.stringify((p.shellSegments(c, ps) || []).map((s) => [...s]));

@@ -95,6 +95,7 @@ check("control: PowerShell, a merge in a block comment runs nothing", `<# gh ${M
 check("PowerShell: ... nor names the repo of the merge beside it", "gh pr " + "merge 5 -R $r; <# gh pr " + "merge 7 -R a/b #>", "!", true);
 for (const c of [`<# -R x/y #>\n$r = "o/r"; gh ${M} 5 -R $r`, `$r = 'o/r'; gh ${M} 5 -R $r; <# gh pr view 5 -R x/y #>`, `<# gh pr ` + `merge 7 -R a/b #>\n$r = 'o/r'\ngh ${M} 5 -R $r`]) check(`PowerShell: a block comment changes nothing: ${JSON.stringify(c)}`, c, 'o/r#5', true);
 check('PowerShell: a brace in a line comment does not end it', `# gh ${M} 7 -R a/b { gh ${M} 8 -R a/b }\ngh ${M} 5 -R o/r`, 'o/r#5', true);
+for (const c of ['gh pr view ${n}#note', 'echo ${env:X}#1', '${#a} = 1', 'Write-Host "$$( # "', "ls `\n# it's\n' # '"]) check(`PowerShell: a # that is no comment hides no merge: ${JSON.stringify(c)}`, `${c}; gh ${M} 5 -R o/r`, 'o/r#5', true);
 check("PowerShell: a merge between two quoted comment signs runs", `Write-Host '<#'; gh ${M} 5 -R o/r; Write-Host '#>'`, 'o/r#5', true);
 check('PowerShell: $env:GH_REPO', `$env:GH_REPO="o/x"; gh ${M} 5`, 'o/x#5', true, home);
 
