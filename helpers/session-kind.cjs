@@ -30,7 +30,8 @@
  *                                what is unknown (kind first, then topic); once the kind is known gives its context
  *                                and its start files ONCE per session (state .claude-state/session-kind/<id>.json)
  *   show --transcript <p>        {kind, kind_source, label, topic, topic_source} as JSON (a status line reads it)
- *   tag --transcript <p>         "<label>: <topic>" / "<label>" / "" - for a status line
+ *   tag --transcript <p>         "<label>: <topic>" / "<label>" / "" - for a status line. The core's own (statusline.cjs)
+ *                                calls state() and tag(), in the kind's `color` ("r;g;b"); `"statusline": false` = off
  *   context --transcript <p>     what the prompt hook would give once (asked in the same turn as the questions)
  *   again                        SessionStart hook (`compact`, `clear`): a LAUNCHED session gets its context again; after
  *                                /clear the new id first takes over the record of the session before
@@ -89,6 +90,7 @@ function load(root = ROOT()) {
     const c = ck[name] || {}; const i = ik[name] || {};
     kinds[name] = {
       label: i.label || c.label || name,
+      color: i.color || c.color || '',
       summary: i.summary || c.summary || '',
       words: uniq([...arr(c.words), ...arr(i.words)].map((w) => String(w).toLowerCase())),
       context: joined(c.context, i.context),
@@ -104,6 +106,7 @@ function load(root = ROOT()) {
   const pick = (k, d) => (inst[k] !== undefined ? inst[k] : core[k] !== undefined ? core[k] : d);
   return {
     ask: pick('ask', true) !== false,
+    statusline: pick('statusline', true) !== false,
     kind_header: pick('kind_header', 'Session kind'),
     topic_header: pick('topic_header', 'Topic'),
     shared_context: joined(core.shared_context, inst.shared_context),
@@ -180,8 +183,8 @@ function inherited(root = ROOT()) {
 }
 const sidOf = (tp, id) => String(path.basename(tp || '', '.jsonl') || id || 'unknown');
 
-function state(tp, data, recs = null) {
-  const rec = launched(sidOf(tp));
+function state(tp, data, recs = null, root = ROOT()) {
+  const rec = launched(sidOf(tp), root);
   if (data.kinds[rec.kind]) return { kind: rec.kind, kind_source: 'record', label: data.kinds[rec.kind].label, topic: rec.topic ? rec.label || rec.topic : null, topic_source: rec.topic ? 'record' : 'none' };
   recs = recs || records(tp);
   let kind = null; let kindSource = 'none';
