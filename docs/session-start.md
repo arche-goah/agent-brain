@@ -75,6 +75,13 @@ on every screen.
 
 Projects are also every `docs/<name>/` of a registered ledger and every project confirmed in an earlier start.
 
+## In the status line
+
+The core's status line shows kind and project behind the run mode ("Technical: Website"), as soon as the brain has a
+`.claude/rules/session-kinds.json` and the session's kind is known: from the launcher, or from the answer in the chat. Label and
+colour (`"color": "r;g;b"`) are data of the kind; `"statusline": false` switches it off. A brain with a status line of its own
+in its project settings sees that one instead.
+
 ## Later in the session
 
 A running session cannot load plugins or servers it was started without. It is told what is missing, and runs
