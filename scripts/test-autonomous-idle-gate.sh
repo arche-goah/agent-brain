@@ -78,9 +78,13 @@ f="$T/3w.jsonl"; { user "work through the open points autonomously"; bash_at 6 "
 check "a merge and a push after the measurement keep it" "$f" allow
 ledger_edit_at() { printf '{"type":"assistant","timestamp":"%s","message":{"role":"assistant","content":[{"type":"tool_use","id":"l%s","name":"Edit","input":{"file_path":"docs/x/offene-punkte.md"}}]}}\n' "$(ago "$1")" "$1"; }
 f="$T/3x.jsonl"; { user "work through the open points autonomously"; bash_at 6 "$MEAS"; asst "$BL"; user "<task-notification>CI green</task-notification>"; ledger_edit_at 2; asst "$BL"; } > "$f"
-check "an edit of a ledger file after the measurement voids it (control)" "$f" block
+check "a BLOCKED line keeps the reading after an own ledger edit (it names a blocker, not an empty list)" "$f" allow
+f="$T/3xe.jsonl"; { user "work through the open points autonomously"; bash_at 6 "$MEAS"; asst "$BL"; user "<task-notification>CI green</task-notification>"; ledger_edit_at 2; asst "LIST EMPTY: the ordered items are merged"; } > "$f"
+check "a LIST EMPTY line after an own ledger edit needs a new reading (control)" "$f" block
 f="$T/3z.jsonl"; { user "work through the open points autonomously"; bash_at 6 "$MEAS"; asst "$BL"; user "<task-notification>CI green</task-notification>"; bash_at 2 "gh pr create --title x --body-file b.md"; asst "$BL"; } > "$f"
-check "a new PR after the measurement voids it (control)" "$f" block
+check "a BLOCKED line keeps the reading after an own new PR" "$f" allow
+f="$T/3ze.jsonl"; { user "work through the open points autonomously"; bash_at 6 "$MEAS"; asst "$BL"; user "<task-notification>CI green</task-notification>"; bash_at 2 "gh pr create --title x --body-file b.md"; asst "POOL EMPTY: nothing left"; } > "$f"
+check "a POOL EMPTY line after an own new PR needs a new reading (control)" "$f" block
 f="$T/3v.jsonl"; { user "work through the open points autonomously"; bash_at 45 "$MEAS"; asst "$BL"; user "<task-notification>CI green</task-notification>"; asst "$BL"; } > "$f"
 check "a measurement older than 30 minutes does not stand (control)" "$f" block
 IX="$T/instx"; mkdir -p "$IX/.claude/rules"

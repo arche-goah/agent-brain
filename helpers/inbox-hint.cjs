@@ -22,6 +22,12 @@
  * for. Measured 2026-12-23 on the macOS instance over three days, 25 transcripts: 888 closing messages came from such turns
  * against 648 from the operator's own prompts, median 855 characters, most of it the report of the turn before with the
  * same BLOCKED lines - which autonomous-idle-gate.cjs has not asked for again since 2026-11-08 (standingMeasurement).
+ *
+ * An operator prompt gets this session's own open questions (question-gate.cjs, `.claude-state/open-questions.json`): the
+ * record is settled while the answer is read, not after a finished closing message was held. Measured 2026-12-29 on the
+ * macOS instance: 165 turn ends held for an open question since 12-14, 105 of them only to file an answer already given.
+ * Closing it here by the operator's words was tried on the same record and dropped: a plain yes/no to a single question
+ * covered 14 of 234, and some of those did not answer it.
  * Fixture: node helpers/inbox-hint.cjs --selftest
  */
 'use strict';
@@ -37,6 +43,20 @@ const PEER = /^\s*<(?:cross-session-message|agent-message)\b/;
 /** A prompt of the harness or of another session, without a word of the operator. The harness can put its own lead before the frame. */
 const background = (p) => typeof p === 'string'
   && (PEER.test(p) || (p.includes('<task-notification>') && isNotification(p.replace(/^\s*\[SYSTEM NOTIFICATION[\s\S]*?(?=<task-notification>)/, ''))));
+
+/** The questions this session put to the operator and has not settled, newest first, at most three; '' = none. */
+function openQuestions(root, session) {
+  let state;
+  try { state = JSON.parse(fs.readFileSync(path.join(root, '.claude-state', 'open-questions.json'), 'utf8')); } catch (e) { return ''; }  // CHECK-OK: no record = no question; the Stop check reads the same file
+  const own = Object.entries(state).filter(([, v]) => v && v.status === 'open' && v.session === session)
+    .sort((a, b) => String(b[1].asked).localeCompare(String(a[1].asked)));
+  if (!own.length) return '';
+  return '-> Claude: your open question(s) to the operator: '
+    + own.slice(0, 3).map(([id, v]) => `[${id}] "${String(v.q).replace(/\s+/g, ' ').slice(0, 140)}"`).join(' · ')
+    + (own.length > 3 ? ` · ${own.length - 3} more (question-gate.cjs list)` : '')
+    + '. Settle what this message answers before the closing message: node core/helpers/question-gate.cjs resolve <id>=answered '
+    + '(or unanswered | dropped | deferred:<their words>).';
+}
 
 const MAX = 20;
 const FIRST_SIGHT = 10;
@@ -217,8 +237,19 @@ function selftest() {
   assert.strictEqual(run('<cross-session-message from="a">done</cross-session-message>').trim(), BACKGROUND_TURN, "another session's message");
   assert.strictEqual(run('go on'), '', "the operator's prompt gets no note");
   assert.strictEqual(run(`${event}\nand what about the wall?`), '', 'words of the operator beside a notification: no note');
+  const qs = (o) => fs.writeFileSync(path.join(root, '.claude-state', 'open-questions.json'), JSON.stringify(o));
+  const mine = 'bg';
+  qs({ aa11: { q: 'Shall I build\n it?', status: 'open', session: mine, asked: '2026-01-02' }, bb22: { q: 'Done?', status: 'answered', session: mine }, cc33: { q: 'Theirs?', status: 'open', session: 'other' } });
+  const told = run('yes, build it');
+  assert.ok(told.includes('[aa11] "Shall I build it?"') && told.includes('resolve <id>=answered'), 'the operator\'s prompt names the own open question');
+  assert.ok(!told.includes('bb22') && !told.includes('cc33'), 'not a settled one, not another session\'s');
+  assert.ok(!run(event).includes('aa11'), 'a background turn answers no question');
+  qs(Object.fromEntries([1, 2, 3, 4, 5].map((n) => [`q${n}`, { q: `Q${n}?`, status: 'open', session: mine, asked: `2026-01-0${n}` }])));
+  assert.ok(/\[q5\].*\[q4\].*\[q3\].* 2 more/.test(run('ok')) && !run('ok').includes('[q2]'), 'the newest three, the rest counted');
+  fs.writeFileSync(path.join(root, '.claude-state', 'open-questions.json'), '{broken');
+  assert.strictEqual(run('go on'), '', 'an unreadable record adds nothing');
   fs.rmSync(root, { recursive: true, force: true });
-  console.log('inbox-hint selftest: 30 ok');
+  console.log('inbox-hint selftest: 35 ok');
 }
 
 if (require.main === module) {
@@ -229,7 +260,7 @@ if (require.main === module) {
     let input = {};
     try { input = JSON.parse(raw || '{}'); } catch (e) { return; }  // CHECK-OK: a hint, not a gate - an unreadable hook input adds no context and holds nothing
     const root = process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
-    try { const t = hint(root, String(input.session_id || 'unknown')); if (t) process.stdout.write(t + '\n'); if (background(input.prompt)) process.stdout.write(BACKGROUND_TURN + '\n'); } catch (e) { /* never fails a prompt */ }  // CHECK-OK: a hint, not a gate - the operator's prompt must never fail on the inbox; the log stays for the next prompt
+    try { const t = hint(root, String(input.session_id || 'unknown')); if (t) process.stdout.write(t + '\n'); const q = background(input.prompt) ? BACKGROUND_TURN : openQuestions(root, String(input.session_id || 'unknown')); if (q) process.stdout.write(q + '\n'); } catch (e) { /* never fails a prompt */ }  // CHECK-OK: a hint, not a gate - the operator's prompt must never fail on the inbox; the log stays for the next prompt
   });
 }
 module.exports = { hint, unread };

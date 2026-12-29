@@ -181,6 +181,26 @@ const BUILTIN_CONDITION = [
   '\\b(once|when|after|as soon as|until|if)\\b',
 ];
 
+// A step in an ORDER ("after that I read the counters") names what it comes after. Beside a live waiter the condition
+// words already said so; without one it was held although it stood behind a step that is not the agent's: the operator's
+// hand step, another party's word. Measured 2026-12-29 (macOS instance, 67 holds since 2026-12-23): about 12, each passed
+// by a reworded re-issue of the whole reply. It is released only where the reply NAMES that step (`stepsElsewhere`): the
+// same words behind nothing are the class this shape was built for ("after that I push" at the end of a turn, 33 minutes
+// idle). Data key: `announce_after_patterns`.
+const BUILTIN_AFTER = ['\\b(after that|after which|afterwards|then)\\b'];
+// A handoff bound to an event ("let me know when it is plugged in", "if not, tell me which") waits for that event; it
+// hands no decision back. One that asks for a yes or a choice does, condition or not ("let me know if I should merge").
+// Measured the same day: of 34 handoffs held since 2026-11-19 about 13 were bound to an event. Data keys: `handoff_event_patterns`,
+// `handoff_decision_patterns`; a language that names no event words keeps every hold.
+const BUILTIN_DECISION = ['\\b(i|we) (should|shall|may|can)\\b', '\\byou (want|would like|prefer|decide)\\b', '\\bwhich (one|option|version|way)\\b',
+  '\\byour call\\b', '\\bsay the word\\b', '\\bme to\\b'];
+const BUILTIN_EVENT = ['\\b(once|when|after|as soon as|before|if)\\b'];
+/** A line or a command block that hands a step to someone else: it is what an ordered step waits for. */
+function stepsElsewhere(text, cwd) {
+  return /^[ \t>*_`-]*(?:\*\*)?(?:BLOCKED|HAND STEP|WAITING)(?:\*\*)?:\s*\S/m.test(text) || /```/.test(text)
+    || loadPatterns(cwd, 'hand_step_patterns', BUILTIN_HAND_STEP).test(stripQuoted(text));
+}
+
 /** The sentence of `text` around the match at `index`. */
 function sentenceAt(text, index) {
   const start = Math.max(text.lastIndexOf('. ', index), text.lastIndexOf('\n', index), -1) + 1;
@@ -393,7 +413,13 @@ process.stdin.on('end', () => {
     // The autonomous line counts only while the mode really holds — outside it, it is no way out.
     const filed = AUTONOMOUS_LINE.test(seen.finalText) && autonomousMode(input.transcript_path, cwd);
     if (!afterOther && !seen.asked && !NO_TOOL_LINE.test(seen.finalText) && !filed) {
-      uniq(tail.match(loadPatterns(cwd)), hits);
+      const event = loadPatterns(cwd, 'handoff_event_patterns', BUILTIN_EVENT);
+      const decision = loadPatterns(cwd, 'handoff_decision_patterns', BUILTIN_DECISION);
+      const says = (rx, t) => { rx.lastIndex = 0; return rx.test(t); };
+      uniq([...tail.matchAll(loadPatterns(cwd))].filter((m) => {
+        const sentence = sentenceAt(tail, m.index);
+        return m[0].includes('?') || !says(event, sentence) || says(decision, sentence);
+      }).map((m) => m[0]), hits);
       // A named hand step is a named turn end (core ASK OR ACT: "a hand step for the operator — end with
       // the command block"): a reply that carries one (a hand-step line or a command block) may hand
       // over ("let me know when it is plugged in"). A closing QUESTION still blocks — only hits without
@@ -421,7 +447,11 @@ process.stdin.on('end', () => {
       // running watcher, passed only by a reworded re-issue - each re-issue repeats the whole reply on the full
       // context. Without a live waiter the line excuses nothing.
       const runningNamed = seen.waiting && /^[ \t>*_`-]*(?:\*\*)?RUNNING(?:\*\*)?:\s*\S/m.test(seen.finalText);
+      const after = loadPatterns(cwd, 'announce_after_patterns', BUILTIN_AFTER);
+      const elsewhere = stepsElsewhere(seen.finalText, cwd);
       for (const m of runningNamed ? [] : body.matchAll(rx)) {
+        after.lastIndex = 0;
+        if (elsewhere && after.test(sentenceAt(body, m.index))) continue;
         // A running waiter excuses only the announcement whose sentence names what it waits for.
         cond.lastIndex = 0;
         if (seen.waiting && cond.test(sentenceAt(body, m.index))) continue;

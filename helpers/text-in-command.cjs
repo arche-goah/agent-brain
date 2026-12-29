@@ -52,7 +52,10 @@ const FIRST_CD = /^\s*(?:(?:export\s+)?[A-Za-z_]\w*=(?:"[^"\n]*"|\$\(\s*mktemp(?
 
 /** The path a word names, with the variables and the `cd` of the command before it; null when it cannot be told. */
 function located(word, before, depth = 0) {
-  if (depth > 3 || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(word)) return null;
+  // `../x` counts from the folder of the `cd`: only a leading `..` of a relative word, resolved below. Measured 2026-12-29 on
+  // the macOS instance: of 77 heredocs held in auto mode since 12-24, 8 only wrote `../x` from a work tree in the scratchpad.
+  const up = /^(?:\.\.\/)+(?!\.\.?(?:\/|$))/.exec(word);
+  if (depth > 3 || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(up ? word.slice(up[0].length) : word)) return null;
   const v = /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))((?:[\\/].*)?)$/.exec(word);
   if (/[$`*?]/.test(v ? v[3] : word)) return null;
   if (!v && /^(?:[\w.-]+\/)*[\w.-]+$/.test(word)) {   // relative
@@ -60,7 +63,10 @@ function located(word, before, depth = 0) {
     if (!cd || before.match(/\b(?:cd|pushd|popd)\b/g).length !== 1) return null;
     const dir = located(cd[1].replace(/"/g, ''), before.slice(0, cd[0].lastIndexOf('cd')), depth + 1);
     // behind `;` a `cd` that failed leaves the command where it was
-    return dir && (cd[2] === '&&' || fs.existsSync(dir)) ? `${dir.replace(/\/$/, '')}/${word}` : null;
+    if (!dir || !(cd[2] === '&&' || fs.existsSync(dir))) return null;
+    if (!up) return `${dir.replace(/\/$/, '')}/${word}`;
+    // `..` is the parent of the REAL folder, also behind a link; a folder that is not there yet is not resolved
+    try { return slashed(path.resolve(fs.realpathSync(dir), word)).replace(/\/$/, ''); } catch (_) { return null; }   // CHECK-OK: null keeps the hold
   }
   if (!v) return word;
   const name = v[1] || v[2];
@@ -171,6 +177,14 @@ function runsOne(code, targets) {
   return false;
 }
 
+/** Does a `}`, `done`, `fi` or `esac` send its output on? Read per simple command, never in the words of a quoted text: a
+ *  `--title "... fps fields ..."` beside a `<name@host>` was read as `fi ... >` and held (measured 2026-12-29). */
+function closesOnward(code) {
+  const seps = [];
+  return segments(code, seps).some((s, i) => /^\s*(?:\}|(?:done|fi|esac)(?![\w.\/-]))/.test(s)
+    && (words(s).some((w) => w.redirect) || /^\|(?!\|)/.test((seps[i] || '').trim())));
+}
+
 /** Every heredoc only feeds an interpreter or writes a temp file, and no shell runs what was written. */
 function scratchHeredoc(cmd, project) {
   envTemp = ownTemp(project);
@@ -199,7 +213,7 @@ function scratchHeredoc(cmd, project) {
     after = after < 0 ? code.length : after;
   }
   // the end of a group or loop around the heredoc sends its output on, and so does an `exec` before it
-  if (found && /^\s*[)|>]|(?:^|[\s;])(?:\}|done|fi|esac)[^\n;&]*[|>]/m.test(code.slice(after))) return false;
+  if (found && (/^\s*[)|>]/m.test(code.slice(after)) || closesOnward(code.slice(after)))) return false;
   if (/\bexec\b[^\n;]*>/.test(code)) return false;
   return found && !runsOne(code, written);
 }
