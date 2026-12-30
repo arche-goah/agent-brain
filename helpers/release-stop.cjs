@@ -9,7 +9,8 @@
  * everyday sentences that a list of orders took for a go ("Once he has answered, cut the release", "Morgen" to "cut
  * now?"). A wrong go lets a tag out, a wrong stop costs one line. So a stop stands until the call carries CONDITION-MET:
  * the event that met it, or the operator's newer order in his own words - and a quote is looked up in what he wrote after
- * the stop (quoteCheck).
+ * the stop (quoteCheck). The quoted sentence has to name the release, or answer a question that does: "ok" and "go on"
+ * are his words too (Windows review of #1326).
  *   - a stop is a whole form with the cut word in it; a question is none; the newest one counts;
  *   - an answer in the question tool is read with what was asked: "Cut the release now?" - "No, not yet", "Shall I hold
  *     the release?" - "Yes" and "Yes, after his feedback" are stops;
@@ -49,7 +50,8 @@ const BUILTIN = {
     '\\bno\\s+(?:more\\s+|new\\s+|next\\s+)?(?:beta|version)s?\\s+(?:yet|today|for\\s+now|until|before|without)\\b',
     '^cut:\\s+(?:no|nope|not|never|later|wait|hold|stop|don[\'’]?t)\\b',
   ],
-  ask_wait_words: ['\\b(?:hold|wait|stop|skip|cancel|postpone|delay|pause|later|until|not\\s+(?:yet|now))\\b'],
+  // `until the next release` names a time, it asks for no waiting - unless a release is what waits (Windows review of #1336)
+  ask_wait_words: ['\\b(?:hold|wait|stop|skip|cancel|postpone|delay|pause|later|not\\s+(?:yet|now))\\b', `\\buntil\\b(?!\\s+(?:(?:the|a|our|your)\\s+)?(?:(?:next|new|coming)\\s+)?${CUT})`, `\\b${CUT}[^\\n?]*\\buntil\\b`],
   answer_wait_words: ['\\b(?:hold|wait|postpone|delay|pause|later|until|not|don[’\']?t|after|once|when|if|before|first|unless|tomorrow|tonight|as\\s+soon\\s+as)\\b'],
 };
 const ALTERNATIVE = /\s(?:or|oder)\s/i;
@@ -113,8 +115,8 @@ function wordsOf(line, answered, { cutWords, askWait, answerWait }) {
       // what is asked, not the lines that explain it ("the audit is not in yet. Shall I cut the release?")
       const asked = m && ((m[1].slice(-4000).match(/[^.!?\n]*(?:\.(?!\s)[^.!?\n]*)*\?/g) || []).join(' ') || m[1].slice(-4000));
       if (!m || !cutWords.test(m[1]) || ALTERNATIVE.test(asked)) return { text: m ? m[2] : t };
-      if (askWait.test(asked)) return { text: YES.test(m[2]) ? `cut: no (${m[2].replace(/\s+/g, ' ')})` : m[2], raw: m[2] };
-      return { text: `cut: ${YES.test(m[2]) && answerWait.test(m[2]) ? 'no ' : ''}${m[2].replace(/\s+/g, ' ')}`, raw: m[2] };
+      if (askWait.test(asked)) return { text: YES.test(m[2]) ? `cut: no (${m[2].replace(/\s+/g, ' ')})` : m[2], raw: m[2], onCut: true };
+      return { text: `cut: ${YES.test(m[2]) && answerWait.test(m[2]) ? 'no ' : ''}${m[2].replace(/\s+/g, ' ')}`, raw: m[2], onCut: true };
     });
   }
   if (d.message.role !== 'user') return [];
@@ -122,21 +124,24 @@ function wordsOf(line, answered, { cutWords, askWait, answerWait }) {
   return t === null || isNotification(t) || /^Stop hook feedback:/.test(t) ? [] : [{ text: t }];
 }
 
-/** The newest stop: { stop: the operator's sentence or '', later: his texts after it }. `strip` and `split`: the gate's own
+/** The newest stop: { stop: the operator's sentence or '', later: his sentences after it, each { text, onCut: it names the
+ *  release or answers a question that does } }. A line behind `>` is somebody else's. `strip` and `split`: the gate's own
  *  readers of a message. */
 function standingStop(transcriptPath, cwd, strip, split) {
   const ask = { cutWords: forms(cwd, 'cut_words'), askWait: forms(cwd, 'ask_wait_words'), answerWait: forms(cwd, 'answer_wait_words') };
   const stops = forms(cwd, 'stop_patterns');
   const answered = questionAnswers();
+  const names = new RegExp(`${ask.cutWords.source}|\\bpublish\\w*|\\bv\\d+\\.\\d+|\\b\\d+\\.\\d+\\.\\d+|\\b(?:${CUT}|ship)\\s+${OBJECT}`, 'iu');
+  const kept = (list, onCut) => list.map((t) => ({ text: t, onCut: Boolean(onCut) || (names.test(t) && !/\?\s*$/.test(t)) }));   // a question of his is no order
   let stop = '', later = [];
   const read = (line) => {
     // a line that can be neither the operator's word nor the question tool's call is not parsed
     if (!/"role":\s*"user"|queued_command|AskUserQuestion/.test(line) || (/"tool_result"/.test(line) && !/"answers"/.test(line))) return;
-    for (const { text, raw } of wordsOf(line, answered, ask)) {
+    for (const { text, raw, onCut } of wordsOf(line, answered, ask)) {
       const own = operatorWords(text);
       const said = split(strip(own));
       const at = said.findLastIndex((x) => stops.test(x) && !/\?\s*$/.test(x.replace(/^cut: /, '')));
-      if (at >= 0) { stop = raw || said[at]; later = raw ? [] : [said.slice(at + 1).join(' ')]; } else if (stop) later.push(raw || own);
+      if (at >= 0) { stop = raw || said[at]; later = raw ? [] : kept(said.slice(at + 1)); } else if (stop) later.push(...(raw ? kept([raw], onCut) : kept(split(own.replace(/^\s*>.*$/gm, '')))));
     }
   };
   const fd = fs.openSync(transcriptPath, 'r');
@@ -168,7 +173,9 @@ function quoteCheck(met, { stop, later }) {
   if (!said) return 'The line calls on the operator without his words in quotes';
   const q = flatten(said[1]);
   const whole = (t) => { const text = flatten(t); for (let i = text.indexOf(q); q && i >= 0; i = text.indexOf(q, i + 1)) if (!/[\p{L}\p{N}]$/u.test(text.slice(0, i)) && !/^[\p{L}\p{N}]/u.test(text.slice(i + q.length))) return true; return false; };
-  return later.some(whole) || q === flatten(stop) ? '' : `"${said[1].slice(0, 80)}" stands in nothing he wrote after the stop (a sentence that is the stop itself: quote it whole)`;
+  if (q === flatten(stop) || later.some((x) => x.onCut && whole(x.text))) return '';
+  if (later.some((x) => whole(x.text))) return `"${said[1].slice(0, 80)}" are his words, but the sentence names no release and answers no question about one`;
+  return `"${said[1].slice(0, 80)}" stands in nothing he wrote after the stop (a sentence that is the stop itself: quote it whole)`;
 }
 
 module.exports = { cutCall, standingStop, quoteCheck, forms };
