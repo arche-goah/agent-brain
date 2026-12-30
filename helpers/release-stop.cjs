@@ -131,7 +131,9 @@ function standingStop(transcriptPath, cwd, strip, split) {
   const ask = { cutWords: forms(cwd, 'cut_words'), askWait: forms(cwd, 'ask_wait_words'), answerWait: forms(cwd, 'answer_wait_words') };
   const stops = forms(cwd, 'stop_patterns');
   const answered = questionAnswers();
-  const names = new RegExp(`${ask.cutWords.source}|\\bpublish\\w*|\\bv\\d+\\.\\d+|\\b\\d+\\.\\d+\\.\\d+|\\b(?:${CUT}|ship)\\s+${OBJECT}`, 'iu');
+  // three parts are a version, a date with its year or an IP address is none; "tag it" is an order, "tag them in the post" is
+  // other work (second Windows review of #1336)
+  const names = new RegExp(`${ask.cutWords.source}|\\bpublish\\w*|\\bv\\d+\\.\\d+|(?<![\\d.])\\d+\\.\\d+\\.\\d{1,3}(?!\\.?\\d)|\\b(?:${CUT}|ship)\\s+(?!(?:it|them|both|all)\\b(?!${END}|\\s+(?:${WHEN}|please\\b|as\\b)))${OBJECT}`, 'iu');
   const kept = (list, onCut) => list.map((t) => ({ text: t, onCut: Boolean(onCut) || (names.test(t) && !/\?\s*$/.test(t)) }));   // a question of his is no order
   let stop = '', later = [];
   const read = (line) => {

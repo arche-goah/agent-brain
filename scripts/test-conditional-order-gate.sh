@@ -283,7 +283,7 @@ run_case cut-lift block Bash "{\"command\":\"$TAG  # CONDITION-MET: stop \\\"do 
 mk "$T/cut-same.jsonl" '"do not cut the release yet. No, wait: cut it now, all is in."' 0 ''
 met cut-same allow "cut it now"
 # his words, but no order for the release: they name none and answer no question about one (Windows review of #1326)
-mk "$T/cut-ok.jsonl" '"do not cut the release yet"' 0 '' '"ok\ngo on\n> cut the release now\nwhat does he mean by that?\nwhat did he say about the release?\nwake me at 14.30\npublish 1.3.6 now\ntag it"'
+mk "$T/cut-ok.jsonl" '"do not cut the release yet"' 0 '' '"ok\ngo on\n> cut the release now\nwhat does he mean by that?\nwhat did he say about the release?\nwake me at 14.30\npublish 1.3.6 now\ntag it\nthe opening is on 30.12.2026\nthe server is 192.0.2.12\ntag them in the post\nship it to my address\ntag it as beta\nwe take 1.4.0."'
 met cut-ok block "ok"
 met cut-ok block "go on"
 met cut-ok block "cut the release now"
@@ -291,6 +291,13 @@ met cut-ok block "what did he say about the release?"
 met cut-ok block "wake me at 14.30"
 met cut-ok allow "publish 1.3.6 now"
 met cut-ok allow "tag it"
+# second Windows review of #1336: a date with its year and an address are no version, "tag them in the post" is other work
+met cut-ok block "the opening is on 30.12.2026"
+met cut-ok block "the server is 192.0.2.12"
+met cut-ok block "tag them in the post"
+met cut-ok block "ship it to my address"
+met cut-ok allow "tag it as beta"
+met cut-ok allow "we take 1.4.0"
 # the line stands in the call it is meant for: one written for another call of the turn lifts nothing
 mk "$T/cut-otherline2.jsonl" '"do not cut the release yet"' 0 "\"CONDITION-MET: his review of the docs PR - approve, today 19:22\""
 run_case cut-otherline2 block Bash "{\"command\":\"$TAG\"}"
