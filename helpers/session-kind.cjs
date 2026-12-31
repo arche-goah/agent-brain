@@ -111,6 +111,7 @@ function load(root = ROOT()) {
     topic_header: pick('topic_header', 'Topic'),
     shared_context: joined(core.shared_context, inst.shared_context),
     kinds,
+    opening_prompt: String(pick('opening_prompt', '')).trim(),
     default_kind: kinds[pick('default_kind')] ? pick('default_kind') : Object.keys(kinds)[0],
     areas: entries(pick('areas', {}), ['plugins', 'servers', 'skills', 'words']), projects: withLoads(entries(pick('projects', {}), ['words', 'repos'])), resume_command: pick('resume_command', ''),
     helper_label: String(pick('helper_label', 'helper')), helper_context: pick('helper_context', ''), helper_opening: pick('helper_opening', ''), main_context: pick('main_context', ''),

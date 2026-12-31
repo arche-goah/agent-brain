@@ -59,8 +59,8 @@ for (const [shell, rc] of [[zsh, '.zshrc'], [bash, process.platform === 'darwin'
   fs.mkdirSync(path.join(B, 'sub'), { recursive: true }); fs.mkdirSync(B + 'torm', { recursive: true });
   const call = (dir, line, PATH = `${path.join(H, 'bin')}:/usr/bin:/bin`) => spawnSync(shell, ['-c', `${S.block('posix', [B])}\n${line}`], { cwd: dir, encoding: 'utf8', env: { HOME: H, PATH } }).stdout.trim();
   const L = `node ${B}/core/helpers/session-start.cjs start -`;
-  let got = [call(B, 'claude'), call(path.join(B, 'sub'), 'claude -r x'), call(B, 'claude "a task"'), call(B, 'claude -p x'), call(B + 'torm', 'claude'), call(H, 'claude')];
-  ok('bare starts and resumes in the brain ask, everything else is plain claude', JSON.stringify(got) === JSON.stringify([L, `${L} -r x`, 'claude a task', 'claude -p x', 'claude', 'claude']), got);
+  let got = [call(B, 'claude'), call(path.join(B, 'sub'), 'claude -r x'), call(B, 'claude "a task"'), call(B, 'claude -p x'), call(B + 'torm', 'claude'), call(H, 'claude'), call(B, 'claude 2 website'), call(B, 'claude 20 tests fail'), call(H, 'claude 2 website')];
+  ok('bare starts and resumes in the brain ask, everything else is plain claude', JSON.stringify(got) === JSON.stringify([L, `${L} -r x`, 'claude a task', 'claude -p x', 'claude', 'claude', `${L} 2 website`, 'claude 20 tests fail', 'claude 2 website']), got);
   fs.renameSync(path.join(B, 'core'), path.join(B, 'away')); ok('without the launcher claude still starts', call(B, 'claude') === 'claude'); fs.renameSync(path.join(B, 'away'), path.join(B, 'core'));
   fs.mkdirSync(path.join(H, 'nonode')); fs.copyFileSync(path.join(H, 'bin', 'claude'), path.join(H, 'nonode', 'claude'));
   ok('without node too', call(B, 'claude', path.join(H, 'nonode') + ':/bin') === 'claude' || fs.existsSync('/bin/node'));

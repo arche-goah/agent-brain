@@ -6,7 +6,8 @@ then, and for every start that does not go through the launcher, `claude` starts
 ## What the person sees
 
 `claude` asks two things before it starts: what kind of session (Enter = the first row), then which project (Enter = the general
-area). Everything can be typed at once: `2 website`. Two more questions come only when they are needed: an unknown name shows
+area). Everything can be typed at once: `2 website`, or behind the command: `claude 2 website`. The session then opens by itself
+with its start report (`"opening_prompt"` in the data is what it is sent; `""` = it waits for the person). Two more questions come only when they are needed: an unknown name shows
 the related projects first, and a project whose technical session already runs asks whether this one is its helper. `b` goes back
 on every screen.
 
@@ -47,7 +48,7 @@ function claude {
   case "$(pwd -P)/" in
     '/path/to/brain/'*) launcher='/path/to/brain/core/helpers/session-start.cjs';;
   esac
-  if [[ -f "$launcher" && ( $# -eq 0 || "$1" == "-r" || "$1" == "--resume" ) ]] && command -v node >/dev/null; then
+  if [[ -f "$launcher" && ( $# -eq 0 || "$1" == "-r" || "$1" == "--resume" || "$1" == [1-9] ) ]] && command -v node >/dev/null; then
     node "$launcher" start - "$@"
   else
     command claude "$@"
@@ -65,7 +66,7 @@ For PowerShell (the text is checked, its run on a Windows machine is not yet mea
 function claude {
   $brain = @('C:\path\to\brain') | Where-Object { "$PWD\".StartsWith("$_\", [StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1
   $launcher = "$brain\core\helpers\session-start.cjs"
-  if ($brain -and ($args.Count -eq 0 -or $args[0] -cin '-r', '--resume') -and (Test-Path -LiteralPath $launcher) -and (Get-Command node -ErrorAction SilentlyContinue)) {
+  if ($brain -and ($args.Count -eq 0 -or $args[0] -cmatch '^(-r|--resume|[1-9])$') -and (Test-Path -LiteralPath $launcher) -and (Get-Command node -ErrorAction SilentlyContinue)) {
     node $launcher start - @args
   } else {
     $exe = Get-Command claude -CommandType Application | Where-Object Extension -in '.exe', '.cmd' | Select-Object -First 1

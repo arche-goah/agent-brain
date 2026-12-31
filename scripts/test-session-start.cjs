@@ -65,8 +65,10 @@ const context = (id) => spawnSync('node', [kindHook, 'context', '--transcript', 
 
   console.log('- screens');
   r = await go(['-'], ['']); ok('Enter = default kind, general, everything loaded', r.rec.kind === 'technical' && !r.rec.topic && !r.set && r.rec.name === 'technical-general', r);
-  ok('id, name and record belong together', r.args.join(' ') === `--session-id ${r.env.CLAUDE_SESSION_RECORD} --name technical-general` && recs()[0].id === r.env.CLAUDE_SESSION_RECORD, r.args);
+  ok('id, name and record belong together', r.args.join(' ') === `--session-id ${r.env.CLAUDE_SESSION_RECORD} --name technical-general Session start` && recs()[0].id === r.env.CLAUDE_SESSION_RECORD, r.args);
   r = await go(['-'], ['2', '']); ok('2, Enter = general creative', r.rec.kind === 'creative' && !r.rec.topic, r);
+  r = await go(['-', '2', 'website'], []); ok('the same line typed behind the command: nothing left to ask', r.rec && r.rec.kind === 'creative' && r.rec.topic === 'website', r);
+  write(rules, { ...DATA, opening_prompt: '' }); r = await go(['-'], ['']); ok('without an opening prompt the session waits for the person', r.args.slice(-2).join(' ') === `--name ${r.rec.name}`, r.args); write(rules, DATA);
   r = await go(['-'], ['2 website']); ok('kind and project in one line', r.rec.kind === 'creative' && r.rec.topic === 'website' && r.left === 0, r);
   r = await go(['-'], ['please homepage technical']); ok('kind word last, filler, a project word', r.rec.kind === 'technical' && r.rec.topic === 'website', r);
   r = await go(['-'], ['creative coding', '1']); ok("a project's name wins over a kind word, only the kind is asked", r.rec.topic === 'creative-coding' && r.rec.kind === 'technical', r);
