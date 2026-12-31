@@ -1170,6 +1170,29 @@ def classify(args, cls_file, chans, seen_file=None):
     return 0
 
 
+def line_of(i):
+    """The printed line of one open item. The state file keeps it too: a project session shows all of its own items, not only
+    those among the N oldest (helpers/project-start.cjs)."""
+    if i["n"] > 1 and i.get("ours", "")[:10] >= i["first"]:
+        age = f"!! reported in {i['n']} sessions since {i['first']}, last own move {i['ours'][:10]} — still ours"
+    elif i["n"] > 1 and "ours" in i:
+        age = f"!! reported in {i['n']} sessions since {i['first']}, nothing done yet"
+    elif i["n"] > 1:
+        # No own move is measured for this source — "nothing done yet" would be a claim.
+        age = f"!! reported in {i['n']} sessions since {i['first']}, still open (own moves not measured here)"
+    else:
+        age = "first report"
+    # A date marker is a claim about the work, the work's record is the measurement: a
+    # passed date says the marker went stale OR the work is missing, never which one.
+    if i["overdue"].startswith("due today"):
+        age = f"!! {i['overdue']} — do it, then move or drop the waiting-until line; " + age
+    elif i["overdue"]:
+        age = (f"!! {i['overdue']} — that date has passed: read the work's own record before calling it "
+               "undone, then move or drop the waiting-until line; " + age)
+    why = f" ({i['why']})" if i["why"] else ""
+    return (f"- [{i['kind']}|{i['cls']}] {i['date']} {i['ref']} — {i['who']}: {i['text']} — {age}{why}{topic_tag(i)}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     # None = not given (a hand run): ask eco_owner.py. "" = given empty: eco_owner.py found none.
@@ -1376,6 +1399,9 @@ def main():
         # once as "tick it", never as open work (audit-audit 2026-11-02, package D).
         if it.get("tick"):
             it["cls"] = "tick"
+        rec.pop("open", None)
+        if not it["wait"] and not it["parked"] and it["cls"] != "tick":
+            rec["open"] = {"kind": it["kind"], "scope": it["scope"], "cls": it["cls"], "text": it["text"], "line": line_of(it)}
     # A source that failed keeps its old counters — a failed read is not "handled". A further
     # channel's ids carry `<label>:`; with the channel file unreadable, every such id is kept.
     labels = tuple(f"{c['label']}:" for c in chans[1:])
@@ -1481,24 +1507,7 @@ def main():
                   "from the second turn, unless the first message orders the work:")
         if i in fold:
             continue
-        if i["n"] > 1 and i.get("ours", "")[:10] >= i["first"]:
-            age = f"!! reported in {i['n']} sessions since {i['first']}, last own move {i['ours'][:10]} — still ours"
-        elif i["n"] > 1 and "ours" in i:
-            age = f"!! reported in {i['n']} sessions since {i['first']}, nothing done yet"
-        elif i["n"] > 1:
-            # No own move is measured for this source — "nothing done yet" would be a claim.
-            age = f"!! reported in {i['n']} sessions since {i['first']}, still open (own moves not measured here)"
-        else:
-            age = "first report"
-        # A date marker is a claim about the work, the work's record is the measurement: a
-        # passed date says the marker went stale OR the work is missing, never which one.
-        if i["overdue"].startswith("due today"):
-            age = f"!! {i['overdue']} — do it, then move or drop the waiting-until line; " + age
-        elif i["overdue"]:
-            age = (f"!! {i['overdue']} — that date has passed: read the work's own record before calling it "
-                   "undone, then move or drop the waiting-until line; " + age)
-        why = f" ({i['why']})" if i["why"] else ""
-        print(f"- [{i['kind']}|{i['cls']}] {i['date']} {i['ref']} — {i['who']}: {i['text']} — {age}{why}{topic_tag(i)}")
+        print(line_of(i))
     if skip:
         print(f"- [more] {len(hidden['ai'])} more own, {len(hidden['human'])} more for the operator and "
               f"{len(hidden['standing'])} more under a standing approval (newer than the ones above) - "
