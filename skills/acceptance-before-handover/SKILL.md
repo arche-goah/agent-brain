@@ -50,6 +50,8 @@ core brain"; and: "find out why you do not really follow my word".
    reason - every point, in the record (a point fell away silently on 2026-12-04). Price: one agent per handover
    (measured in one instance session 2026-11-23 on the smallest model: 140-165k tokens and 30-100 s for 2-12 images);
    pick the smallest model that can read images.
+   A report counts for the picture its reader saw. A new layout or a changed picture gets a new reader; when an old report is
+   kept for a small change, the tool notes it and the operator is told that nobody has read this version.
 7. **Sheet for third parties** (a plan, a list, a rider someone else acts on): every statement on it gets its source -
    the operator's word with its date, a measurement, or a file. A statement nobody said does not go on the sheet; a
    correction from the chat is applied to the sheet, never copied onto it as a remark (2026-12-04: "the house provides
