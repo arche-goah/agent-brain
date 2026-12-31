@@ -27,7 +27,8 @@ bad() { echo "  FAIL $1"; fail=1; }
 
 mkdir -p "$T/home" "$T/bin"
 printf '#!/bin/sh\nexit 1\n' > "$T/bin/gh"; chmod +x "$T/bin/gh"
-printf '[user]\n\tname = t\n\temail = t@example.org\n[protocol "file"]\n\tallow = always\n[core]\n\tlongpaths = true\n[init]\n\tdefaultBranch = main\n' > "$T/gitconfig"
+printf '[user]\n\tname = t\n\temail = t@example.org\n[protocol "file"]\n\tallow = always\n[core]\n\tlongpaths = true\n[init]\n\tdefaultBranch = main\n[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n' > "$T/gitconfig"
+# maintenance off: git packed the throwaway core in the background while the next step cloned it ("failed to copy file")
 export HOME="$T/home" GIT_CONFIG_GLOBAL="$(native "$T/gitconfig")" GIT_CONFIG_NOSYSTEM=1 BOOTSTRAP_STATUSLINE=0 PATH="$T/bin:$PATH"
 unset BOOTSTRAP_CORE_REF
 
@@ -35,7 +36,9 @@ unset BOOTSTRAP_CORE_REF
 # v1.0.0, v1.9.0, v1.10.0, a pre-release v1.11.0-beta.1, and one unreleased commit on top.
 make_core() { # make_core <dir> <tag>...
   local c="$1" v; shift
-  mkdir -p "$c"; cp -r "$ROOT/templates" "$ROOT/helpers" "$c/"
+  # scripts/ too: the brain's git hooks call them. Without them no commit check ran here, and a check that held the first
+  # commit of every new brain went out with a green fixture (measured 2026-12-31, v2.2.0)
+  mkdir -p "$c"; cp -r "$ROOT/templates" "$ROOT/helpers" "$ROOT/scripts" "$c/"
   git -C "$c" init -q; git -C "$c" add -A; git -C "$c" commit -qm base
   for v in "$@"; do echo "$v" > "$c/VERSION"; git -C "$c" add -A; git -C "$c" commit -qm "$v"; git -C "$c" tag "$v"; done
   echo unreleased > "$c/VERSION"; git -C "$c" add -A; git -C "$c" commit -qm unreleased
@@ -62,6 +65,7 @@ d=$(drift)
 case "$d" in *"data file(s) of core/templates"*) bad "data files missing after bootstrap: '$d'";; *) ok "every helper-read template data file is in .claude/rules/";; esac
 [ -f "$T/b1/.claude/rules/skill-gate.json" ] && [ -f "$T/b1/.claude/rules/operator-only.json" ] && [ -f "$T/b1/.claude/rules/decision-review.json" ] \
   && ok "the trial's missing files and the script-read files are there" || bad "rules: $(ls "$T/b1/.claude/rules")"
+[ ! -f "$T/b1/.claude/rules/session-kinds.json" ] && ok "the session kinds are left to their own set-up, not copied whole" || bad "session-kinds.json copied"
 rm -f "$T/b1/.claude/rules/skill-gate.json"; d=$(drift)
 case "$d" in *"data file(s) of core/templates"*skill-gate.json*) ok "control: a file taken away is named";; *) bad "control: not named: '$d'";; esac
 
@@ -82,7 +86,7 @@ case "$out" in *"no release tag (vX.Y.Z)"*) ok "no release tag: said so";; *) ba
 
 # 6 the hand-copied templates follow the pinned core/, not the clone the script runs from (stranger
 #   trial 2026-11-01: the newest tag sat 187 commits behind the clone, templates and core disagreed)
-C="$T/core-tpl"; mkdir -p "$C"; cp -r "$ROOT/templates" "$ROOT/helpers" "$C/"
+C="$T/core-tpl"; mkdir -p "$C"; cp -r "$ROOT/templates" "$ROOT/helpers" "$ROOT/scripts" "$C/"
 echo "PINNED-TEMPLATE-MARKER" >> "$C/templates/CLAUDE.md"
 git -C "$C" init -q; git -C "$C" add -A; git -C "$C" commit -qm base; git -C "$C" tag v3.0.0
 boot b5
