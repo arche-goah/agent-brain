@@ -28,7 +28,8 @@
  *
  *   prompt                       UserPromptSubmit hook (plugin hooks): at the session's first operator prompt asks for
  *                                what is unknown (kind first, then topic); once the kind is known gives its context
- *                                and its start files ONCE per session (state .claude-state/session-kind/<id>.json)
+ *                                and its start files ONCE per session (state .claude-state/session-kind/<id>.json);
+ *                                a session started without the launcher also gets its name then, once, unless it has one
  *   show --transcript <p>        {kind, kind_source, label, topic, topic_source} as JSON (a status line reads it)
  *   tag --transcript <p>         "<label>: <topic>" / "<label>" / "" - for a status line. The core's own (statusline.cjs)
  *                                calls state() and tag(), in the kind's `color` ("r;g;b"); `"statusline": false` = off
@@ -267,7 +268,8 @@ function ofKind(input, root) {
   const sid = sidOf(tp, input.session_id);
   const given = readJson(stateFile(root, sid)) || {};
   const own = !!data.kinds[launched(sid, root).kind];
-  if ((own || !data.ask) && given.context && given.files) return '';
+  const named = own || given.title || !!input.session_title;
+  if ((own || !data.ask) && given.context && given.files && named) return '';
   const recs = own ? [] : records(tp);
   const st = state(tp, data, recs);
   const parts = [];
@@ -277,9 +279,27 @@ function ofKind(input, root) {
     const q = question(st, data);
     if (q) parts.push(`${q} After the answer${st.kind ? '' : 's'}, run \`node "${__filename}" context --transcript "${tp}"\` and follow what it prints.`);
   }
+  const asks = parts.length > 0;
   const g = giveOnce(tp, input.session_id, st, data, root);
   if (g) parts.push(g);
-  return parts.join('\n');
+  const title = !named && st.kind && !asks ? titleOnce(sid, st, data, root) : '';
+  const text = parts.join('\n');
+  return title ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', sessionTitle: title, ...(text ? { additionalContext: text } : {}) } }) : text;
+}
+
+/** The name the launcher would have given (kind-project), for a session it did not start. Written down before it is set, so it
+ *  is set once: a person's /rename later stays. */
+function titleOnce(sid, st, data, root) {
+  try {
+    const S = require('./session-start.cjs'); const { registry, alive } = require('./session-areas.cjs');
+    const p = st.topic && S.resolve(st.topic, S.projects(root, data));
+    const topic = p ? p.id : slug(st.topic);
+    const { name } = S.makeRecord({ kind: st.kind, topic, label: st.topic }, root, data, registry().filter((r) => r.sessionId !== sid && alive(r.pid)));
+    const sf = stateFile(root, sid);
+    fs.mkdirSync(path.dirname(sf), { recursive: true });
+    fs.writeFileSync(sf, JSON.stringify({ ...readJson(sf), title: name }));
+    return name;
+  } catch (e) { return ''; }  // CHECK-OK: a name is a convenience; without one the session keeps the harness's own
 }
 
 /** The kind's context and start files, ONCE per session each, as soon as they can be given ('' = nothing new). */

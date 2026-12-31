@@ -22,6 +22,11 @@ What a project is called is data: id, `label`, `words` and `repos` in `.claude/r
 fewer ("web", "tour") counts in running text only as the label exactly as written, because it means something else too often.
 A ledger folder whose name differs from the project's goes into `words`.
 
+## The session's name
+
+The launcher names a session after kind and project (`technical-website`). A session started without it gets the same name with the
+first prompt after its kind is known, once, and only when it has no name of its own.
+
 ## Nothing gets lost
 
 - The report says that lines were left out and where the whole one lies: `.claude-state/bootup-bg/<session>.full`.

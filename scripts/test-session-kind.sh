@@ -23,10 +23,12 @@ echo x > "$P/docs/works/river-light.md"; echo x > "$P/docs/map.md"
 export CLAUDE_PROJECT_DIR="$(native "$P")"
 unset CLAUDE_SESSION_KIND CLAUDE_SESSION_TOPIC
 TP="$T/s1.jsonl"; : > "$TP"
-say() { # say <prompt> [transcript]
+raw() { # raw <prompt> [transcript]: what the hook prints
   local tp="${2:-$TP}"
   node -e 'process.stdout.write(JSON.stringify({prompt:process.argv[1],transcript_path:process.argv[2],session_id:"x"}))' "$1" "$(native "$tp")" | node "$H" prompt
 }
+# say: the text the session gets of it, also when a name travels with it
+say() { raw "$@" | node -e 'let b="";process.stdin.on("data",(c)=>b+=c).on("end",()=>{let t=b;try{t=JSON.parse(b).hookSpecificOutput.additionalContext||""}catch(e){}process.stdout.write(t)})'; }
 fresh() { rm -rf "$P/.claude-state"; : > "$TP"; }
 inst() { printf '%s' "$1" > "$P/.claude/rules/session-kinds.json"; }
 answer() { # answer <transcript> <header> <answer>
@@ -166,5 +168,24 @@ n="$(reads 'one')"; [ "$n" -ge 1 ] && ok "the prompt that gives the context read
 n="$(reads 'two')"; [ "$n" = 0 ] && ok "the next prompt does not" || bad "second prompt read it $n times"
 inst '{"ask":true}'
 n="$(reads 'three')"; [ "$n" -ge 1 ] && ok "with asking on it is still read (control)" || bad "ask on: read it $n times"
+
+# --- 2026-12-31: a session started without the launcher gets the name the launcher would give, once
+title() { raw "$@" | node -e 'let b="";process.stdin.on("data",(c)=>b+=c).on("end",()=>{let o={};try{o=JSON.parse(b).hookSpecificOutput}catch(e){}process.stdout.write(`${o.sessionTitle||""}|${/SESSION KIND/.test(o.additionalContext||"")}|${/SESSION KIND/.test(b)}`)})'; }
+export CLAUDE_CONFIG_DIR="$(native "$T/cfg")" SESSION_AREAS_ALIVE='11'; mkdir -p "$T/cfg/sessions"
+inst '{"ask":true,"projects":{"river-light":{"label":"River Light","words":["river"]}}}'; fresh
+out="$(raw 'hello')"; hasnt "name: none while the kind is asked" "$out" 'sessionTitle'
+answer "$TP" "Session kind" "Creative"; answer "$TP" "Topic" "river"
+t="$(title 'next')"; [ "$t" = 'creative-river-light|true|true' ] && ok "name: kind and project, with the kind's text beside it" || bad "name: $t"
+t="$(title 'more')"; [ "$t" = '|false|false' ] && ok "name: set once, a later /rename stays" || bad "named again: $t"
+fresh; t="$(CLAUDE_SESSION_KIND=technical title 'hello')"; case "$t" in '|'*) ok "name: waits while the topic is asked";; *) bad "named early: $t";; esac
+inst '{"ask":false}'; fresh
+t="$(CLAUDE_SESSION_KIND=technical title 'hello')"; [ "$t" = 'technical-general|true|true' ] && ok "name: no project is the general area" || bad "general: $t"
+fresh; printf '%s' '{"pid":11,"sessionId":"other","name":"technical-general"}' > "$T/cfg/sessions/11.json"
+t="$(CLAUDE_SESSION_KIND=technical title 'hello')"; [ "$t" = 'technical-general-2|true|true' ] && ok "name: a running session's name is not taken twice" || bad "taken: $t"
+fresh
+out="$(node -e 'process.stdout.write(JSON.stringify({prompt:"hello",session_title:"mine",transcript_path:process.argv[1],session_id:"x"}))' "$(native "$TP")" | CLAUDE_SESSION_KIND=technical node "$H" prompt)"
+hasnt "name: a session that has one keeps it" "$out" 'sessionTitle'; has "... and still gets its text" "$out" 'SESSION KIND Technical'
+fresh; mkdir -p "$P/.claude-state/session-kind"; printf '%s' '{"launched":"2026-01-01","kind":"technical","name":"technical-general"}' > "$P/.claude-state/session-kind/s1.json"
+out="$(raw 'hello')"; hasnt "name: the launcher's session has one already" "$out" 'sessionTitle'
 
 fixture_end
