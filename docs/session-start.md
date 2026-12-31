@@ -7,7 +7,7 @@ then, and for every start that does not go through the launcher, `claude` starts
 
 `claude` asks two things before it starts: what kind of session (Enter = the first row), then which project (Enter = the general
 area). Everything can be typed at once: `2 website`, or behind the command: `claude 2 website`. The session then opens by itself
-with its start report (`"opening_prompt"` in the data is what it is sent; `""` = it waits for the person). Two more questions come only when they are needed: an unknown name shows
+with its start report (`"opening_prompt"` in the data is what it is sent, translated with the other texts so that the first reply comes in the person's language; `""` = it waits for the person). Two more questions come only when they are needed: an unknown name shows
 the related projects first, and a project whose technical session already runs asks whether this one is its helper. `b` goes back
 on every screen.
 

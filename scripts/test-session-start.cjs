@@ -67,6 +67,10 @@ const context = (id) => spawnSync('node', [kindHook, 'context', '--transcript', 
   r = await go(['-'], ['']); ok('Enter = default kind, general, everything loaded', r.rec.kind === 'technical' && !r.rec.topic && !r.set && r.rec.name === 'technical-general', r);
   ok('id, name and record belong together', r.args.join(' ') === `--session-id ${r.env.CLAUDE_SESSION_RECORD} --name technical-general Session start` && recs()[0].id === r.env.CLAUDE_SESSION_RECORD, r.args);
   r = await go(['-'], ['2', '']); ok('2, Enter = general creative', r.rec.kind === 'creative' && !r.rec.topic, r);
+  const tag = (id) => spawnSync('node', [kindHook, 'tag', '--transcript', path.join(T, `${id}.jsonl`)], { encoding: 'utf8', env: process.env }).stdout.trim();
+  ok('the status line says general where that was chosen, not the kind alone', tag(r.env.CLAUDE_SESSION_RECORD) === 'General creative', tag(r.env.CLAUDE_SESSION_RECORD));
+  write(rules, { ...DATA, kinds: { creative: { label: 'Kreativ', general: { label: 'Allgemein' } } } }); ok('a general label without the kind in it stands behind the kind', tag(r.env.CLAUDE_SESSION_RECORD) === 'Kreativ: Allgemein', tag(r.env.CLAUDE_SESSION_RECORD)); write(rules, DATA);
+  r = await go(['-'], ['2 website']); ok('the status line names the project', tag(r.env.CLAUDE_SESSION_RECORD) === 'Creative: Website', tag(r.env.CLAUDE_SESSION_RECORD));
   r = await go(['-', '2', 'website'], []); ok('the same line typed behind the command: nothing left to ask', r.rec && r.rec.kind === 'creative' && r.rec.topic === 'website', r);
   write(rules, { ...DATA, opening_prompt: '' }); r = await go(['-'], ['']); ok('without an opening prompt the session waits for the person', r.args.slice(-2).join(' ') === `--name ${r.rec.name}`, r.args); write(rules, DATA);
   r = await go(['-'], ['2 website']); ok('kind and project in one line', r.rec.kind === 'creative' && r.rec.topic === 'website' && r.left === 0, r);

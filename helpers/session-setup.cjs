@@ -192,7 +192,7 @@ function brainFile(root, labels, wired) {
 function texts() {
   const t = object(fs.readFileSync(TEMPLATE, 'utf8')); const { back, new: fresh, yes, helper, general } = t.words;
   return { helper_label: t.helper_label, kinds: Object.fromEntries(Object.entries(t.kinds).map(([k, v]) => [k, { intro: v.intro, general: { label: v.general.label, note: v.general.note } }])),
-    words: { back, new: fresh, yes, helper, general }, screens: t.screens };
+    words: { back, new: fresh, yes, helper, general }, opening_prompt: t.opening_prompt, screens: t.screens };
 }
 const marks = (s) => [...new Set(String(s).match(/\{\w+\}/g) || [])].sort().join(' ');
 /** What is wrong with a translation: a key the selection does not have, another type, a lost or invented {mark}. */
