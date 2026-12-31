@@ -133,7 +133,7 @@ function promoted(root, tp) {
 /** The scope of a session, or null: {of, said, orders}. `msgs` = the operator's messages as the caller's reader gives
  *  them ([{s, ans}], squashed, in transcript order); question-tool answers do not count - the AI wrote their options. */
 function scopeOf(root, tp, msgs) {
-  if (!tp || !Array.isArray(msgs) || !msgs.length) return null;
+  if (!tp || !Array.isArray(msgs)) return null;   // no typed message is no reason: a helper chosen at the start screen may live on orders alone
   if (promoted(root, tp)) return null;   // the main session now: its list is the brain's, not a main session's orders
   const on = patterns(root, 'helper_scope_patterns', SCOPE_BUILTIN);
   const off = patterns(root, 'helper_clear_patterns', CLEAR_BUILTIN);

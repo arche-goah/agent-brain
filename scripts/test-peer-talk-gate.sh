@@ -4,6 +4,7 @@
 # Must block: a live peer in the same root that got no SendMessage; a message to another pid's socket is no talk.
 # Must pass: a peer whose area does not meet this session's (2026-12-22), no peer, the re-issue, a peer messaged by name (with ref) or by its socket, a talk early in a long
 # transcript, a peer in another root, a peer whose process is gone, the same peer again within the cooldown.
+# A helper's open item (2026-12-31): held when the reply needs the operator and the main session heard nothing this turn.
 # Overlaps: before the talk a shared folder is an overlap, after the talk it is not, a write INTO a claim still is.
 # Usage: bash scripts/test-peer-talk-gate.sh   (exit 0 = pass)
 set -u
@@ -71,6 +72,48 @@ fresh; [ -z "$(run "$T/empty.jsonl")" ] && ok "peer in another root: pass" || ba
 reg 200 peer "$ROOT" brain-b
 area peer 200 "$SHARED"
 fresh; [ -z "$(SESSION_AREAS_ALIVE=100 run "$T/empty.jsonl")" ] && ok "peer process gone: pass" || bad "peer gone: pass"
+# a helper's open item: the areas do not meet, so only the new half can hold
+area peer 200 "$ROOT/docs/elsewhere"
+mkdir -p "$T/brain/.claude/rules" "$T/brain/.claude-state/session-kind"
+KINDS="$T/brain/.claude/rules/session-kinds.json"; REC="$T/brain/.claude-state/session-kind/me.json"
+echo '{}' > "$KINDS"
+echo '{"launched":"2026-11-09T11:00:00.000Z","kind":"technical","helps":"peer"}' > "$REC"
+say() { node -e 'console.log(JSON.stringify({type:"assistant",message:{role:"assistant",content:[{type:"text",text:process.argv[1]}]}}))' "$1"; }
+typed() { echo '{"type":"user","message":{"role":"user","content":"go on"}}'; }
+turn_end() { echo '{"type":"system","subtype":"turn_duration"}'; }
+ME="$T/me.jsonl"   # the session's own id is its transcript's name
+{ typed; say "Built and tested. The purchase needs your decision by Friday."; } > "$ME"
+out="$(run "$ME")"
+[[ "$out" == *'"decision":"block"'* && "$out" == *"Peers not messaged: brain-b, about "* ]] && ok "helper item: a need of the operator the main session did not hear of holds" || bad "helper item: block ($out)"
+[[ "$out" == *"needs your decision by Friday"* ]] && ok "helper item: the hold quotes the sentence" || bad "helper item: quote"
+[ -z "$(run "$ME" true)" ] && ok "helper item: the re-issue passes" || bad "helper item: re-issue"
+{ typed; tr_send "brain-b"; say "The purchase needs your decision by Friday."; } > "$ME"
+[ -z "$(run "$ME")" ] && ok "helper item: told by name in this turn passes" || bad "helper item: told by name"
+{ typed; tr_send "uds:/tmp/cc-socks/200.sock"; say "The purchase needs your decision by Friday."; } > "$ME"
+[ -z "$(run "$ME")" ] && ok "helper item: told by reply address passes" || bad "helper item: told by address"
+{ typed; tr_send "brain-b"; say "Done."; turn_end; typed; say "The purchase needs your decision by Friday."; } > "$ME"
+[[ "$(run "$ME")" == *'"decision":"block"'* ]] && ok "helper item: a message of an earlier turn does not carry it" || bad "helper item: earlier turn"
+{ typed; say "The purchase needs your decision by Friday."; turn_end; typed; } > "$ME"
+[ -z "$(run "$ME")" ] && ok "helper item: a turn without a reply is not held for an older one" || bad "helper item: empty turn"
+for s in "Nothing here needs you." "Released on your word of today." "brain-b asks you: it needs your yes." "The main session has it, it needs your yes." 'The field `needs you` is new.' "BLOCKED: the push check still runs."; do
+  { typed; say "$s"; } > "$ME"
+  [ -z "$(run "$ME")" ] && ok "helper item: passes: $s" || bad "helper item: held: $s"
+done
+{ typed; say "Der Einkauf braucht dich bis Freitag."; } > "$ME"
+[ -z "$(run "$ME")" ] && ok "helper item: another language is data (control)" || bad "helper item: German without data"
+echo '{"needs_operator":{"says":["(","\\bbraucht dich\\b"]}}' > "$KINDS"
+[[ "$(run "$ME")" == *'"decision":"block"'* ]] && ok "helper item: the brain's own words count, a broken one is skipped" || bad "helper item: brain's words"
+echo '{}' > "$KINDS"
+{ typed; say "The purchase needs your decision by Friday."; } > "$ME"
+{ say "The purchase needs your decision by Friday."; } > "$ME"
+[[ "$(run "$ME")" == *'"decision":"block"'* ]] && ok "helper item: a helper the operator never typed to is a helper too" || bad "helper item: no typed message"
+echo '{"launched":"2026-11-09T11:00:00.000Z","kind":"technical"}' > "$REC"
+[ -z "$(run "$ME")" ] && ok "helper item: a session that helps nobody passes (control)" || bad "helper item: no helper"
+echo '{"launched":"2026-11-09T11:00:00.000Z","kind":"technical","helps":"peer"}' > "$REC"
+[ -z "$(SESSION_AREAS_ALIVE=100 run "$ME")" ] && ok "helper item: a main session that is gone cannot be told: pass" || bad "helper item: main gone"
+rm -f "$KINDS"
+[ -z "$(run "$ME")" ] && ok "helper item: silent without the brain's session kinds" || bad "helper item: no kinds file"
+rm -f "$REC"; area peer 200 "$SHARED"
 # overlaps: both write docs/maintenance; peer claims docs/maintenance/carrier.md, I claim docs/maintenance/ledger.md
 NOW=$SESSION_AREAS_NOW
 D="$ROOT/docs/maintenance"

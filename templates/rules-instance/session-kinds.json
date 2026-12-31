@@ -47,6 +47,15 @@
   "helper_label": "helper",
   "helper_context": "HELPER SESSION: you work for the session \"{main}\" and only on its orders. Report every result, question and finding to it, never to the operator; what the operator alone can decide goes through \"{main}\". Touch only the paths an order names. If \"{main}\" has closed, tell the operator and take no new work on your own.",
   "helper_opening": "Report in to it once by message now.",
+  "needs_operator": {
+    "says": [
+      "(?<!\\b(?:nothing|none|nobody|no|not|never)\\b[^.!?\\n]{0,40})\\bneeds?\\s+(?:you|the operator)\\b",
+      "(?<!\\b(?:nothing|none|nobody|no|not|never)\\b[^.!?\\n]{0,40})\\b(?:needs?|requires?|waits?|waiting)\\b[^.!?\\n]{0,60}\\b(?:your|the operator's)\\s+(?:word|yes|go|ok|decision|approval|confirmation)\\b"
+    ],
+    "unless": [
+      "\\bmain session\\b"
+    ]
+  },
   "main_context": "Helper sessions may report in: then you coordinate. Give each one single orders with paths of its own, collect and check the results, carry their questions to the operator, and tell them before you close.",
   "new_project_context": "UNKNOWN PROJECT \"{word}\": it stands in no list of this brain. Set up nothing for it (no folder, ledger or memory) before the operator has said yes in this session. First rule out that it is an existing or related one: {near}. Ask which it is; then run `{switch}` with the existing name, or `{yes}` after a yes to a new one.",
   "not_loaded_context": "NOT LOADED in this session, to keep it light: {areas}. As soon as the work needs one of them, run `{command}`: it names what you can read at once and how the tools come in. Never work around a missing tool.",
