@@ -124,8 +124,9 @@ session. `switch <kind> [project]` works the same way.
 ## Working together
 
 - **An order for a visible change** goes from the creative to the technical session as the output of
-  `node core/scripts/build-order.cjs --quote "<the operator's words>" --changes "..." --stays "..." --added "..."`. It prints no
-  order when a part is missing or the quote is not the operator's own in that session.
+  `node core/scripts/build-order.cjs --quote "<the operator's words>" --changes "..." --stays "..." --added "..." --place "..."`. It prints no
+  order when a part is missing, the quote is not the operator's own in that session, or the place of the finished result is no
+  whole path.
 - **A helper** tells its main session what only the operator can settle. When its closing reply leaves such a point and the main
   session got no message in that turn, the turn end is held once (`helpers/peer-talk-gate.cjs`). The words that mean "needs the
   operator" are data: `needs_operator` (`says`, `unless`) in `.claude/rules/session-kinds.json`, joined with the English ones of the

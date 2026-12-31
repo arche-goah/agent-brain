@@ -29,10 +29,10 @@ const run = (fields, where = ['--session', 's1'], env = {}) => {
   const r = spawnSync(process.execPath, [S, ...args, ...where], { encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: root, CLAUDE_CODE_SESSION_ID: '', ...env } });
   return { rc: r.status, out: r.stdout, err: r.stderr };
 };
-const all = { quote: 'The wave may be slower', changes: 'wave 3 s to 5 s', stays: 'the change of colours', added: 'nothing' };
+const all = { quote: 'The wave may be slower', changes: 'wave 3 s to 5 s', stays: 'the change of colours', added: 'nothing', place: '~/work/hall/website/' };
 
 const full = run({ ...all, quote: ['The wave may be slower', 'yes, like that'] });
-ok(full.rc === 0 && /CONFIRMED[^]*- The wave may be slower\n- yes, like that\n\nTHIS CHANGES:\n- wave 3 s[^]*STAYS[^]*- the change of colours\n\nADDED BY THE AI[^]*- nothing\n$/.test(full.out), 'typed words and a chosen answer: the order with its four parts', full);
+ok(full.rc === 0 && /CONFIRMED[^]*- The wave may be slower\n- yes, like that\n\nTHIS CHANGES:\n- wave 3 s[^]*STAYS[^]*- the change of colours\n\nADDED BY THE AI[^]*- nothing\n\nTHE FINISHED RESULT[^]*- ~\/work\/hall\/website\/\n$/.test(full.out), 'typed words and a chosen answer: the order with its five parts', full);
 ok(run({ ...all, quote: 'slower, but the change' }).rc === 0, 'a line break in the typed text does not matter');
 ok(run({ ...all, quote: 'only from the middle on' }).rc === 0, 'words typed while the AI worked count');
 ok(run(all, [], { CLAUDE_CODE_SESSION_ID: 's1' }).rc === 0, 'without --session it is the running session');
@@ -47,6 +47,11 @@ ok(two.rc === 1 && two.err.includes('and the wall too'), 'one foreign quote amon
 for (const k of Object.keys(all)) {
   const r = run({ ...all, [k]: ' ' });
   ok(r.rc === 1 && r.err.includes(`--${k}`), `${k} empty: no order`, r);
+}
+for (const place of ['/srv/hall/out', 'D:\\work\\hall', 'C:/work/hall']) ok(run({ ...all, place }).rc === 0, `a whole path passes: ${place}`);
+for (const place of ['website/', './out', 'in the project']) {
+  const r = run({ ...all, place });
+  ok(r.rc === 1 && r.err.includes('no whole path') && r.err.includes(place), `no whole path, no order: ${place}`, r);
 }
 ok(run(all, ['--session', 'nobody']).rc === 1, 'a session without a transcript: no order');
 ok(run({ ...all, colour: 'x' }).rc === 2, 'an unknown field is a usage error');
