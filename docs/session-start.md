@@ -121,6 +121,18 @@ A running session cannot load plugins or servers it was started without. It is t
 `session-start.cjs area <name> --session <id>`: the skill files are readable at once, the tools come with a resume of the same
 session. `switch <kind> [project]` works the same way.
 
+## Working together
+
+- **An order for a visible change** goes from the creative to the technical session as the output of
+  `node core/scripts/build-order.cjs --quote "<the operator's words>" --changes "..." --stays "..." --added "..."`. It prints no
+  order when a part is missing or the quote is not the operator's own in that session.
+- **A helper** tells its main session what only the operator can settle. When its closing reply leaves such a point and the main
+  session got no message in that turn, the turn end is held once (`helpers/peer-talk-gate.cjs`). The words that mean "needs the
+  operator" are data: `needs_operator` (`says`, `unless`) in `.claude/rules/session-kinds.json`, joined with the English ones of the
+  core. A brain that works in another language adds its own there.
+- **A main session that closes** hands over: the skill `session-close` names the helper that leads from then on (a free one first,
+  then the one started first), and the other helpers follow it.
+
 ## The vision
 
 A creative session looks for a line `confirmed: <date>` in `docs/vision.md` (`vision.file`, `vision.confirmed`). Without one it
