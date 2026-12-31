@@ -170,7 +170,8 @@ function setOff(root, on) {
   const raw = read(kindsFile(root)); const text = raw ? raw.toString('utf8') : '{}'; const { off, ...rest } = object(text);
   if ((off === true) === on) return;
   const want = on ? { off: true, ...rest } : rest;
-  let next = on ? text.replace('{', '{\n  "off": true,') : text.replace(/\s*"off"\s*:\s*true\s*,/, '');
+  const at = text.indexOf('{') + 1;  // the file's own first brace, nothing behind it
+  let next = on ? `${text.slice(0, at)}\n  "off": true,${text.slice(at)}` : text.replace(/\s*"off"\s*:\s*true\s*,/, '');
   let same = false; try { same = JSON.stringify(object(next)) === JSON.stringify(want); } catch (e) { same = false; }  // CHECK-OK: not the same = the file is written from its data instead
   if (!same) next = JSON.stringify(want, null, 2) + '\n';
   write(kindsFile(root), next);
