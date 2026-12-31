@@ -84,9 +84,9 @@ function sessionKind(d) {
     const K = require(helper), data = K.load(dir);
     if (!data || !data.statusline) return null;   // a brain on an older core has no `statusline` here: nothing, as before
     const st = K.state(shortCopy(d.transcript_path), data, null, dir);
-    const text = K.tag(st).replace(/[\x00-\x1f\x7f-\x9f]/g, '');   // the topic is typed text: no control characters into the terminal
+    const text = K.tag(st).replace(/[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '');   // the topic is typed text: no control characters and no change of writing direction into the terminal
     const rgb = data.kinds[st.kind]?.color;
-    return text && (/^\d{1,3};\d{1,3};\d{1,3}$/.test(rgb) ? `\x1b[1;38;2;${rgb}m${text}\x1b[0m` : text);
+    return text && (/^\d{1,3};\d{1,3};\d{1,3}$/.test(rgb) && rgb.split(';').every((n) => n < 256) ? `\x1b[1;38;2;${rgb}m${text}\x1b[0m` : text);
   } catch { return null; } // CHECK-OK: a display; without the kind the line is the one from before
 }
 

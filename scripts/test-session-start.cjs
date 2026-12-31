@@ -92,6 +92,10 @@ const context = (id) => spawnSync('node', [kindHook, 'context', '--transcript', 
   r = await go(['technical', 'webshop'], null); ok('nobody to ask: marked unconfirmed', r.rec.isNew === true && !r.rec.inbox, r);
   const nu = r.env.CLAUDE_SESSION_RECORD; let c = context(nu);
   ok('the session must ask first, with the related names', c.includes('UNKNOWN PROJECT "webshop"') && c.includes('Website') && c.includes(`yes --session ${nu}`), c);
+  { const L = path.join(B, '.claude', 'rules', 'ledgers.json'), old = fs.existsSync(L) ? fs.readFileSync(L, 'utf8') : null;
+    fs.writeFileSync(L, JSON.stringify({ ledgers: ['docs/projects/orchard/open.md', 'docs/projects/pond/open.md', 'docs/meadow/open.md', 'docs/projects/open.md'] }));
+    const P = S.projects(B, K.load(B)); if (old === null) fs.rmSync(L); else fs.writeFileSync(L, old);
+    ok('ledgers under docs/projects/<name>/ name their project', ['orchard', 'pond', 'meadow'].every((n) => P.has(n)), [...P.keys()]); }
   ok('an unconfirmed name is no known project', !S.projects(B, K.load(B)).has('webshop'));
   S.confirmNew(nu, B); ok('after the yes it is', S.projects(B, K.load(B)).has('webshop'));
 
