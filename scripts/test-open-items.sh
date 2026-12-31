@@ -179,7 +179,7 @@ has "[parked]" "$out" && ! has "Traceback" "$out" && ok "non-string match skippe
 
 # Pull requests (a saved GraphQL answer stands in for gh): whose move it is, dated waits,
 # the shown date, parked repos. Viewer = me.
-NOW=$(date +%Y)-12-31; PAST=2020-01-01
+NOW=2099-12-31; PAST=2020-01-01   # a fixed far day: "this year's 31 December" was due today once a year (red on 2026-12-31)
 pr() { # repo num author created body lastcommit reviews-json requests-json [comments-json]
   printf '{"number":%s,"title":"t%s","isDraft":false,"createdAt":"%sT10:00:00Z","body":"%s","author":{"login":"%s"},"repository":{"name":"%s"},"reviewRequests":{"nodes":%s},"latestReviews":{"nodes":%s},"commits":{"nodes":[{"commit":{"committedDate":"%s"}}]},"comments":{"nodes":%s}}' \
     "$2" "$2" "$4" "$5" "$3" "$1" "$8" "$7" "$6" "${9:-[]}"

@@ -1,0 +1,1 @@
+- **the open-items test is green on 31 December**: its waiting date was this year's 31 December, so once a year it was due today and six cases failed (red in the core CI on 2026-12-31). A fixed far day now (test: T1 - scripts/test-open-items.sh) (level: writer; higher: design - one line of one fixture needs none; debt: none)
