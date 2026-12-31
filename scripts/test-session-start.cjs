@@ -237,8 +237,8 @@ const context = (id) => spawnSync('node', [kindHook, 'context', '--transcript', 
 
   if (process.platform !== 'win32') {
     console.log('- the shell function of docs/session-start.md, cut out of the document');
-    const doc = fs.readFileSync(path.join(CORE, 'docs', 'session-start.md'), 'utf8').split('```bash')[1].split('```')[0];
-    const H = path.join(fs.realpathSync(T), 'home'); fs.mkdirSync(path.join(H, 'brain', 'sub'), { recursive: true }); fs.mkdirSync(path.join(H, 'brainstorm'), { recursive: true });
+    const doc = fs.readFileSync(path.join(CORE, 'docs', 'session-start.md'), 'utf8').split('```bash')[1].split('```')[0].replaceAll('/path/to/brain', path.join(fs.realpathSync(T), 'home', 'brain'));
+    const H = path.join(fs.realpathSync(T), 'home'); fs.mkdirSync(path.join(H, 'brain', 'sub'), { recursive: true }); fs.mkdirSync(path.join(H, 'brainstorm'), { recursive: true }); write(path.join(H, 'brain', 'core', 'helpers', 'session-start.cjs'), 'x');
     for (const n of ['node', 'claude']) { write(path.join(T, 'fn', n), `#!/bin/sh\necho "${n} $*"\n`); fs.chmodSync(path.join(T, 'fn', n), 0o755); }
     const L = `node ${H}/brain/core/helpers/session-start.cjs start -`;
     for (const sh of ['bash', 'zsh']) {

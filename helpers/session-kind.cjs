@@ -12,8 +12,8 @@
  * perceives), technical = the subject is the FUNCTION (build, measure, operate); both share one handover loop.
  *
  * Data: core defaults `templates/rules-instance/session-kinds.json`, merged with the brain's
- * `.claude/rules/session-kinds.json`. Without the brain's file this helper is silent (opt-in): a brain enables it by
- * copying the template. Merge per kind: `words`, `start_files` and `topics` are joined (instance after core), `context`
+ * `.claude/rules/session-kinds.json`. Without the brain's file, or with `"off": true` in it, this helper only leads through
+ * the set-up (session-setup.cjs, once, at a first prompt). Merge per kind: `words`, `start_files` and `topics` are joined (instance after core), `context`
  * is APPENDED to the core text, `label`/`summary` are replaced; a kind only the instance names is added. Top level:
  * `shared_context` appended; `ask`, `kind_header`, `topic_header` replaced. Kind words of other languages are data
  * (CONVENTIONS §3): the engine knows only the English labels.
@@ -81,7 +81,7 @@ function withLoads(ps) {
 /** Core defaults merged with the brain's data; null when the brain has no file (opt-in). */
 function load(root = ROOT()) {
   const inst = readJson(path.join(root, '.claude', 'rules', 'session-kinds.json'));
-  if (!inst || typeof inst !== 'object') return null;
+  if (!inst || typeof inst !== 'object' || inst.off === true) return null;
   const core = readJson(TEMPLATE) || {};
   const kinds = {};
   const ck = core.kinds || {}; const ik = inst.kinds || {};
@@ -247,8 +247,17 @@ function question(st, data) {
 
 function stateFile(root, sid) { return path.join(root, '.claude-state', 'session-kind', `${sid.replace(/[^\w.-]/g, '_')}.json`); }
 
+/** No operator message in the transcript yet. A full read: callers ask it last. */
+function firstPrompt(tp) {
+  try { return require('./autonomous-idle-gate.cjs').operatorMessages(tp).filter((m) => !m.ans).length === 0; } catch (e) { return records(tp).length === 0; }  // CHECK-OK: without the reader an empty transcript is the first prompt; it only asks a question
+}
+
 /** The UserPromptSubmit output text ('' = nothing to say). */
 function onPrompt(input, root = ROOT()) {
+  let lead = ''; try { lead = require('./session-setup.cjs').offer(input, root); } catch (e) { lead = ''; }  // CHECK-OK: the set-up is an offer; the session goes on without it and the next one brings it again
+  return [ofKind(input, root), lead].filter(Boolean).join('\n');
+}
+function ofKind(input, root) {
   const data = load(root);
   if (!data) return '';
   const tp = input.transcript_path || '';
@@ -263,10 +272,8 @@ function onPrompt(input, root = ROOT()) {
   const st = state(tp, data, recs);
   const parts = [];
   // ask: only at the session's first operator prompt, only what is unknown, only once
-  const firstPrompt = () => {   // a second full read: last in the condition
-    try { return require('./autonomous-idle-gate.cjs').operatorMessages(tp).filter((m) => !m.ans).length === 0; } catch (e) { return recs.length === 0; }  // CHECK-OK: without the reader an empty transcript is the first prompt; it only asks a question
-  };
-  if (data.ask && !own && !(st.kind && st.topic) && !asked(recs, data.kind_header) && !asked(recs, data.topic_header) && firstPrompt()) {
+  // (nobody could answer in a one-shot run)
+  if (data.ask && !own && !require('./session-setup.cjs').oneShot() && !(st.kind && st.topic) && !asked(recs, data.kind_header) && !asked(recs, data.topic_header) && firstPrompt(tp)) {
     const q = question(st, data);
     if (q) parts.push(`${q} After the answer${st.kind ? '' : 's'}, run \`node "${__filename}" context --transcript "${tp}"\` and follow what it prints.`);
   }
@@ -300,7 +307,7 @@ function giveOnce(tp, sessionId, st, data, root = ROOT(), opening = true) {
 // a helper of a session says so: main and helper of one project are the two most easily mixed up (Windows review of #1338)
 function tag(st) { return st.kind ? (st.topic ? `${st.label}: ${st.topic}` : st.label) + (st.helper ? ` (${st.helper})` : '') : ''; }
 
-module.exports = { launched, readJson, stateFile, slug, fill, load, kindWord, state, startFiles, question, onPrompt, tag, topicWords };
+module.exports = { launched, readJson, stateFile, sidOf, firstPrompt, slug, fill, load, kindWord, state, startFiles, question, onPrompt, tag, topicWords };
 
 if (require.main === module) {
   const argv = process.argv.slice(2);
