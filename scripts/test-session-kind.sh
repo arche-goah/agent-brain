@@ -185,6 +185,13 @@ t="$(CLAUDE_SESSION_KIND=technical title 'hello')"; [ "$t" = 'technical-general-
 fresh
 out="$(node -e 'process.stdout.write(JSON.stringify({prompt:"hello",session_title:"mine",transcript_path:process.argv[1],session_id:"x"}))' "$(native "$TP")" | CLAUDE_SESSION_KIND=technical node "$H" prompt)"
 hasnt "name: a session that has one keeps it" "$out" 'sessionTitle'; has "... and still gets its text" "$out" 'SESSION KIND Technical'
+for s in user hook; do
+  fresh; printf '%s' '{"pid":11,"sessionId":"s1","name":"stage-desk","nameSource":"'"$s"'"}' > "$T/cfg/sessions/11.json"
+  t="$(CLAUDE_SESSION_KIND=technical title 'hello')"; [ "$t" = '|false|true' ] && ok "name: one given by $s stays, though the prompt does not carry it" || bad "renamed ($s): $t"
+done
+fresh; printf '%s' '{"pid":11,"sessionId":"s1","name":"brain-7a","nameSource":"derived"}' > "$T/cfg/sessions/11.json"
+t="$(CLAUDE_SESSION_KIND=technical title 'hello')"; [ "$t" = 'technical-general|true|true' ] && ok "name: the harness's own is replaced (control)" || bad "derived: $t"
+rm -f "$T/cfg/sessions/11.json"
 fresh; mkdir -p "$P/.claude-state/session-kind"; printf '%s' '{"launched":"2026-01-01","kind":"technical","name":"technical-general"}' > "$P/.claude-state/session-kind/s1.json"
 out="$(raw 'hello')"; hasnt "name: the launcher's session has one already" "$out" 'sessionTitle'
 
