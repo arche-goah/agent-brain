@@ -204,6 +204,13 @@ printf '%s\n' '{"launched":"2026-12-29T10:00:00Z","kind":"technical","topic":"we
 case "$(kindline auto)" in *Technical*) bad "kind shown without the brain's session-kinds.json";; *AUTONOM*) ok "statusline: no session-kinds.json, no kind";; *) bad "no line: $(kindline auto)";; esac
 printf '{"ask": false}\n' > "$KD"
 case "$(kindline auto)" in *AUTONOM*'[1;38;2;255;150;50mTechnical: Website'*) ok "statusline: kind and project of a launched session, behind the mode, in the kind's colour";; *) bad "launched kind not shown: $(kindline auto | tr -d '\033')";; esac
+printf '%s\n' '{"launched":"2026-12-29T10:00:00Z","kind":"technical","topic":"website","label":"Web\u202esite","helps":"x"}' > "$REC/auto.json"
+case "$(kindline auto)" in *'Technical: Website (helper)'*) ok "statusline: a helper says so, no change of writing direction from the topic";; *) bad "helper not shown: $(kindline auto | od -c | tail -8)";; esac
+printf '%s\n' '{"launched":"2026-12-29T10:00:00Z","kind":"technical","topic":"website","label":"Website"}' > "$REC/auto.json"
+case "$(kindline auto)" in *helper*) bad "a main session reads as a helper";; *) ok "statusline: a main session does not say helper";; esac
+printf '{"ask": false, "kinds": {"technical": {"color": "999;0;0"}}}\n' > "$KD"
+case "$(kindline auto)" in *'999;0;0'*) bad "a colour above 255 reaches the terminal";; *'Technical: Website'*) ok "statusline: a colour above 255 is left out";; *) bad "no kind: $(kindline auto | tr -d '\033')";; esac
+printf '{"ask": false}\n' > "$KD"
 case "$(kindline inter)" in *Technical*|*Creative*) bad "a session without a kind shows one";; *INTERAKTIV*) ok "statusline: a session whose kind is not set shows none";; *) bad "no line: $(kindline inter)";; esac
 # a session asked in the chat: the answers stand in its transcript, and a second answer changes nothing
 node -e 'const q=(id,h,a)=>[{type:"assistant",message:{role:"assistant",content:[{type:"tool_use",id,name:"AskUserQuestion",input:{questions:[{header:h,question:h+"?"}]}}]}},

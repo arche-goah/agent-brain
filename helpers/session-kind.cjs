@@ -113,7 +113,7 @@ function load(root = ROOT()) {
     kinds,
     default_kind: kinds[pick('default_kind')] ? pick('default_kind') : Object.keys(kinds)[0],
     areas: entries(pick('areas', {}), ['plugins', 'servers', 'skills', 'words']), projects: withLoads(entries(pick('projects', {}), ['words', 'repos'])), resume_command: pick('resume_command', ''),
-    helper_context: pick('helper_context', ''), helper_opening: pick('helper_opening', ''), main_context: pick('main_context', ''),
+    helper_label: String(pick('helper_label', 'helper')), helper_context: pick('helper_context', ''), helper_opening: pick('helper_opening', ''), main_context: pick('main_context', ''),
     new_project_context: pick('new_project_context', ''), not_loaded_context: pick('not_loaded_context', ''),
     vision: { ...core.vision, ...inst.vision },
     screens: { ...core.screens, ...inst.screens },
@@ -185,7 +185,7 @@ const sidOf = (tp, id) => String(path.basename(tp || '', '.jsonl') || id || 'unk
 
 function state(tp, data, recs = null, root = ROOT()) {
   const rec = launched(sidOf(tp), root);
-  if (data.kinds[rec.kind]) return { kind: rec.kind, kind_source: 'record', label: data.kinds[rec.kind].label, topic: rec.topic ? rec.label || rec.topic : null, topic_source: rec.topic ? 'record' : 'none' };
+  if (data.kinds[rec.kind]) return { kind: rec.kind, kind_source: 'record', label: data.kinds[rec.kind].label, topic: rec.topic ? rec.label || rec.topic : null, topic_source: rec.topic ? 'record' : 'none', ...(rec.helps ? { helper: data.helper_label } : {}) };
   recs = recs || records(tp);
   let kind = null; let kindSource = 'none';
   const env = kindWord(process.env.CLAUDE_SESSION_KIND, data);
@@ -297,7 +297,8 @@ function giveOnce(tp, sessionId, st, data, root = ROOT(), opening = true) {
   return parts.join('\n');
 }
 
-function tag(st) { return st.kind ? (st.topic ? `${st.label}: ${st.topic}` : st.label) : ''; }
+// a helper of a session says so: main and helper of one project are the two most easily mixed up (Windows review of #1338)
+function tag(st) { return st.kind ? (st.topic ? `${st.label}: ${st.topic}` : st.label) + (st.helper ? ` (${st.helper})` : '') : ''; }
 
 module.exports = { launched, readJson, stateFile, slug, fill, load, kindWord, state, startFiles, question, onPrompt, tag, topicWords };
 
