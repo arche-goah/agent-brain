@@ -484,7 +484,9 @@ function workThroughOrders(root, tp) {
   return out;
 }
 
-function releasedOpen(root, tp) {
+/** `own.has(ledger)`: in a session of one project the operator's "go ahead" means that project's list (project-start.cjs mine).
+ *  An entry elsewhere still counts when it quotes words the operator said in this session. */
+function releasedOpen(root, tp, own = { has: () => true }) {
   let cfg;
   try { cfg = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'ledgers.json'), 'utf8')); } catch (e) { return []; }
   const out = []; let said = null; let cont = null; let orders = null;
@@ -505,7 +507,7 @@ function releasedOpen(root, tp) {
       const quotes = [...body.matchAll(RELEASED)].map((q) => squash(q[1]));
       let found = quotes.filter((q) => said.some((m) => m.s.includes(q)));
       // No written release: an operator's work-through order of this session releases an ai-does-it entry in its scope.
-      if (!found.length && exit === 'ai-does-it') {
+      if (!found.length && exit === 'ai-does-it' && own.has(rel)) {
         if (orders === null) orders = workThroughOrders(root, tp);
         const low = body.toLowerCase();
         found = orders.filter((o) => !o.scope.length || o.scope.some((w) => low.includes(w))).map((o) => o.words);
@@ -718,8 +720,12 @@ function judgeTurn(input, now, root, autonomous, seen) {
   // A HELPER session works only the orders of the session it helps (session-scope.cjs, set by the operator's typed message):
   // the brain's ledger releases and start findings are that session's, and the orders in this transcript are the list.
   const scope = require('./session-scope.cjs').scopeOf(root, input.transcript_path, operatorMessages(input.transcript_path));
-  const rel = scope ? [] : releasedOpen(root, input.transcript_path);
-  const own = !scope && (autonomous || startReleased(root, input.transcript_path)) ? ownStartFindings(root) : [];
+  // A PROJECT session (start screens) owes the list of its project; the start findings are about the brain itself and belong
+  // to a general session. Measured on the macOS instance, 2026-12-05: a light-installation session was asked for 109 own
+  // items, one of them its project's; the operator, translated: "those are not all points of our project, are they?"
+  const list = require('./project-start.cjs').mine(input.session_id || path.basename(input.transcript_path, '.jsonl'), root);
+  const rel = scope ? [] : releasedOpen(root, input.transcript_path, list);
+  const own = !scope && !list.project && (autonomous || startReleased(root, input.transcript_path)) ? ownStartFindings(root) : [];
   if (!autonomous && !rel.length && !own.length) return null; // no own work open: nothing to hold
   const t = seen.t = turnOf(input.transcript_path);
   if (!t || !t.text) return null;

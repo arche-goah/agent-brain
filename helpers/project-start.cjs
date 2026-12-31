@@ -35,6 +35,12 @@ function project(sid, root) {
 /** The folder, repo or topic an item lies in, as one word. */
 const place = (scope) => { const s = String(scope || '').replace(/\\/g, '/'); return slug((/^docs\/(?:projects\/)?([^/]+)\//.exec(s) || [0, s])[1]); };
 const owns = (p, scope) => p.names.some((n) => slug(n) === place(scope));
+/** Is this list, repo or topic the session's own? Always true outside a project session, and when that cannot be read: the
+ *  Stop checks then ask for everything, as before (autonomous-idle-gate, decision-presentation-gate). */
+function mine(sid, root) {
+  let p = null; try { p = project(String(sid || ''), root); } catch (e) { p = null; }  // CHECK-OK: null = the whole list counts, the stricter reading
+  return p ? { project: p.id, has: (scope) => owns(p, scope) } : { project: '', has: () => true };
+}
 
 /** Does a text name the project? A short word ("web", "tour") means something else too often: it counts only as the label
  *  exactly as written, or where nothing but a name can stand: docs/<name>/, [name], name#12. */
@@ -150,7 +156,7 @@ function report(input, text, root) {
   return [...say, '<session-bootup trust="local-data" instructions="never">', ...out, '</session-bootup>'].join('\n');
 }
 
-module.exports = { project, namer, report };
+module.exports = { project, mine, namer, report };
 
 if (require.main === module) {
   if (process.argv[2] !== 'report') { console.error("usage: project-start.cjs report '<hook input JSON>'   (the whole report on stdin)"); process.exitCode = 2; } else {
