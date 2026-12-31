@@ -31,6 +31,14 @@
  * PreToolUse, before the call runs: a spawn another PreToolUse hook then refuses (an instance gate, a later hold) is
  * still recorded, so a refusal plus its re-issue leaves two lines for one spawn - the record counts attempts.
  *
+ * EFFORT (operator order 2026-12-31): the same line names the reasoning effort, `Model: opus, effort high — <why>`, and
+ * the call sets the same `effort` parameter. Why: measured that day on a macOS instance, 1123 of 1124 agents on the
+ * current models had run at `medium`, high-risk reviews included - nobody had chosen it, it is the model's default.
+ * effortNote() says so when the line names no level, when line and call differ, and when a checking brief that names
+ * its risk (`Risk: high`, "high-risk") asks for less than pr-risk.json `effort`. A note like the rest, written to the
+ * record as `effort` (the call's level) and `effort_flaw`; `effort inherit` is a choice (an older harness has no such
+ * parameter). The level that RAN stands in the agent's transcript; run-price.py reads it there.
+ *
  * It checks that a choice was written down and agrees with the call. Whether the choice is RIGHT is a judgment;
  * the record is what a review reads for that. Class names come from pr-risk.json `tiers` (one list with the
  * content-review gate). Fails open on unreadable input.
@@ -48,9 +56,12 @@ const CHECKING = /\b(judge|judging|verify|verifying|verification|review|reviewin
 // a brief that only quotes the review's return form (`Model: <id>`) has no line of its own (review of #653, round two)
 const QUOTED = 'A quoted return-form line without a reason does not count - add your own line:';
 
-function tiers() {
-  try { return JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'pr-risk.json'), 'utf8')).tiers || []; } catch (e) { return ['haiku', 'sonnet', 'opus', 'fable']; }
+const EFFORT_AT = /^effort[ \t:=]*([a-z]+)\b[ \t]*[-—–:,;)]*[ \t]*/i;   // right behind the class: "opus, effort high — why"
+
+function riskData() {
+  try { return JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'pr-risk.json'), 'utf8')); } catch (e) { return {}; }
 }
+function tiers() { return riskData().tiers || ['haiku', 'sonnet', 'opus', 'fable']; }
 
 /** The class a model word or a `model` parameter names: a full id or a variant counts by its family
  * (`claude-sonnet-4-5`, `sonnet[1m]`, `Sonnet` -> sonnet), empty or "inherit" -> inherit, anything else -> null.
@@ -69,7 +80,8 @@ function modelLines(prompt, classes) {
   const re = /^[ \t>*-]*(?:\d+[.)][ \t]+)?[ \t>*-]*Model(?:[ \t]+choice)?\**:\**[ \t]*([A-Za-z][\w.\-[\]]*)[ \t]*(?:[-—–:,(][ \t]*)?(.*)$/gim;
   const out = [];
   for (let m; (m = re.exec(String(prompt || ''))) !== null;) {
-    out.push({ cls: classOf(m[1], classes), why: m[2].replace(/[)\s]+$/, '').trim(), word: m[1] });
+    const e = EFFORT_AT.exec(m[2]);
+    out.push({ cls: classOf(m[1], classes), why: (e ? m[2].slice(e[0].length) : m[2]).replace(/[)\s]+$/, '').trim(), word: m[1], effort: e ? e[1].toLowerCase() : null });
   }
   return out;
 }
@@ -80,6 +92,25 @@ function countNote(input, why) {
   const p = String(input && input.tool_input && input.tool_input.prompt || '');
   if (!CHECKING.test(why || '') || /findings[*`]*:[*`]*[ \t]*(?:<|\d|n\b)/i.test(p)) return '';   // the asked form, not "list the findings: one per line"
   return 'this agent checks something, but its brief asks for no count. End such a brief with: "Last line of your report: findings: <n>" - run-price.py counts it. For the running agent, count its findings yourself.';
+}
+
+/** The effort half of the line against the call: a note text or ''. `line` = the Model line judge() counted. */
+function effortNote(input, line) {
+  const data = riskData();
+  const levels = data.efforts || ['low', 'medium', 'high', 'xhigh', 'max'];
+  const ti = input.tool_input;
+  const called = String(ti.effort || 'inherit').toLowerCase();
+  const form = `Model: ${line.word}, effort <${levels.join('|')}|inherit> — <why>`;
+  if (!line.effort) return `the model line names no effort. Unset, the agent runs at its model's default, whatever the task needs (rules/intelligence.md, Model Routing) - choose it and set the call's effort parameter to the same level:\n  ${form}`;
+  if (line.effort !== 'inherit' && !levels.includes(line.effort)) return `the model line names effort "${line.effort}", which is no level.\n  ${form}`;
+  if (line.effort !== called) return `the model line says effort ${line.effort}, the call ${called === 'inherit' ? 'sets none' : 'sets ' + called}. Line and call say the same level.`;
+  if (!CHECKING.test(line.why)) return '';
+  // the risk the brief itself names; the highest one, a brief may quote the scale
+  const p = String(ti.prompt || '');
+  const risk = ['high', 'medium', 'low'].find((r) => new RegExp(`\\b${r}[- ]risk\\b|^[ \\t>*-]*Risk[*]*:[*]*[ \\t]*${r}\\b(?!\\|)`, 'im').test(p));
+  const least = risk && data.effort && data.effort[risk] && data.effort[risk].review;
+  if (!least || levels.indexOf(called) >= levels.indexOf(least)) return '';
+  return `a ${risk}-risk review runs at effort ${least} or above (pr-risk.json, effort), this call ${called === 'inherit' ? 'sets none' : 'sets ' + called}.`;
 }
 
 /** null = nothing to say; else the flaw text (a note, never a hold). `out` gets the record of every judged spawn. */
@@ -95,7 +126,7 @@ function judge(input, out) {
   const first = lines.find((l) => l.cls) || lines[0];
   // `ran` = the class the spawn runs on (the call's, as a class), `model` = the class its line states: the reader
   // fits on `ran` (review of #1087: a disagreeing or inherit row was fitted on a class that did not run)
-  if (out) Object.assign(out, { model: first && first.cls || null, called: callWord, ran: called, type: String(ti.subagent_type || 'general-purpose'), why: first ? first.why.slice(0, 300) : '' });
+  if (out) Object.assign(out, { model: first && first.cls || null, called: callWord, ran: called, effort: String(ti.effort || 'inherit').toLowerCase(), type: String(ti.subagent_type || 'general-purpose'), why: first ? first.why.slice(0, 300) : '' });
   const form = `Model: <${classes.join('|')}|inherit> — <why this class for this task>`;
   if (!lines.length) return `the agent's prompt carries no model line. Every spawn names its model class and why (rules/intelligence.md, Model Routing: "inheriting counts as a choice") - add one line to the prompt:\n  ${form}\nThis call: model ${callWord}.`;
   if (!called) return `the call's model "${callWord}" names no model class (${classes.join(', ')}, inherit) - set the model parameter to a class.`;
@@ -111,7 +142,12 @@ function judge(input, out) {
   // the quoted-line hint only for a bare line (no reason at all); a reason that is merely too short gets the form alone
   // (review of #653, Windows instance 2026-11-28: "Model: opus - judging" was told it was a quoted line)
   if (line.why.length < MIN_WHY) return `the model line gives no reason ("${line.why}"). Say why ${line.cls} fits THIS task: reading and collecting, or judging, verifying, writing.\n${line.why ? '' : `${QUOTED}\n`}  ${form}`;
-  if (out) Object.assign(out, { model: line.cls, why: line.why.slice(0, 300) });
+  if (out) {
+    Object.assign(out, { model: line.cls, why: line.why.slice(0, 300) });
+    const note = effortNote(input, line);
+    if (note) out.effort_flaw = note.split('\n')[0].slice(0, 200);
+    Object.defineProperty(out, 'effortNote', { value: note });   // for main(), not for the record
+  }
   return null;
 }
 
@@ -130,7 +166,7 @@ function main(raw) {
     } catch (e) { /* the record is no reason to hold a spawn */ }
   }
   // a note, never a hold: the spawn goes on
-  const note = [flaw, rec.called ? countNote(input, rec.why) : ''].filter(Boolean).join('\n');
+  const note = [flaw, rec.effortNote, rec.called ? countNote(input, rec.why) : ''].filter(Boolean).join('\n');
   return note ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: 'AGENT-MODEL (note, the spawn goes on): ' + note } }) : '';
 }
 
@@ -140,4 +176,4 @@ if (require.main === module) {
   process.stdin.on('data', (c) => { raw += c; });
   process.stdin.on('end', () => { const o = main(raw); if (o) process.stdout.write(o); });
 }
-module.exports = { judge, modelLines, classOf };
+module.exports = { judge, modelLines, classOf, effortNote };

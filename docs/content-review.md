@@ -277,6 +277,14 @@ so a newer version of a family counts at once; a new family is one entry in `tie
 model counts as not measured (said on stderr, nothing checked), never as the smallest. Synthetic transcript
 entries (`"model":"<synthetic>"`) are skipped; the last model of a known family counts.
 
+**The effort follows the risk too** (operator order 2026-12-31): `pr-risk.json` `effort` names per risk the reasoning
+effort for the build and for the review - a low-risk review at `medium`, a medium one at `high`, a high one and its deep
+read at `xhigh`. An agent is started with it (the Agent call's `effort` parameter, the same level on the brief's
+`Model:` line, and the brief names the PR's `Risk:`); `helpers/agent-model-gate.cjs` notes a review brief that asks for
+less. A session cannot raise its own effort: where the table asks for more than the session runs at, an agent reads
+and the session posts. Nothing holds on it; `scripts/run-price.py` prints the effort that ran. Before that day nobody
+had chosen: of 1124 agents on one machine, 1123 had run at `medium`, high-risk reviews included.
+
 **When the session's model is below the minimum,** the session says so and hands the work on — it does not
 ask the operator which way, it decides by the work:
 

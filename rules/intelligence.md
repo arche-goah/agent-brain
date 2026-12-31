@@ -209,9 +209,12 @@ an operator asks what the modes mean (operator order 2026-10-29).
 **Before EVERY agent spawn (Agent tool or workflow stage), evaluate the model class: does THIS task
 need the session model, or is the small one enough?** (operator decision 2026-08-13 — inheriting
 counts as a choice.) The choice is written into the spawn (2026-11-23): one prompt line
-`Model: <class|inherit> — <why this class for this task>`, the same class the call sets; carrier
-`core/helpers/agent-model-gate.cjs` (a record and a note, no hold; `core/scripts/run-price.py` reads it: model fit per agent type). Read/search/collect/copy → small model; judge/verify/synthesize/write → session
-model, hard verify stages → higher effort; audit workflows per stage via `args.models`. No model
+`Model: <class|inherit>, effort <level|inherit> — <why this class for this task>`, the same class and level the call sets; carrier
+`core/helpers/agent-model-gate.cjs` (a record and a note, no hold; `core/scripts/run-price.py` reads it: model fit and effort per agent type). Read/search/collect/copy → small model; judge/verify/synthesize/write → session
+model. **The effort is set per task, on purpose** (operator order 2026-12-31; this rule is the instruction the call's
+`effort` parameter waits for - unset, an agent runs at its model's default): `low` fetch, copy, list · `medium` build to
+a clear brief, everyday research · `high` judge, verify, review, hunt a bug · `xhigh` a high-risk review, refuting, a
+cause not found at `high` · `max` only on the operator's word. PRs: per risk, `pr-risk.json` `effort`. Audit workflows per stage via `args.models`. No model
 version names in docs. Multi-agent costs ~15x chat tokens — only for broad independent work, as
 separate phase workflows; resumable scripts and salvage after a limit-kill: `core/docs/multi-agent-relay.md`.
 

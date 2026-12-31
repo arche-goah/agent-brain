@@ -38,7 +38,7 @@ Spawns 3-5 parallel sub-agents for research tasks. Inspired by the `/ultraplan` 
 
 Evaluate before every spawn, never inherit blindly:
 - **Sub-agents (pure research: search/read/collect)** → small model
-  (`model: "haiku"` in the Agent call)
+  (`model: "haiku"`, `effort: "low"` in the Agent call; `medium` when sources have to be weighed)
 - **Master synthesis and everything that judges** → session model (no override)
 - If a sub-agent needs real judgment (rating sources, resolving
   contradictions), it stays on the session model — justification in the spawn text
