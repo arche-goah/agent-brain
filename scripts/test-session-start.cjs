@@ -243,7 +243,8 @@ const context = (id) => spawnSync('node', [kindHook, 'context', '--transcript', 
     const L = `node ${H}/brain/core/helpers/session-start.cjs start -`;
     for (const sh of ['bash', 'zsh']) {
       if (spawnSync(sh, ['-c', ':']).error) { console.log(`  SKIP no ${sh} here`); continue; }
-      const call = (d, line) => spawnSync(sh, ['-c', `${doc}\n${line}`], { cwd: path.join(H, d), encoding: 'utf8', env: { HOME: H, PATH: `${path.join(T, 'fn')}:${process.env.PATH}` } }).stdout.trim();
+      const run = path.join(T, 'fn', 'run.sh');
+      const call = (d, line) => { write(run, `${doc}\n${line}\n`); return spawnSync(sh, [run], { cwd: path.join(H, d), encoding: 'utf8', env: { HOME: H, PATH: `${path.join(T, 'fn')}:${process.env.PATH}` } }).stdout.trim(); };
       const got = [call('brain', 'claude'), call('brain/sub', 'claude -r x'), call('brain', 'claude --resume'), call('brain', 'claude "reset it to 0"'), call('brain', 'claude "the option -r"'), call('brainstorm', 'claude')];
       ok(`${sh}: a bare start and a resume in the brain go to the launcher, prompts and other folders do not`,
         got.join('|') === [L, `${L} -r x`, `${L} --resume`, 'claude reset it to 0', 'claude the option -r', 'claude '].map((x) => x.trim()).join('|'), got);
