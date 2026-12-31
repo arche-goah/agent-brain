@@ -21,6 +21,7 @@ on every screen.
 
 ```
 node core/helpers/session-start.cjs setup            # what is missing: the brain's file and the shell's function
+node core/helpers/session-start.cjs setup --texts    # prints the texts of the selection; with a file it takes a translation
 node core/helpers/session-start.cjs setup --check    # one line per part, changes nothing
 node core/helpers/session-start.cjs setup --off      # takes the function out and records it: nobody asks again
 ```
@@ -32,6 +33,8 @@ CI or in a helper session.
 - `.claude/rules/session-kinds.json` is written when it is missing, with only what is needed (`--label creative="<name>"` names a
   kind); a file that is there is never changed, `--off` and a later `setup` only add and remove its `"off": true`. It belongs to
   the brain: commit it. The function belongs to the machine: run `setup` on each one.
+- Where the person's language is not English, the AI then translates the texts of the selection. `setup --texts <file>` refuses a
+  text whose `{mark}` got lost and never overwrites one the brain has set by hand.
 - The function goes into the profile the shell really reads (zsh, bash, Windows PowerShell and PowerShell 7, Git Bash where a
   `.bashrc` exists), between two marks, with a dated copy of the file beside it. Then a new shell is asked whether it has it.
 - A `claude` function or alias of your own stays as it is; `setup` prints the block for you to merge.

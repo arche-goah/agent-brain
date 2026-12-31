@@ -153,6 +153,21 @@ let threw = null; try { t = prompt(); } catch (e) { threw = e.message; } ok('a s
 console.log('- the command and the launcher');
 {
   fresh(); const env = { ...process.env, CLAUDE_PROJECT_DIR: B, ...(WIN ? {} : { SHELL: '/usr/bin/fish' }) }; const cli = (...a) => spawnSync('node', [path.join(CORE, 'helpers', 'session-start.cjs'), ...a], { encoding: 'utf8', input: '', env, cwd: B });
+  { // the texts in another language
+    const f = path.join(H, 'texts.json'); const put = (v) => { write(f, v); return cli('setup', '--texts', f); }; const en = JSON.parse(cli('setup', '--texts').stdout);
+    ok('texts: printed as JSON, every screen in it', en.screens.kind && en.kinds.creative.general.label && en.words.back.includes('b'), en);
+    ok('texts: before the set-up nothing is taken', put(en).status === 1 && !fs.existsSync(kinds()));
+    write(kinds(), { kinds: { creative: { label: 'Kreativ' } }, screens: { kind: 'von Hand' } });
+    const de = JSON.parse(JSON.stringify(en)); de.screens.kind = 'Neue Session.'; de.screens.loads = 'L\u00e4dt: {on}'; de.kinds.creative.general.label = 'Allgemein'; de.words.back = ['zur\u00fcck'];
+    let q = put(de); let d = K.load(B);
+    ok('texts: taken over, the hand-set one stays', q.status === 0 && d.screens.loads === 'L\u00e4dt: {on}' && d.screens.kind === 'von Hand' && d.kinds.creative.label === 'Kreativ' && d.kinds.creative.general.label === 'Allgemein', d.screens);
+    ok('texts: the English words still count', d.words.back.includes('b') && d.words.back.includes('zur\u00fcck'), d.words.back);
+    const was = readT(kinds());
+    for (const [name, v] of [['a lost mark', { screens: { loads: 'L\u00e4dt' } }], ['an unknown key', { ask: false }], ['a kind that is none', { kinds: { other: {} } }], ['a number', { screens: { kind: 3 } }], ['a word that is no list', { words: { back: 'z' } }]]) {
+      q = put(v); ok(`texts: refused, nothing written: ${name}`, q.status === 1 && readT(kinds()) === was, q);
+    }
+    fs.rmSync(kinds());
+  }
   let r = cli('setup', '--nope'); ok('session-start.cjs setup reaches it, with its exit code', r.status === 2 && r.stdout.includes('usage: session-start.cjs setup'), r);
   if (!WIN) {
     r = cli('setup', '--check'); ok('check through the command', r.status === 1 && r.stdout.includes('missing'), r);
