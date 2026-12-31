@@ -511,6 +511,12 @@ with tempfile.TemporaryDirectory() as td:
     # the dispatcher's own rule (review of #1156): a row not marked recordable holds as shipped, a record that is no object switches nothing
     ok(len(got) == 3 and "secret-guard.cjs" in got[2] and "holds as shipped" in got[2] and "runs as record" not in got[2],
        "a gate that cannot be switched is not reported as switched", got)
+    # a decision with its day (2026-12-31): silent before it, asked from that day on
+    day = lambda d: _t.strftime("%Y-%m-%d", _t.localtime(_t.time() + d * 86400))
+    for d, lines in ((7, 0), (0, 1), (-7, 1)):
+        (r / ".claude" / "rules" / "gate-modes.json").write_text(json.dumps({"record": {"root-cause-gate.cjs": f"confirmed {day(-20)}. Until {day(d)}, then decide"}}), encoding="utf-8")
+        got = gh_mod.recorded_holds(td)
+        ok(len(got) == lines, f"record mode decided until day {d:+d}: {lines} line(s)", got)
     for bad_record in ('["root-cause-gate.cjs"]', '"root-cause-gate.cjs"'):
         (r / ".claude" / "rules" / "gate-modes.json").write_text('{"record": %s}' % bad_record, encoding="utf-8")
         try:
