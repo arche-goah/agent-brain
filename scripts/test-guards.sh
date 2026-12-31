@@ -628,6 +628,16 @@ if CR=$(resolve mechanism-rules.json); then
   tr_probe "mechanism-guard/core rule: the merge lint after a subshell ( still blocks" Bash command "(bash core/scripts/core-merge-lint.sh 217)" block
   tr_probe "mechanism-guard/core rule: the push lint run bare by path still blocks" Bash command "core/scripts/core-push-lint.sh --fast /tmp/wt" block
   tr_probe "mechanism-guard/core rule: the push lint after nohup and env -i still blocks" Bash command "nohup env -i bash core/scripts/core-push-lint.sh --fast /tmp/wt" block
+  # 2026-12-31 (macOS instance): a merge an instance rule holds went past it behind `env -C <dir>` - the switch's value was read
+  # as the program. `gh run list` stands for every rule with the usual anchored pattern, the push lint for a `command_word` one
+  tr_probe "mechanism-guard/wrapper switches: the push lint behind env -C <dir>" Bash command "env -C /tmp/wt bash core/scripts/core-push-lint.sh --fast /tmp/wt" block
+  tr_probe "mechanism-guard/wrapper switches: a pattern rule, bare" Bash command "gh run list -R o/r" block
+  for w in "env -C /tmp/wt" "env --chdir=/tmp/wt" "env -u HOME -i X=1" "/usr/bin/env -C '/tmp/a b'" "env -C /tmp/wt --" "sudo -u root -E" "command -p" "exec -a name" "time -p"; do
+    tr_probe "mechanism-guard/wrapper switches: a pattern rule behind $w" Bash command "cd /x && $w gh run list -R o/r" block
+  done
+  tr_probe "mechanism-guard/wrapper switches: the form that passes, behind env -C (control)" Bash command "env -C /tmp/wt gh run list -R o/r --workflow CI" allow
+  tr_probe "mechanism-guard/wrapper switches: a lookup of the program (control)" Bash command "command -v gh run list" allow
+  tr_probe "mechanism-guard/wrapper switches: only named in an argument (control)" Bash command "echo env -C /tmp/wt gh run list" allow
   # review of #1030: a quoted program, a variable inside the word, a subshell's ) on the word - each a real run
   tr_probe "mechanism-guard/core rule: the merge lint as a quoted argument of bash still blocks" Bash command 'bash "core/scripts/core-merge-lint.sh" 2' block
   tr_probe "mechanism-guard/core rule: the merge lint as a quoted program still blocks" Bash command '"core/scripts/core-merge-lint.sh" 2' block

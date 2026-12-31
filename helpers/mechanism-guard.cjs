@@ -146,7 +146,7 @@ function readJson(p, rulesFile) {
 }
 
 // COMMAND WORDS: the program word of every segment - one reader, helpers/shell-segments.cjs commandWords.
-const { commandWords } = require('./shell-segments.cjs');
+const { commandWords, plainWrappers } = require('./shell-segments.cjs');
 
 // A rule's pattern runs only on text that contains the words it needs (helpers/pattern-literals.cjs): the verdict is the
 // same, a long command that names none of them costs nothing.
@@ -576,13 +576,16 @@ process.stdin.on('end', () => {
   // A run of one blank character is cut to eight: `\s*` after a separator is tried from every place in the run.
   const stripped = literalPipes((cmd && withoutPublished(cmd, false)) || stripMessages(stripHeredocs(cmd)))
     .replace(/([ \t\n])\1{8,}/g, (m, c) => c.repeat(8));
+  // the same line without the switches of env, sudo and their like: every rule is asked about both
+  const plain = plainWrappers(stripped);
+  const onCommand = (re) => re.test(stripped) || (plain !== stripped && re.test(plain));
   let held = false;
   const onlyHelp = !!cmd && helpOnly(cmd);
   for (const r of rules) {
     if (onlyHelp && r.target !== 'path') continue;
-    const hit = r.test ? r.test(stripped, filePath)
+    const hit = r.test ? r.test(stripped, filePath) || (plain !== stripped && r.test(plain, filePath))
       : r.target === 'path' ? (filePath && r.re.test(filePath))
-      : r.target === 'raw' ? (cmd && r.re.test(cmd)) : (cmd && r.re.test(stripped));
+      : r.target === 'raw' ? (cmd && r.re.test(cmd)) : (cmd && onCommand(r.re));
     if (!hit || (r.foregroundOnly && background) || (r.monitorOnly && !monitor)
         || (r.backgroundOnly && (!background || monitor))) continue;
     if (r.prRepos) {
@@ -644,7 +647,7 @@ process.stdin.on('end', () => {
   // PowerShell too (Windows review of #691): long-runs.cjs learns from a PowerShell run, so the hold reads it as well
   if (!background && !marker && isShell(hinTool)) {
     let lr = null;
-    try { lr = require('./long-runs.cjs').longRunScript(stripped, project, transcript, hinCwd); } catch (_) {}
+    try { lr = require('./long-runs.cjs').longRunScript(plain, project, transcript, hinCwd); } catch (_) {}
     if (lr) {
       console.log(JSON.stringify({
         hookSpecificOutput: {
@@ -664,7 +667,7 @@ process.stdin.on('end', () => {
   // next time. Not said when the command is a long run the marker opens, nor for a file write (it carries no marker).
   if (marker && !held && isShell(hinTool)) {
     let lr = null;
-    if (!background) { try { lr = require('./long-runs.cjs').longRunScript(stripped, project, transcript, hinCwd); } catch (_) {} }   // CHECK-OK: unreadable long-run list = the note may be said, it holds nothing
+    if (!background) { try { lr = require('./long-runs.cjs').longRunScript(plain, project, transcript, hinCwd); } catch (_) {} }   // CHECK-OK: unreadable long-run list = the note may be said, it holds nothing
     if (!lr) {
       console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext:
         'mechanism-guard: none of its rules holds this command - the MECHANISM-OK marker was not needed here; leave it ' +

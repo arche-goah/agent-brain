@@ -345,7 +345,7 @@ const WRAPPER_WORDS = new Set(['env', 'command', 'exec', 'nohup', 'time', 'bash'
   'then', 'elif', 'do', 'else', '!', '{', 'builtin']);
 function commandWords(cmd) {
   const vars = {}; const out = [];
-  for (const seg of segments(cmd)) {
+  for (const seg of segments(plainWrappers(cmd))) {
     const ws = words(seg);
     let i = 0, afterWrapper = false;
     for (; i < ws.length; i++) {
@@ -363,4 +363,19 @@ function commandWords(cmd) {
   return out;
 }
 
-module.exports = { segments, words, writeTargets, fromShellPath, commandWords };
+// A wrapper's own switches, with the value some of them take: `env -C <dir> gh pr merge 21` runs `gh`. The rule patterns and
+// commandWords step over the bare word `env` only, so the program behind a switch was read as an argument (measured
+// 2026-12-31 on the macOS instance: a merge an instance rule holds went past it in exactly this form). Per wrapper the short
+// switches that take a value and the long ones; `env -S` (a command as one string) and `command -v` (a lookup) stay as they are.
+const VALUE = `(?:"[^"\\n]*"|'[^'\\n]*'|[^\\s;&|()"'])+`;
+const switches = (name, short, long) => [
+  ...(short ? [`-[A-Za-z0]*?[${short}]\\s*${VALUE}`] : []), ...(long ? [`--(?:${long})(?:=|\\s+)${VALUE}`] : []),
+  '--', ...(name === 'command' ? ['-p'] : [`-(?!S)[A-Za-z0]*`, `--(?!split-string)[\\w-]+(?:=${VALUE})?`])].join('|');
+const WRAPPER_SWITCHES = [['env', 'CuP', 'chdir|unset'], ['sudo', 'ughpCrtTUDR', 'user|group|host|prompt|close-from|role|type|chdir|chroot'],
+  ['exec', 'a', ''], ['time', 'fo', 'format|output'], ['command', '', '']]
+  .map(([n, s, l]) => new RegExp(`(^|[\\s;&|(])(?:[^\\s;&|()"']*/)?(${n})(?:\\s+(?:${switches(n, s, l)})(?=\\s))*(?=\\s)`, 'g'));
+/** The command line with these switches (and the wrapper's folder) taken out: `/usr/bin/env -C <dir> gh …` -> `env gh …`.
+ *  For matching only, never to be run. */
+function plainWrappers(cmd) { return WRAPPER_SWITCHES.reduce((s, re) => s.replace(re, '$1$2'), String(cmd || '')); }
+
+module.exports = { segments, words, writeTargets, fromShellPath, commandWords, plainWrappers };
