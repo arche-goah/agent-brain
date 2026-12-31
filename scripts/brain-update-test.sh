@@ -236,6 +236,21 @@ else case "$out" in
   *) bad "stale pin: untouched, but the run does not say so" ;;
 esac; fi
 
+# 2b. the other channel at user level (trial in a new brain, 2026-12-31): the template's unfilled placeholder is no channel,
+#     and what the brain itself switches off is off; two that are really on are still refused.
+both() { # $1 name, $2 the brain's enabledPlugins
+  mk_brain "$1" v2.0.0 2.0.0 "mk" ""
+  printf '{"extraKnownMarketplaces":{"mk":{},"<your-org>":{}},"enabledPlugins":%s}\n' "$2" > "$SB/$1/.claude/settings.json"
+  printf '{"enabledPlugins":{"brain-core-next@mk":true}}\n' > "$SB/$1.cfg/settings.json"
+  run_brain "$1"
+}
+for c in 'unfilled|{"brain-core@<your-org>":true}|no' 'offhere|{"brain-core-next@mk":false,"brain-core@mk":true}|no' 'reallyboth|{"brain-core@mk":true}|yes'; do
+  n=${c%%|*}; r=${c#*|}; want=${r##*|}
+  out=$(both "$n" "${r%|*}"); got=no; case "$out" in *"both brain-core AND"*) got=yes ;; esac
+  case "$out" in *"<your-org>"*) got="placeholder named" ;; esac
+  [ "$got" = "$want" ] && ok "two channels, $n: refused = $want" || bad "two channels, $n: refused = $got, wanted $want: $(printf %s "$out" | tail -3)"
+done
+
 # 3. refreshed marketplace, failed plugin update, entry without a ref (gap 2a): the installed
 #    version is stale as well - no move.
 mk_brain plugfail v2.0.0 1.0.0 "mk" ""
