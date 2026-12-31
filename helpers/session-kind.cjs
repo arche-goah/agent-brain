@@ -270,7 +270,7 @@ function ofKind(input, root) {
   const sid = sidOf(tp, input.session_id);
   const given = readJson(stateFile(root, sid)) || {};
   const own = !!data.kinds[launched(sid, root).kind];
-  const named = own || given.title || !!input.session_title;
+  const named = own || given.title || !!input.session_title || hasName(sid);
   if (given.context && given.files && named) return {};
   const recs = own ? [] : records(tp);
   const st = state(tp, data, recs);
@@ -286,6 +286,13 @@ function ofKind(input, root) {
   if (g) parts.push(g);
   const title = !named && st.kind && !asks ? titleOnce(sid, st, data, root) : '';
   return { text: parts.join('\n'), title };
+}
+
+/** A name somebody gave: `--name`, /rename or another hook. The harness's registry says who named a session; its own name is
+ *  `derived`. The prompt's `session_title` alone does not carry it (measured 2026-12-31: three running sessions of the macOS
+ *  instance had a name, and the hook would have renamed them at their next prompt). */
+function hasName(sid) {
+  try { return require('./session-areas.cjs').registry().some((r) => r.sessionId === sid && r.name && r.nameSource && r.nameSource !== 'derived'); } catch (e) { return false; }  // CHECK-OK: without the registry the prompt's own field and our record decide
 }
 
 /** The name the launcher would have given (kind-project), for a session it did not start. Written down before it is set, so it
