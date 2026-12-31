@@ -167,7 +167,7 @@ answer "$TP" "Session kind" "Technical"; answer "$TP" "Topic" "ocean"
 n="$(reads 'one')"; [ "$n" -ge 1 ] && ok "the prompt that gives the context reads the transcript ($n)" || bad "first prompt read it $n times"
 n="$(reads 'two')"; [ "$n" = 0 ] && ok "the next prompt does not" || bad "second prompt read it $n times"
 inst '{"ask":true}'
-n="$(reads 'three')"; [ "$n" -ge 1 ] && ok "with asking on it is still read (control)" || bad "ask on: read it $n times"
+n="$(reads 'three')"; [ "$n" = 0 ] && ok "nor with asking on, which the set-up leaves on: a question comes at the first prompt only" || bad "ask on: read it $n times"
 
 # --- 2026-12-31: a session started without the launcher gets the name the launcher would give, once
 title() { raw "$@" | node -e 'let b="";process.stdin.on("data",(c)=>b+=c).on("end",()=>{let o={};try{o=JSON.parse(b).hookSpecificOutput}catch(e){}process.stdout.write(`${o.sessionTitle||""}|${/SESSION KIND/.test(o.additionalContext||"")}|${/SESSION KIND/.test(b)}`)})'; }

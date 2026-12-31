@@ -256,11 +256,13 @@ function firstPrompt(tp) {
 /** The UserPromptSubmit output text ('' = nothing to say). */
 function onPrompt(input, root = ROOT()) {
   let lead = ''; try { lead = require('./session-setup.cjs').offer(input, root); } catch (e) { lead = ''; }  // CHECK-OK: the set-up is an offer; the session goes on without it and the next one brings it again
-  return [ofKind(input, root), lead].filter(Boolean).join('\n');
+  const { text = '', title = '' } = ofKind(input, root); const all = [text, lead].filter(Boolean).join('\n');
+  return title ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', sessionTitle: title, ...(all ? { additionalContext: all } : {}) } }) : all;
 }
+/** {text, title} of the session's kind; {} = nothing. */
 function ofKind(input, root) {
   const data = load(root);
-  if (!data) return '';
+  if (!data) return {};
   const tp = input.transcript_path || '';
   // Nothing to ask and everything given: no look into the transcript. It was read in full at every prompt of a session
   // that had its context since the first one (2.7 s at 177 MB on a calm machine, 19 cancelled runs at the 5 s limit in
@@ -269,7 +271,7 @@ function ofKind(input, root) {
   const given = readJson(stateFile(root, sid)) || {};
   const own = !!data.kinds[launched(sid, root).kind];
   const named = own || given.title || !!input.session_title;
-  if ((own || !data.ask) && given.context && given.files && named) return '';
+  if (given.context && given.files && named) return {};
   const recs = own ? [] : records(tp);
   const st = state(tp, data, recs);
   const parts = [];
@@ -283,8 +285,7 @@ function ofKind(input, root) {
   const g = giveOnce(tp, input.session_id, st, data, root);
   if (g) parts.push(g);
   const title = !named && st.kind && !asks ? titleOnce(sid, st, data, root) : '';
-  const text = parts.join('\n');
-  return title ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', sessionTitle: title, ...(text ? { additionalContext: text } : {}) } }) : text;
+  return { text: parts.join('\n'), title };
 }
 
 /** The name the launcher would have given (kind-project), for a session it did not start. Written down before it is set, so it
