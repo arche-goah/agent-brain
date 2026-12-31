@@ -343,6 +343,35 @@ has "the close line in the session log names it" "invariants: 1 drift line(s) ab
 out6=$( (cd "$B6" && CLAUDE_PROJECT_DIR="$B6" SHARED_MEMORY_REPO="$TMP/nowhere" bash "$CLOSING" --pre-commit --session I2 2>&1 </dev/null) )
 hasnt "negative control: no drift, no register line" "invariant register:" "$out6"
 
+echo "a main session with running helpers hands over at its close (2026-12-31)"
+native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf %s "$1"; fi; }
+B7="$TMP/brain7"; RECS="$B7/.claude-state/session-kind"; AREAS="$B7/.claude-state/session-areas"
+mkdir -p "$B7/.claude" "$B7/docs/maintenance" "$RECS" "$AREAS" "$TMP/cfg7/sessions"
+git_q -C "$B7" init -q
+live() { printf '{"pid":%s,"sessionId":"%s","cwd":"%s","name":"%s"}' "$1" "$2" "$(native "$B7")" "$3" > "$TMP/cfg7/sessions/$2.json"; }
+rec() { printf '{"launched":"2026-12-31T%s:00.000Z","kind":"technical"%s}' "$2" "${3:-}" > "$RECS/$1.json"; }
+close7() { (cd "$B7" && CLAUDE_CONFIG_DIR="$(native "$TMP/cfg7")" SESSION_AREAS_ALIVE="${2:-1,2,3,4}" CLAUDE_PROJECT_DIR="$(native "$B7")" SHARED_MEMORY_REPO="$TMP/nowhere" bash "$CLOSING" --pre-commit --session "$1" 2>&1 </dev/null); }
+team() { rm -f "$RECS"/* "$AREAS"/* "$B7"/.claude-state/*.stamp
+  rec M 08:00; rec H1 09:00 ',"helps":"M"'; rec H2 10:00 ',"helps":"M"'; rec O 07:00; }
+live 1 M tech-site; live 2 H1 tech-site-helper-1; live 3 H2 tech-site-helper-2; live 4 O tech-other
+team; out="$(close7 M)"
+has   "the helper started first leads, the other is named as its helper" "HAND OVER: tech-site-helper-1 is the main session from now on, tech-site-helper-2 help" "$out"
+hasnt "its record helps nobody any more" '"helps"' "$(cat "$RECS/H1.json")"
+has   "the other helper follows the new main session" '"helps":"H1"' "$(cat "$RECS/H2.json")"
+hasnt "a session of its own is left alone" 'followed' "$(cat "$RECS/O.json")"
+hasnt "a second run of the close step hands nothing over again" "HAND OVER" "$(close7 M)"
+team; printf '{"id":"H1","pid":2,"areas":{},"claims":[{"path":"%s/docs"}]}' "$(native "$B7")" > "$AREAS/H1.json"
+has   "a free helper goes before a busy one" "HAND OVER: tech-site-helper-2 is" "$(close7 M)"
+team
+has   "a helper whose process is gone is passed over" "HAND OVER: tech-site-helper-2 is the main session from now on. Before" "$(close7 M 1,3,4)"
+team; close7 H1 >/dev/null
+has   "a helper that closes itself is passed over" "HAND OVER: tech-site-helper-2 is" "$(close7 M)"
+team
+hasnt "negative control: a session without helpers prints nothing" "HAND OVER" "$(close7 O)"
+hasnt "negative control: a helper that closes hands nothing over" "HAND OVER" "$(close7 H1)"
+team; CLAUDE_CONFIG_DIR="$(native "$TMP/cfg7")" SESSION_AREAS_ALIVE=1,2,3,4 node "$(native "$HERE/../helpers/session-scope.cjs")" hand-over --session M --root "$(native "$B7")"
+has   "without a close of the main session nothing is handed over" '"helps":"M"' "$(cat "$RECS/H1.json")"
+
 echo
 if [ "$fails" -eq 0 ]; then echo "test-session-closing: all checks passed"; exit 0; fi
 echo "test-session-closing: $fails check(s) FAILED"; exit 1

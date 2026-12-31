@@ -24,7 +24,16 @@
  * THE START SCREENS (2026-12-22): a session the operator started as a helper (helpers/session-start.cjs) carries its main
  * session in its record (`helps`). That choice counts like the typed statement; a later clearing statement ends it.
  *
+ * THE MAIN SESSION CLOSES (operator 2026-12-12, translated: "as soon as one closes it hands over to the next one
+ * automatically, and that one becomes active by it"): `hand-over`, called by session-closing.sh once the close stamp is
+ * written, makes one running helper the main session - a free one (no claimed path) before a busy one, then the one
+ * started first - and points the others at it. An instance alpha did this 17 times in 12 days. Its Stop check, which
+ * held the closing session until it had told the successor, is not ported: 3 of its 7 holds were false (told by address
+ * or under a new name); the close prints the line instead, while the session still works through its steps.
+ * ponytail: only helpers of the start screens; one that became a helper by a typed sentence has no record to rewrite.
+ *
  *   node core/helpers/session-scope.cjs show --transcript <path> [--root <brain>]     (read-only)
+ *   node core/helpers/session-scope.cjs hand-over --session <id> [--root <brain>]     (only for a session whose close ran)
  * Patterns: English built in, other languages in .claude/rules/autonomous-patterns.json.
  */
 'use strict';
@@ -177,18 +186,42 @@ function scopeOf(root, tp, msgs) {
   return { of: of || 'the main session (none has sent an order yet)', said: last, orders: of ? peers.filter((p) => p.from === of).length : 0 };
 }
 
+/** The main session `id` closes: one of its running helpers leads from now on, the others help that one. Written into the
+ *  records the start screens made, so every reader follows; null = nobody helps it. */
+function handOver(root, id, now) {
+  const { launched, stateFile } = require('./session-kind.cjs');
+  const { closeRan } = require('./close-stamp.cjs');
+  if (!closeRan(root, id)) return null;   // only a close hands over: a helper cannot make itself the main session
+  const [heir, ...rest] = require('./session-areas.cjs').sessions(root, now)
+    .map((s) => ({ ...s, rec: launched(s.id, root) })).filter((s) => s.id !== id && s.rec.helps === id && !closeRan(root, s.id))
+    .sort((a, b) => Number(a.claims.length > 0) - Number(b.claims.length > 0) || (a.rec.launched < b.rec.launched ? -1 : 1));
+  if (!heir) return null;
+  const save = (s, rec) => fs.writeFileSync(stateFile(root, s.id), JSON.stringify(rec));
+  const { helps, ...own } = heir.rec;
+  save(heir, { ...own, followed: id });
+  for (const s of rest) save(s, { ...s.rec, helps: heir.id });
+  return { to: heir.name, helpers: rest.map((s) => s.name) };
+}
+
 function cli(argv) {
   const opt = (k) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : undefined; };
+  const root = opt('--root') || process.env.CLAUDE_PROJECT_DIR || process.cwd();
+  if (argv[0] === 'hand-over' && opt('--session')) {
+    const h = handOver(root, opt('--session'), Date.now());
+    if (h) console.log(`HAND OVER: ${h.to} is the main session from now on${h.helpers.length ? `, ${h.helpers.join(', ')} help(s) it` : ''}. Before you release the operator: `
+      + `SendMessage to ${h.to} - you close and it leads now, the open points, the watchers it has to arm again, and the paths you claimed (release them first).`);
+    return 0;
+  }
   if (argv[0] !== 'show' || !opt('--transcript')) {
-    console.error('usage: session-scope.cjs show --transcript <path> [--root <brain>]   (the operator sets a scope by an ordinary message)');
+    console.error('usage: session-scope.cjs show --transcript <path> [--root <brain>]   (the operator sets a scope by an ordinary message)\n'
+      + '       session-scope.cjs hand-over --session <id> [--root <brain>]   (session-closing.sh, at the close of a main session)');
     return 2;
   }
-  const root = opt('--root') || process.env.CLAUDE_PROJECT_DIR || process.cwd();
   const { operatorMessages } = require('./autonomous-idle-gate.cjs');
   console.log(JSON.stringify(scopeOf(root, opt('--transcript'), operatorMessages(opt('--transcript')))));
   return 0;
 }
 
-module.exports = { scopeOf, ordersFrom, peerMessages };
+module.exports = { scopeOf, ordersFrom, peerMessages, handOver };
 
 if (require.main === module) process.exitCode = cli(process.argv.slice(2));
