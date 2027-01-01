@@ -583,6 +583,8 @@ try:
     check(cc.start_line(td, NOW + timedelta(days=9), "alpha-mac", dcfg).startswith("!! core check OVERDUE"), "start: a contributor's overdue run is said")
     check(cc.start_line(td, NOW, "nobody", dcfg) == "" and cc.start_line(td / "nowhere", NOW, "alpha-mac", dcfg) == "",
           "start: silent for a brain outside the shared memory")
+    check([cc.works_on_core(td, m) for m in ("alpha-mac", "beta-win", "nobody", "")] == [True, False, False, False],
+          "contributor: the group decides, an unknown or empty device is none")
     p = subprocess.run([sys.executable, str(ROOT / "scripts" / "core-check.py"), "due", str(td / "nowhere")],
                        capture_output=True, text=True, encoding="utf-8", env=dict(os.environ, SHARED_MEMORY_SELF="alpha-mac"))
     check(p.returncode == 0 and p.stdout.strip().startswith("core check NOT checked"), "CLI due: one line, exit 0")

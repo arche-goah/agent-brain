@@ -628,6 +628,8 @@ def main(argv):
         except OSError:
             pass   # the cache is a speed-up, never a reason to fail
     if not read_n:
+        if os.environ.get("BRAIN_FIRST_START"):
+            return 0   # a brain's very first start (session-bootup.sh): there is no transcript yet
         print(f"gate-health: no transcript of the last {days:g} days read in {folder} - NOT checked")
         return 0
     for nm, e in sorted(malf.items(), key=lambda kv: -kv[1]["n"]):

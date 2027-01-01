@@ -355,6 +355,8 @@ def main():
     verdicts, live = scan(tdir, state, current, window_start, use_cache=not a.dry_run,
                           delivered=root / ".claude-state" / "bootup-bg",
                           keep=None if a.dry_run else lambda: save_json(state_file, state))
+    if verdicts is None and os.environ.get("BRAIN_FIRST_START"):
+        verdicts = []   # a brain's very first start (session-bootup.sh): no session has been here to be checked
     if verdicts is None:
         print(f"!! session audit: NOT checked — no transcript directory ({tdir.name})")
         return 2
