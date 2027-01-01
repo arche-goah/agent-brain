@@ -38,8 +38,8 @@
  * SHARED means: a second claude session exists on this machine (process list, CLI calls
  * such as `claude plugin list` filtered out as in scripts/parallel-sessions.sh), AND the
  * target checkout is not private to this session. Private: a path under the harness's
- * scratchpad tree (`…/claude-<uid>/<project>/<session>/…`, on Windows `…\claude\<project>\<session>\…`, e.g. a `git worktree` a
- * session made for one PR). Repo-exact detection (lsof: another session's cwd IS this
+ * scratchpad tree (`…/claude-<uid>/<project>/<session>/…`, on Windows `…\claude\<project>\<session>\…` or
+ * `<temp>\claude\s\<number>\scratchpad\…`, e.g. a `git worktree` a session made for one PR). Repo-exact detection (lsof: another session's cwd IS this
  * checkout) marks shared for sure; without lsof the count alone decides — a checkout
  * both sessions reach via `git -C <path>` (the shared-memory repo) is shared although it
  * is nobody's cwd, and that is exactly incident (2) and (3).
@@ -56,6 +56,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const { spawnSync } = require('child_process');
 
 const OP_STATES = ['rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD'];
@@ -80,6 +81,20 @@ const OWNER_FILE = 'claude-op-owner';
 // 2026-12-10: the harness also uses `claude-<uid>/s/<number>/scratchpad/` (measured on the macOS instance; two sessions
 // were held on git calls in their own scratchpad worktrees, one per session) - both shapes are private
 const SCRATCHPAD_RE = /[\\/]claude(?:-\d+)?[\\/][^\\/]+[\\/][0-9a-f-]{36}[\\/]|[\\/]claude-\d+[\\/]s[\\/]\d+[\\/]scratchpad[\\/]/;
+// 2027-01-01: on Windows the same shape comes without digits, `%TEMP%\claude\s\<number>\scratchpad\`. It carries neither a
+// uid nor a session id, so the folder names alone would make any `…/claude/s/1/scratchpad/` private: this shape counts only
+// DIRECTLY under the temp dir (long names on both sides, TEMP may be an 8.3 name).
+function inTempScratchpad(top) {
+  const norm = (p) => {
+    try { p = fs.realpathSync.native(p); } catch (_) {}  // CHECK-OK: an unresolvable path is compared as written
+    p = p.replace(/\\/g, '/');
+    return process.platform === 'win32' ? p.toLowerCase() : p;
+  };
+  const root = `${norm(os.tmpdir())}/claude/s/`;
+  const t = `${norm(top)}/`;
+  return t.startsWith(root) && /^\d+\/scratchpad\//.test(t.slice(root.length));
+}
+const isPrivateCheckout = (top) => SCRATCHPAD_RE.test(top + path.sep) || inTempScratchpad(top);
 
 function isCliCall(args) {
   const first = (args || '').trim().split(/\s+/)[1] || '';
@@ -387,7 +402,7 @@ process.stdin.on('end', () => {
     }
     const gd = gitDir(top);
     if (!gd) continue;
-    const isPrivate = SCRATCHPAD_RE.test(top + path.sep);
+    const isPrivate = isPrivateCheckout(top);
     const second = sessionCount() >= 2;
     let shared = !isPrivate && second;
     const verdict = judge(call);
@@ -486,10 +501,17 @@ process.stdin.on('end', () => {
     }
     if (verdict && shared && !marker) {
       const who = presence ? `\nWho works here: ${presence.peers.map((p) => `${p.name} (${p.why})`).join('; ')}.` : '';
+      // git refuses a partial commit while a merge is open, so "commit by path" is no form that passes there
+      const instead = call.sub === 'commit' && op === 'MERGE_HEAD'
+        ? 'no by-path form exists during a merge (git refuses a partial commit): finish the merge with the marker below,\n  after `git status` shows only your own changes staged'
+        : verdict.instead;
+      // a claim is named only where it lifts the refusal: `commit` and `add` keep the count rule (see above)
+      const claim = ['commit', 'add'].includes(call.sub) ? ''
+        : `A claim (\`node core/helpers/session-areas.cjs claim ${top}\`) makes the checkout this session's, unless a peer's\n` +
+          `session folder or claim is in it.\n\n`;
       deny(`SHARED WORKING COPY (${top}): another claude session works on this machine, and this checkout is not private to\n` +
-        `this session (one index, one HEAD for both).${who}\n\n  ${verdict.was}\n\nThe form that passes:\n  ${verdict.instead}\n\n` +
-        `A claim (\`node core/helpers/session-areas.cjs claim ${top}\`) makes the checkout this session's, unless a peer's\n` +
-        `session folder or claim is in it.\n\n` +
+        `this session (one index, one HEAD for both).${who}\n\n  ${verdict.was}\n\nThe form that passes:\n  ${instead}\n\n` +
+        claim +
         `If this really has to run as written: repeat with "# MECHANISM-OK: <justification>" — then finish what it starts in the\n` +
         `same turn, so the other session never meets a half-done state.`, project, cmd);
     }
