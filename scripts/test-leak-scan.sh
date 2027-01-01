@@ -218,4 +218,63 @@ OUT=$(run "$PY" "$SCAN" --root "$R" --no-tree 2>&1); rc=$?
 OUT=$(run LEAK_NAMES_JSON='{"names":["zorbanek"]}' "$PY" "$SCAN" --root "$R" --no-tree 2>&1)
 grep -q 'names not checked' <<<"$OUT" && fail "with a watch list the note still appears: $OUT" || pass "with a watch list there is no such note"
 
+# Windows spellings (weak-checks run 2026-11-29: all three gave 0 findings). Built at run time, so this file carries none.
+WINHOME="C:$(printf '\\')Users$(printf '\\')zzperson$(printf '\\')Documents"
+DASHMAC="3C-22-FB-$(printf '11-22-33')"
+ULA="fd12:3456:$(printf '789a::1')"
+printf 'a %s\nb %s\nc %s\n' "$WINHOME" "$DASHMAC" "$ULA" > "$R/win.md"
+OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1)
+grep -q '\[home_path\] win.md:1' <<<"$OUT" && pass "a Windows home path is found" || fail "Windows home path missed: $OUT"
+grep -q '\[mac\] win.md:2' <<<"$OUT" && pass "a MAC with dashes is found" || fail "dash MAC missed: $OUT"
+grep -q '\[ipv6_ula\] win.md:3' <<<"$OUT" && pass "an IPv6 ULA is found" || fail "IPv6 ULA missed: $OUT"
+# NEGATIVE CONTROL: a mixed-separator hex run, a version and a date stay clean
+printf 'x 3C-22:FB-11:22-33\nv 10.2.0\nd 2026-12-08\n' > "$R/win.md"
+OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+[[ $rc -eq 0 ]] && pass "control: mixed separators, version and date are clean" || fail "control flagged: $OUT"
+# Windows review of #869 (2026-12-08): two false positives of the new classes, two old gaps of the home path.
+# Each line alone, so a hit names its own case. Built at run time, so this file carries none.
+BS=$(printf '\\')
+leak1() { # $1 expected check name or "clean", $2 the line, $3 case name
+  printf '%s\n' "$2" > "$R/win.md"
+  OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+  if [[ "$1" == clean ]]; then [[ $rc -eq 0 ]] && pass "clean: $3" || fail "flagged ($3): $OUT"
+  else grep -q "\[$1\] win.md:1" <<<"$OUT" && pass "found as $1: $3" || fail "$1 missed ($3): $OUT"; fi
+}
+leak1 clean "at fc12:$(printf '30:45') the run ended" "a time-like fcNN:NN:NN token is no ULA"
+leak1 clean "at fd12:$(printf '30:45') the run ended" "a time-like fdNN:NN:NN token is no ULA"
+leak1 clean "dump de-ad-be-$(printf 'ef-00-11') end" "a lowercase six-byte dash hex dump is no MAC"
+leak1 clean "dump DE-AD-BE-EF-$(printf '00-11-22-33') end" "an eight-byte dash run is no MAC"
+leak1 clean "fp 3a:1b:$(printf '2c:4d')$(printf ':5e:6f:70')$(printf ':81:92:a3') end" "a ten-byte colon fingerprint is no MAC"
+leak1 mac "addr 3C-22-FB-$(printf '11-22-33') end" "an uppercase dash MAC (the Windows form)"
+leak1 mac "addr 3c:22:fb:$(printf '11:22:33') end" "a lowercase colon MAC"
+leak1 ipv6_ula "net fd12:$(printf '3456::1')/64" "a ULA with :: before a prefix length"
+leak1 ipv6_ula "net fd12:3456:$(printf '789a:1:0:0:0:1') end" "a full-form ULA"
+leak1 clean "the range fd00::/8 itself" "the ULA range notation names no network"
+leak1 home_path "c:${BS}users${BS}zzperson${BS}$(printf 'x.txt')" "the all-lowercase Windows home path"
+leak1 home_path "C:${BS}Users${BS}x$(printf '\303\266')${BS}y" "a home path whose name goes on behind an accented letter (one letter alone is a placeholder)"
+leak1 home_path "{\"p\": \"C:${BS}${BS}Users${BS}${BS}zzperson${BS}${BS}$(printf 'x')\"}" "the JSON-escaped Windows home path"
+leak1 clean "C:${BS}${BS}Users${BS}${BS}$(printf 'First') Last" "a JSON-escaped placeholder"
+leak1 clean "see https://api.github.com/users/$(printf 'octocat')" "a URL path /users/<name> is no home folder"
+# A neighbour hides no address (own read of #1297): only a whole byte behind the same sign makes a run longer.
+M="3c:22:fb:$(printf '11:22:33')"; D="3C-22-FB-$(printf '11-22-33')"
+for l in "mac:$M" "device:$M" "node-$M" "interface-$M" "$M-eth0" "$M:8080" "client-id 1:$M" "notes.md:12:$M" "bridge:$M" "wlan0-$M" "$M-ap" "$M-$M" "mac:$D" "$D-eth0"; do
+  leak1 mac "$l" "an address with a neighbour: ${l/22/..}"
+done
+leak1 clean "eui 3c:22:fb:ff:$(printf 'fe:11:22:33') end" "an eight-byte colon run is no MAC"
+leak1 clean "log-24-12-26-$(printf '10-11-12').txt" "a date stamp with dashes is no MAC"
+leak1 clean "12:00:00:5E:$(printf '00:53:01')" "a documentation MAC behind a line number"
+U="/Users"
+leak1 clean "put it in $U/Shared." "the shared folder at the end of a sentence"
+leak1 home_path "put it in $U/x" "one letter behind a slash is a name, as before"
+leak1 home_path "C:/users/$(printf 'zzperson')/x" "a drive with slashes in lower case"
+leak1 clean "in c:/users/x of a test" "a placeholder behind a drive"
+leak1 home_path "/mnt/c/Users/$(printf 'zzperson')/x" "the WSL spelling"
+leak1 home_path "C:${BS}USERS${BS}$(printf 'zzperson')" "the upper-case spelling"
+leak1 clean "C:${BS}Users${BS}Public and C:${BS}Users${BS}x." "a Windows folder of its own, a placeholder before a full stop"
+leak1 ipv6_ula "net FD12:3456:$(printf '789A::1')" "a ULA in upper case"
+leak1 ipv6_ula "net fd12:3456:$(printf '789a::aaaa:bbbb:cccc')" "a ULA with groups behind the ::"
+leak1 ipv6_ula "fd12:3456:$(printf '789a::1'): up" "a ULA before a colon"
+leak1 clean "fdab::add and fdef::method and fd12:30:$(printf '45:123')" "a C++ name and four short groups are no ULA"
+rm "$R/win.md"
+
 exit $FAIL

@@ -68,6 +68,28 @@ function modeLines(tp) {
   } catch { return null; }
 }
 
+// one short copy per line drawn: the run mode and the session kind read the same one
+let short;
+const shortCopy = (tp) => (short ??= modeLines(tp) || tp);
+
+// What this session is, "Technical: website", behind the mode (operator 2026-12-29). Read by the brain's own
+// session-kind.cjs, never worked out here; a brain without .claude/rules/session-kinds.json shows nothing.
+function sessionKind(d) {
+  try {
+    const dir = d.workspace?.project_dir || d.cwd;
+    if (!dir || !d.transcript_path) return null;
+    const helper = [path.join(dir, 'core', 'helpers', 'session-kind.cjs'), path.join(dir, 'helpers', 'session-kind.cjs')]
+      .find((p) => fs.existsSync(p));
+    if (!helper) return null;
+    const K = require(helper), data = K.load(dir);
+    if (!data || !data.statusline) return null;   // a brain on an older core has no `statusline` here: nothing, as before
+    const st = K.state(shortCopy(d.transcript_path), data, null, dir);
+    const text = K.tag(st).replace(/[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '');   // the topic is typed text: no control characters and no change of writing direction into the terminal
+    const rgb = data.kinds[st.kind]?.color;
+    return text && (/^\d{1,3};\d{1,3};\d{1,3}$/.test(rgb) && rgb.split(';').every((n) => n < 256) ? `\x1b[1;38;2;${rgb}m${text}\x1b[0m` : text);
+  } catch { return null; } // CHECK-OK: a display; without the kind the line is the one from before
+}
+
 // Run mode at the right end (operator 2026-10-29: "status-line ... interaktiv / autonom mit klarer signalfarbe"):
 // the latch every gate reads, helpers/autonomous-mode.cjs of the session's brain (<project>/core/helpers/ in an
 // instance, <project>/helpers/ in the core repo itself). A project without it shows nothing. Labels are instance
@@ -85,7 +107,7 @@ function runMode(d) {
     try { labels = JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'rules', 'autonomous-patterns.json'), 'utf8')).statusline_labels || {}; } catch {}
     // per session: every session hands its OWN transcript - five parallel sessions show five modes. A fresh session has
     // no transcript file yet: no on word was said, so it is interactive.
-    const auto = fs.existsSync(tp) && require(helper).autonomousMode(modeLines(tp) || tp, dir);
+    const auto = fs.existsSync(tp) && require(helper).autonomousMode(shortCopy(tp), dir);
     // Both modes side by side, the active one bold in a 24-bit signal colour (the theme's 16-colour "bright magenta"
     // rendered as a soft red, operator 2026-10-29), the other dim. A click cannot switch: a status-line link only
     // opens a URL, and the mode comes from the operator's words in the transcript, nothing else.
@@ -172,6 +194,6 @@ process.stdin.on('end', () => {
   if (ctx != null) parts.push(`Ctx ${Math.floor(ctx)}%${of}`);
 
   // the mode tile stands apart: two spaces before it, not the field separator
-  const mode = runMode(d);
-  process.stdout.write(parts.join(' \x1b[90m|\x1b[0m ') + (mode ? '  ' + mode : ''));
+  const mode = runMode(d), kind = sessionKind(d);
+  process.stdout.write(parts.join(' \x1b[90m|\x1b[0m ') + (mode ? '  ' + mode : '') + (kind ? '  ' + kind : ''));
 });

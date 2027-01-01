@@ -38,8 +38,8 @@
  * SHARED means: a second claude session exists on this machine (process list, CLI calls
  * such as `claude plugin list` filtered out as in scripts/parallel-sessions.sh), AND the
  * target checkout is not private to this session. Private: a path under the harness's
- * scratchpad tree (`…/claude-<uid>/<project>/<session>/…`, on Windows `…\claude\<project>\<session>\…` or
- * `<temp>\claude\s\<number>\scratchpad\…`, e.g. a `git worktree` a session made for one PR). Repo-exact detection (lsof: another session's cwd IS this
+ * scratchpad tree (`…/claude-<uid>/<project>/<session>/…`, on Windows `…\claude\<project>\<session>\…`, e.g. a `git worktree` a
+ * session made for one PR; and the newer `…/claude-<uid>/s/<number>/scratchpad/…`, on Windows again without the uid). Repo-exact detection (lsof: another session's cwd IS this
  * checkout) marks shared for sure; without lsof the count alone decides — a checkout
  * both sessions reach via `git -C <path>` (the shared-memory repo) is shared although it
  * is nobody's cwd, and that is exactly incident (2) and (3).
@@ -56,7 +56,6 @@
  */
 const fs = require('fs');
 const path = require('path');
-const os = require('os');
 const { spawnSync } = require('child_process');
 
 const OP_STATES = ['rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD'];
@@ -79,26 +78,15 @@ const OWNER_FILE = 'claude-op-owner';
 // `claude-<uid>` on macOS/Linux, plain `claude` on Windows (`%TEMP%\claude\<project>\<session>\`):
 // there is no numeric uid there (measured on a Windows workstation 2026-10-13, OS-trap form A).
 // 2026-12-10: the harness also uses `claude-<uid>/s/<number>/scratchpad/` (measured on the macOS instance; two sessions
-// were held on git calls in their own scratchpad worktrees, one per session) - both shapes are private
-const SCRATCHPAD_RE = /[\\/]claude(?:-\d+)?[\\/][^\\/]+[\\/][0-9a-f-]{36}[\\/]|[\\/]claude-\d+[\\/]s[\\/]\d+[\\/]scratchpad[\\/]/;
-// 2027-01-01: on Windows the same shape comes without digits, `%TEMP%\claude\s\<number>\scratchpad\`. It carries neither a
-// uid nor a session id, so the folder names alone would make any `…/claude/s/1/scratchpad/` private: this shape counts only
-// DIRECTLY under the temp dir (long names on both sides, TEMP may be an 8.3 name).
-function inTempScratchpad(top) {
-  const norm = (p) => {
-    try { p = fs.realpathSync.native(p); } catch (_) {}  // CHECK-OK: an unresolvable path is compared as written
-    p = p.replace(/\\/g, '/');
-    return process.platform === 'win32' ? p.toLowerCase() : p;
-  };
-  const root = `${norm(os.tmpdir())}/claude/s/`;
-  const t = `${norm(top)}/`;
-  return t.startsWith(root) && /^\d+\/scratchpad\//.test(t.slice(root.length));
-}
-const isPrivateCheckout = (top) => SCRATCHPAD_RE.test(top + path.sep) || inTempScratchpad(top);
+// were held on git calls in their own scratchpad worktrees, one per session) - both shapes are private.
+// 2026-12-24: that shape has no uid on Windows either (`%TEMP%\claude\s\<number>\scratchpad\`, measured on the Windows
+// instance: a commit in the session's own scratchpad worktree was held as soon as a second session ran).
+const SCRATCHPAD_RE = /[\\/]claude(?:-\d+)?[\\/][^\\/]+[\\/][0-9a-f-]{36}[\\/]|[\\/]claude(?:-\d+)?[\\/]s[\\/]\d+[\\/]scratchpad[\\/]/;
 
 function isCliCall(args) {
-  const first = (args || '').trim().split(/\s+/)[1] || '';
-  return /^(plugin|mcp|config|update|doctor|install|setup-token|migrate-installer|--version|-v|--help|-h)$/.test(first);
+  // the program first, quoted when its path has a space - as parallel-sessions.sh reads it (held equal by test-parallel-sessions.sh)
+  const first = (args || '').trim().replace(/^("[^"]*"|\S+)\s*/, '').split(/\s+/)[0];
+  return /^(plugin|mcp|config|update|doctor|install|setup-token|migrate-installer|--ant-search-server|--version|-v|--help|-h)$/.test(first);
 }
 
 // Every other claude session on this machine, as {pid, cwd|null}.
@@ -402,7 +390,7 @@ process.stdin.on('end', () => {
     }
     const gd = gitDir(top);
     if (!gd) continue;
-    const isPrivate = isPrivateCheckout(top);
+    const isPrivate = SCRATCHPAD_RE.test(top + path.sep);
     const second = sessionCount() >= 2;
     let shared = !isPrivate && second;
     const verdict = judge(call);
@@ -429,7 +417,9 @@ process.stdin.on('end', () => {
       // a script the hook never sees as a git call (merge-train.sh merging in its own scratch clone). Measured 2026-12-07 on
       // the macOS instance: 6 of 7 holds "in progress that THIS session did not start" were in the session's own scratch
       // clone, passed by marker. A recorded foreign owner still holds there; the old scratchpad shape names its session, so
-      // a checkout in ANOTHER session's scratchpad keeps holding.
+      // a checkout in ANOTHER session's scratchpad of that shape keeps holding. The `s/<number>` shape names no session
+      // (the number is not the session id): there an owner-less operation counts as the caller's in every session's
+      // folder, and `isPrivate` itself compares no session for any shape (deep read of #1300, 2026-12-25, measured).
       const pathSession = (/[\\/]([0-9a-f-]{36})[\\/]/.exec(top + path.sep) || [])[1] || '';
       const ownPrivate = isPrivate && !owner && (!pathSession || !sid || pathSession === sid);
       if (!owner && sid && !ownPrivate && startedBy(project, top, path.join(gd, op)) === sid) {
@@ -525,3 +515,5 @@ process.stdin.on('end', () => {
   }
   process.exit(0);
 });
+
+module.exports = { isCliCall }; // for test-parallel-sessions.sh

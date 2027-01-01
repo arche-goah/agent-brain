@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# covers: content-review-gate pr-risk
+# covers: content-review-gate pr-risk pr-origin
 # test-content-review-gate.sh — a PR is built and reviewed at the model its risk needs, and approved and merged
 # only on a content review (Fit / Design / Cost / Model). Both directions, no network: a fake gh answers.
 #
@@ -702,6 +702,28 @@ probe "a squash inside bash -c into train/next is held" "bash -c 'gh pr merge 5 
 probe "a squash inside a trap into train/next is held" "trap 'gh pr merge 5 -R o/r --squash' EXIT" block
 probe "control: a flag value or a later command's -r does not hold" "gh pr merge 5 -R o/r -m -t -s && git pull -r" allow
 probe "control: combined short flags with the merge method pass" "gh pr merge 5 -R o/r -dm" allow
+# Two PRs in one command, each with its own method (review of #1231): the hold names the PR whose method is wrong.
+# PR 9 lives in another repo and goes into main; without a review it is held for that, by its own name.
+cp "$T/pr.json" "$T/pr-5.json"; cp "$T/pr.json" "$T/pr-6.json"
+rel "Risk: high - gate <!-- instance-key: $A -->" main feat/y "$a2" ""; mv "$T/pr.json" "$T/pr-9.json"; cp "$T/pr-5.json" "$T/pr.json"
+names() { case "$LAST_OUT" in *"$2"*) ok "$1 names $2";; *) bad "$1 does not name $2: ${LAST_OUT:0:200}";; esac; }
+probe "a merge next to an unreviewed squash in another repo" "gh pr merge 5 -R o/r --merge && gh pr merge 9 -R x/y --squash" block
+names "  the hold" "x/y#9 "
+probe "two PRs into train/next, the second squashed" "gh pr merge 5 -R o/r --merge && gh pr merge 6 -R o/r --squash" block
+names "  the hold" "o/r#6 - a PR into"
+probe "control: the first of the two squashed" "gh pr merge 5 -R o/r --squash && gh pr merge 6 -R o/r --merge" block
+names "  the hold" "o/r#5 - a PR into"
+probe "control: both merged with --merge" "gh pr merge 5 -R o/r --merge && gh pr merge 6 -R o/r --merge" allow
+probe "control: a squash whose number only the running command knows still holds" "gh pr merge 5 -R o/r --merge; gh pr merge \$PRNR -R o/r --squash" block
+probe "a squash in a trap beside a merge of another PR" "trap 'gh pr merge 6 -R o/r --squash' EXIT; gh pr merge 5 -R o/r --merge" block
+names "  the hold" "o/r#6 - a PR into"
+probe "control: a merge in a trap beside a merge of another PR" "trap 'gh pr merge 6 -R o/r --merge' EXIT; gh pr merge 5 -R o/r --merge" allow
+probe "a squash whose number is a set variable, beside a merge of another PR" "N=6; gh pr merge 5 -R o/r --merge; gh pr merge \$N -R o/r --squash" block
+names "  the hold" "names its PR by a variable"
+probe "control: the variable alone" "N=6; gh pr merge \$N -R o/r --squash" block
+names "  the hold" "o/r#6 - a PR into"
+case "$LAST_OUT" in *"by a variable"*) bad "  the hold of a lone call speaks of another PR";; *) ok "  the hold of a lone call speaks of no other PR";; esac
+rm -f "$T"/pr-[0-9]*.json
 rel "Risk: high - gate <!-- instance-key: $A -->" main feat/x "$a2" ""
 probe "control: the same PR into main without a review is held" "$M" block
 rel "Risk: high - gate <!-- instance-key: $A -->" train/next-old feat/x "$a2" ""
@@ -939,7 +961,7 @@ rm -f "$T/pr-7.json" "$T/pr-8.json"
 # --kind release). Trusted only from the login that owns its key (parties.json of the shared memory, written here):
 # alpha-gh = the release PR's author (key RA), beta-gh = the reviewer (key RK). The prose around the block says nothing.
 mkdir -p "$T/sm"
-printf '{"people": {"alpha": {"github": "alpha-gh", "devices": {"alpha-mac": {}}}, "beta": {"github": "beta-gh", "devices": {"beta-win": {}}}}}\n' > "$T/sm/parties.json"
+printf '{"people": {"alpha": {"github": "alpha-gh", "devices": {"alpha-mac": {}, "alpha-win": {}}}, "beta": {"github": "beta-gh", "devices": {"beta-win": {}}}}}\n' > "$T/sm/parties.json"
 kf() { node -e 'console.log(require(process.argv[1]).keyFor(process.argv[2]))' "$(native "$ROOT/helpers/instance-key-gate.cjs")" "$1"; }
 RA=$(kf alpha-mac); RK=$(kf beta-win)
 RELK="## Merge train train/next <!-- instance-key: $RA -->
@@ -947,6 +969,19 @@ RELK="## Merge train train/next <!-- instance-key: $RA -->
 - #8 m8 $b1"
 # rb: $1 file, $2 members field, $3 key, [$4 verdict, default approve]
 rb() { printf 'Release review of the whole train; read every member diff.\n<!-- review: kind=release verdict=%s head=%s model=claude-opus-5-5 os=- findings=0 members=%s -->\n<!-- instance-key: %s -->\n' "${4:-approve}" "$H1" "$2" "$3" > "$T/$1"; }
+# The builder's deep read from its second device is no review by another side, neither as a block nor by its prose.
+dk() { # $1 poster login, $2 key, $3 kind, [$4 older no by the reviewer]
+  node -e 'const [risk, author, good, login, key, kind, h, no, rk] = process.argv.slice(1);
+const block = (k, v, sha, key) => `${good}\nModel: claude-opus-5-5\nVerdict: ${v} at ${sha}\n<!-- review: kind=${k} verdict=${v === "approve" ? v : "changes-requested"} head=${sha} model=claude-opus-5-5 os=- findings=0 members=- -->\n<!-- instance-key: ${key} -->`;
+const comments = [{author: {login}, body: block(kind, "approve", h, key), createdAt: "2026-12-28T03:00:00Z"}];
+if (no) comments.unshift({author: {login: "beta-gh"}, body: block("content", "changes requested", "1".repeat(40), rk), createdAt: "2026-12-28T01:00:00Z"});
+process.stdout.write(JSON.stringify({headRefOid: h, baseRefName: "main", headRefName: "feat/x", author: {login: "alpha-gh"}, body: `${risk}\n<!-- instance-key: ${author} -->`, files: [{path: "docs/a.md"}], changedFiles: 1, comments, reviews: []}));' \
+    "Risk: high - the case under test" "$RA" "$GOOD" "$1" "$2" "$3" "$H1" "${4-}" "$RK" > "$T/pr.json"; }
+RA2=$(kf alpha-win); DM="gh pr merge 5 -R o/r --merge"
+dk beta-gh "$RK" content; SHARED_MEMORY_REPO="$(native "$T/sm")" probe "deep read: the other side's content review counts (control)" "$DM" allow
+dk alpha-gh "$RA2" deep; SHARED_MEMORY_REPO="$(native "$T/sm")" probe "deep read: from the builder's second device it is no content review" "$DM" block
+dk alpha-gh "$RA2" deep no; SHARED_MEMORY_REPO="$(native "$T/sm")" probe "deep read: ... and lifts no open no" "$DM" block
+dk alpha-gh "$RA" deep; SHARED_MEMORY_REPO="$(native "$T/sm")" probe "deep read: with the builder's own key neither" "$DM" block
 rb rb-all.md 7:a,8:a "$RK"
 rb rb-c.md 7:a,8:c "$RK" changes-requested
 rb rb-omit.md 7:a "$RK"

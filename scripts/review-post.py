@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """review-post.py - the ONE writer of a review comment: content review, OS OK, findings, release member verdicts.
 
-    review-post.py <owner/repo> <pr> --head <the head sha you read> --kind content|os|content+os|release
+    review-post.py <owner/repo> <pr> --head <the head sha you read> --kind content|os|content+os|release|deep
         --verdict approve|changes-requested --model <model id> --details-file <file>
         [--os macOS|Windows|Linux]                            (kinds os, content+os)
-        [--fit T --design T --cost T --gaps T]                (kinds content, content+os, release)
+        [--fit T --design T --cost T --gaps T]                (kinds content, content+os, release, deep)
         [--finding <builder> blocking|non-blocking <what>]... (any kind)
         [--member <n> approve|changes-requested <reason>]...  (kind release: one per member)
+        (kind deep: the building side's own deep read of its high-risk PR, by a fresh agent - the merge gate of a suite asks it)
         [--answers <request stem>[,<stem>]]                    (shared-memory requests this review answers)
         [--texts-file <json>]   the label texts, findings and member lines from a file, in place of those flags:
                                 {"fit": T, "design": T, "cost": T, "gaps": T,
@@ -71,8 +72,9 @@ sys.path.insert(0, HERE)
 import instance_key  # noqa: E402 - the one key reader
 import json_file  # noqa: E402 - the one JSON reader (BOM-safe)
 
-KINDS = ["content", "os", "content+os", "release"]
+KINDS = ["content", "os", "content+os", "release", "deep"]
 CONTENT_KINDS = ["content", "content+os", "release"]
+LABEL_KINDS = [*CONTENT_KINDS, "deep"]   # the kinds that carry Fit / Design / Cost / Gaps
 OSES = ["macOS", "Windows", "Linux"]
 LABELS = ["Fit", "Design", "Cost", "Gaps"]
 OWN_LINE_RX = re.compile(r"^\s*(?:[-*>]\s*)*(?:\*\*)?(fit|design|cost|gaps|model|verdict)(?:\*\*)?(?:\s*\([^)\n]*\))?\s*:", re.I | re.M)
@@ -202,7 +204,7 @@ def main():
         errs.append(f"repo '{a.repo}' is not OWNER/REPO")
     if not re.fullmatch(r"\d+", a.pr):
         errs.append(f"PR '{a.pr}' is not a number")
-    content = a.kind in CONTENT_KINDS
+    content = a.kind in LABEL_KINDS
     # details: present, and no line the writer writes itself
     details = ""
     try:
@@ -285,9 +287,11 @@ def main():
         if body is None:
             print(f"review-post: the body of {a.repo}#{a.pr} is unreadable - not checked whether this is your own PR", file=sys.stderr)
     author = None if author in (None, "", "none") else author.lower()
-    if key and author == key and content:
+    if key and a.kind == "deep" and author != key and not (author and node_cli(["same-party", key, author], "")):
+        errs.append(f"{a.repo}#{a.pr} is not your own PR - the deep read of a high-risk PR is the building side's; yours is --kind content")
+    if key and author == key and a.kind in CONTENT_KINDS:
         errs.append(f"{a.repo}#{a.pr} carries your own instance key - a content review of your own PR is not counted; "
-                    "ask the other instance (an own OS check: --kind os)")
+                    "ask the other instance (an own OS check: --kind os; the deep read of your own high-risk PR: --kind deep)")
     if key and author and author != key and a.kind == "os":
         errs.append(f"{a.repo}#{a.pr} is another instance's PR - an OS review there carries the content review too "
                     "(content-review-gate CHECK 3b): --kind content+os with --fit/--design/--cost/--gaps")
@@ -341,6 +345,8 @@ def main():
 
     # the body: details, the lines old readers read, the block, the key
     out = [details, ""]
+    if a.kind == "deep":
+        out.insert(0, f"Deep read by the side that built this (a fresh reviewer agent without the session's context, high risk): {a.verdict}.\n")
     for builder, blocking, what in findings:
         out.append(f"**Finding (builder: {builder}{'' if blocking else ', non-blocking'}) - {what}**")
     for n, v, reason in members:
@@ -381,7 +387,7 @@ def main():
         to = ",".join(sorted({c[1] for c in closing if c[1]}))
         word = "approve" if a.verdict == "approve" else "changes requested"
         print("review-post: then close the request(s) in the shared memory with this line (the review alone leaves them open):")
-        print(f"python3 {(Path(HERE) / 'shared-memory-post.py').as_posix()} reply --area {closing[0][0]} --to {to} "
+        print(f"\"{Path(sys.executable).as_posix()}\" \"{(Path(HERE) / 'shared-memory-post.py').as_posix()}\" reply --area {closing[0][0]} --to {to} "
               f"--title \"Review {a.repo}#{a.pr}: {word} at {head[:8]}\" "
               f"--body \"Review of {a.repo}#{a.pr} posted on the PR: {word} at {head}.\" "
               f"--answers {','.join(c[2] for c in closing)} --status answered")

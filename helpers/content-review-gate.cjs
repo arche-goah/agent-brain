@@ -210,6 +210,8 @@ function latestByKey(pr) {
       const key = k.toLowerCase();
       // ONE WRITER (operator 2026-12-11): a review block by another instance at this PR's head is a full content review
       // with its own verdict and model - the writer checked the four lines; no prose around it is read (helpers/review-block.cjs).
+      // the builder's own deep read, from whichever of its devices, is no review by another side - nor is its prose
+      if (RB.deepIn(c, pr)) return;
       const b = RB.trustedIn(c, pr);   // the comment object: its login must own the key (registry)
       if (b && RB.CONTENT_KINDS.includes(b.kind)) { full[key] = true; latest[key] = { t: RB.asProse(t, b), pos, c, block: b }; return; }
       // From `review_block_from` on, a prose review only holds: its negative verdict still counts, its OK no longer does.
@@ -674,7 +676,7 @@ function checkReviewComment(cmd, text, blk) {
   // ONE WRITER (2026-12-11): a content review block was written and checked by scripts/review-post.py - its findings are
   // a counted field and its four lines were checked at write time, so neither 3c nor 3b reads its prose. An OS-only
   // block is no content review: 3b still asks for the lines on another instance's PR (below).
-  if (blk && RB.CONTENT_KINDS.includes(blk.kind)) return 0;
+  if (blk && RB.LABEL_KINDS.includes(blk.kind)) return 0;
   // CHECK 3c - a review that counts findings writes each in the form the merge gate reads (Windows review of #591,
   // 2026-11-18: four first-round reviews that day said "One finding, measured" / "One finding, read from the code" and
   // would not have held a merge - none carried `**Finding (builder ...)`).
@@ -1003,15 +1005,32 @@ function checkMergeOf(t, hits, cmd, ps, cwd) {
     // (release 2.1.14, #994 squash-merged). The wrong merge method is refused here, before anything is written.
     // Read from the parsed words (quotes, comments, `;`/`&&` neighbours, PowerShell and `bash -c` handled by the shared
     // tokenizer); only an unparseable command (a heredoc) falls back to the raw text, quotes and comments taken out.
-    const ok = !hits || !hits.length   // none: the call stands in a text these words do not reach (a trap)
+    // Only this PR's calls: a `--squash` of another PR in the same command held this one, and the text named the wrong PR
+    // (review of #1231). A call whose number the words do not give (a variable) could be this PR's and still counts.
+    const { mergeTarget } = require('./merge-targets.cjs');
+    const target = (w) => mergeTarget(w) || mergeTarget([...w, '-R', t.repo]);
+    const own = (hits || []).filter((w) => {
+      const c = target(w);
+      return !c || (c.nr === String(t.nr) && c.repo.toLowerCase() === t.repo.toLowerCase());
+    });
+    const byMerge = (w) => { const m = mergeMethods(w); return m.size === 1 && m.has('merge'); };
+    const ok = !own.length   // none: the call stands in a text these words do not reach (a trap)
       ? (() => {
+        // beside other calls the raw line answers with THEIR method too: the calls that may be this PR's are asked as well,
+        // read with the quotes taken off (`trap 'gh pr merge 6 --squash' EXIT; gh pr merge 5 --merge`, review of #1279)
+        const calls = !(hits || []).length ? [] : [...String(cmd).replace(/["']/g, '').matchAll(/\bgh(?:\.exe)?\s+pr\s+merge\b([^\n;&|]*)/gi)].map((m) => ` ${m[1]} `)
+          .filter((x) => { const n = /\s#?(\d+)\s|\/pull\/(\d+)/.exec(x); return !n || (n[1] || n[2]) === String(t.nr); });
         const bare = String(cmd).replace(/"[^"]*"|'[^']*'/g, '""').replace(/(^|\s)#.*$/gm, '$1');
-        return /(^|\s)(--merge|-[a-z]*m[a-z]*)(?=\s|$)/.test(bare) && !/(^|\s)(--squash|--rebase|-[a-z]*[sr][a-z]*)(?=\s|=|$)/.test(bare);
+        const merges = (x) => /(^|\s)(--merge|-[a-z]*m[a-z]*)(?=\s|$)/.test(x) && !/(^|\s)(--squash|--rebase|-[a-z]*[sr][a-z]*)(?=\s|=|$)/.test(x);
+        return merges(bare) && (!calls.length || merges(calls.join(' ')));   // both: the line's answer as before, and theirs
       })()
-      : hits.every((w) => { const m = mergeMethods(w); return m.size === 1 && m.has('merge'); });
+      : own.every(byMerge);
     if (!ok) {
+      const named = own.filter(target);   // its own calls are right: the wrong one names its PR by a variable
+      const other = named.length && named.every(byMerge)
+        ? ' The call held here names its PR by a variable, so it may be another PR than this one.' : '';
       return block(`${t.repo}#${t.nr} - a PR into ${RELEASE_BRANCH} is merged with a merge commit, named as the one method ` +
-        '(`gh pr merge --merge`); a squash or rebase leaves a commit no member review can be read from, and the release holds on it.');
+        '(`gh pr merge --merge`); a squash or rebase leaves a commit no member review can be read from, and the release holds on it.' + other);
     }
     console.error(`content-review-gate: ${t.repo}#${t.nr} goes into ${RELEASE_BRANCH} - no review of its own; the release PR's review judges it`);
     return 0;
@@ -1135,4 +1154,4 @@ if (require.main === module) {
   process.stdin.resume();
 }
 
-module.exports = { RELEASE_BRANCH, memberVerdicts, gate, missing, reviewed, floor, declared, prRisk, tier, resolveSha, namesSha, latestByKey, verdictLine, negative, readPrs, answeredBy, KEY_RX, RISKS };
+module.exports = { RELEASE_BRANCH, memberVerdicts, gate, missing, reviewed, floor, declared, prRisk, tier, need, resolveSha, namesSha, latestByKey, verdictLine, negative, readPrs, answeredBy, KEY_RX, RISKS };

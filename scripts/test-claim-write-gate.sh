@@ -1,4 +1,5 @@
 #!/bin/bash
+# covers: claim-write-gate same-path
 # Fixture for helpers/claim-write-gate.cjs.
 # Cases: no claim -> pass; write into a peer's claim -> deny naming it; own deeper claim inside the peer's -> pass;
 # peer gone -> pass; peer in another root -> pass; a file next to (not inside) the claim -> pass.

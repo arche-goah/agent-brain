@@ -23,6 +23,10 @@ The record is bound to the result's bytes (sha256 and size, so a copied record d
                made (2026-12-04, a point of the fresh eyes fell away silently while the field was long enough):
                every line of the report that starts with "- " is a point; `--answer "N: done|rejected: why"` once per
                point, N counted from 1. A report without such lines has no points.
+               A report that already stands in the record of another result is said and recorded (`report_from`), never
+               held: a reader saw THAT picture. Measured 2026-12-31 on a macOS instance: 120 records, 77 different
+               reports, one of them in 11 records; five of nine versions of a sheet stood on an old report, one of them
+               a new layout, and the operator found its faults.
   claims       only for a sheet for third parties (`--claims FILE`; 2026-12-04, an agent wrote "the house provides the
                moving heads" on a technical plan, a sentence nobody had said): one statement per line as
                `statement || source`; the source names the operator's word with its date, a measurement or a file
@@ -32,13 +36,19 @@ Usage:
   acceptance.py write <result> --inventory TEXT --facts TEXT --fresh-eyes-report FILE [--answer "N: done|rejected: why"]...
                                [--claims FILE]
   acceptance.py check <result>            exit 0 = accepted, 1 = not
-  acceptance.py open  <result>            opens the result in the default viewer ONLY when accepted
+  acceptance.py open  <result>            opens the result ONLY when accepted: in the default browser, or with the
+                                          instance's own opener, `.claude/rules/acceptance.json`
+                                          {"opener": ["scripts/show.sh"]} - a command and its arguments, run in the project
+                                          folder. The file's path comes last, or its URI where an argument says {uri}. On
+                                          Windows a script needs its interpreter first (["powershell", "-File", "x.ps1"]).
+                                          The call waits for the opener: name one that hands off and returns
   acceptance.py selftest
 """
 import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -54,9 +64,13 @@ ANSWER_RE = re.compile(r"^\s*(\d+)\s*:\s*(done|rejected)\s*:\s*(.+)$", re.S)
 SOURCE_RE = re.compile(r"\b20\d\d-\d\d-\d\d\b|/|\bmeasured\b|\bgemessen\b", re.I)
 
 
+def project():
+    return Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()).resolve()
+
+
 def store():
     d = os.environ.get("ACCEPTANCE_DIR")
-    return Path(d) if d else Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()) / ".claude-state" / "acceptance"
+    return Path(d) if d else project() / ".claude-state" / "acceptance"
 
 
 def digest(path):
@@ -114,6 +128,32 @@ def check(path):
     return (False, why) if why else (True, "accepted")
 
 
+def report_from(report, sha):
+    """The first result this very report was written for, when that is another one: {name, time} or None."""
+    text, first = " ".join(report.split()), None
+    for f in store().glob("*.json") if text else ():
+        try:
+            d = json_file.load(f)
+        except json_file.Unreadable:
+            continue  # CHECK-OK: one broken record hides at most a note; check() names it for its own result
+        fe = d.get("fresh_eyes") if isinstance(d, dict) else None
+        if isinstance(fe, dict) and d.get("sha256") != sha and " ".join(str(fe.get("report", "")).split()) == text:
+            if first is None or str(d.get("time", "")) < first["time"]:
+                first = {"name": str(d.get("name", "")), "time": str(d.get("time", ""))}
+    return first
+
+
+def reused(path):
+    """The note for a result whose reader saw another picture, "" = none."""
+    try:
+        d = json_file.load(store() / (digest(path)[0] + ".json"), {}) if os.path.exists(path) else {}
+    except json_file.Unreadable:
+        return ""  # CHECK-OK: check() has already refused this record
+    src = d.get("report_from") if isinstance(d, dict) else None
+    return ("NOTE: the reader's report was written for %s (%s), not for this result. For a new layout or a changed picture "
+            "get a new reader; otherwise tell the operator that nobody has read this version." % (src["name"], src["time"])) if src else ""
+
+
 def parse_answers(lines):
     out = {}
     for l in lines:
@@ -144,16 +184,42 @@ def write(path, inventory, facts, report, answers, claims=None):
          "inventory": inventory, "facts": facts, "fresh_eyes": {"report": report, "answers": ans}}
     if claims is not None:
         d["claims"] = claims
+    src = report_from(report, sha)
+    if src:
+        d["report_from"] = src
     store().mkdir(parents=True, exist_ok=True)
     (store() / (sha + ".json")).write_bytes(json.dumps(d, ensure_ascii=False, indent=2).encode("utf-8") + b"\n")
     return check(path)
 
 
+def show(path):
+    """Open the accepted result; the error as text, "" when it went well. A configured opener that fails is named and
+    nothing else opens: the operator set it because the default window is the wrong one."""
+    try:
+        conf = json_file.load(project() / ".claude" / "rules" / "acceptance.json", {})
+    except json_file.Unreadable as e:
+        return str(e)
+    path = Path(path).resolve()
+    cmd = conf.get("opener") if isinstance(conf, dict) else None
+    if not cmd:
+        webbrowser.open(path.as_uri())  # browser, not the OS image viewer: it renders at once
+        return ""
+    if not isinstance(cmd, list) or not all(isinstance(c, str) for c in cmd):
+        return "acceptance.json: `opener` is a list of strings, the command and its arguments"
+    own = project() / cmd[0]
+    try:
+        rest = [a.replace("{uri}", path.as_uri()) for a in cmd[1:]]
+        rest += [] if rest != cmd[1:] else [str(path)]
+        rc = subprocess.run([str(own) if own.is_file() else cmd[0], *rest], cwd=project()).returncode
+    except OSError as e:
+        return "opener %s: %s" % (cmd[0], e.strerror or e)
+    return "opener %s ended with exit code %d" % (cmd[0], rc) if rc else ""
+
+
 def open_result(path):
     ok, why = check(path)
-    if ok:
-        webbrowser.open(Path(path).resolve().as_uri())  # browser, not the OS image viewer: it renders at once
-    return ok, why
+    err = show(path) if ok else ""
+    return (False, "accepted, but not opened - " + err) if err else (ok, why)
 
 
 def selftest():
@@ -177,13 +243,45 @@ def selftest():
     assert not check(p)[0], "a claim without a source must fail"
     write(p, "i" * 30, "f" * 30, rep, good, parse_claims("Wall 3.2 m || measured on site 2026-12-01"))
     assert check(p)[0], "sourced claims must pass"
+    os.environ["CLAUDE_PROJECT_DIR"] = d
+    rules = Path(d) / ".claude" / "rules"
+    rules.mkdir(parents=True)
+    seen, opened = Path(d) / "seen.txt", []
+    (Path(d) / "opener.py").write_bytes(b"import sys; open(sys.argv[1], 'wb').write(sys.argv[2].encode())")
+    real, webbrowser.open = webbrowser.open, opened.append
+    assert open_result(p)[0] and len(opened) == 1, "without a setting the default browser opens it"
+    setting = [sys.executable, str(Path(d) / "opener.py"), str(seen)]
+    (rules / "acceptance.json").write_bytes(json.dumps({"opener": setting}).encode())
+    assert open_result(p)[0] and seen.read_bytes() == str(Path(p).resolve()).encode(), "the instance's opener gets the path"
+    (rules / "acceptance.json").write_bytes(json.dumps({"opener": [sys.executable, "opener.py", str(seen), "{uri}"]}).encode())
+    assert open_result(p)[0] and seen.read_bytes() == Path(p).resolve().as_uri().encode(), "the URI where asked, the opener's folder is the project"
+    for bad in ('{"opener": ["no-such-opener"]}', '{"opener": "a string"}', "{broken",
+                json.dumps({"opener": [sys.executable, "-c", "raise SystemExit(3)"]})):
+        (rules / "acceptance.json").write_bytes(bad.encode())
+        assert not open_result(p)[0], "an opener that does not work is named: " + bad
+    assert len(opened) == 1, "with an opener set the default browser stays closed"
+    webbrowser.open = real
     Path(p).write_bytes(b"changed")
+    assert not open_result(p)[0], "a changed result is not opened"
     assert not check(p)[0], "a result changed after its acceptance must fail"
     q = str(Path(d) / "other.png")
     Path(q).write_bytes(b"other")
     src = next(store().glob("*.json"))
     (store() / (digest(q)[0] + ".json")).write_bytes(src.read_bytes())
     assert not check(q)[0], "a record copied to another result must fail"
+    v1, v2 = str(Path(d) / "v1.png"), str(Path(d) / "v2.png")
+    Path(v1).write_bytes(b"v1")
+    Path(v2).write_bytes(b"v2")
+    first = "The first reader:\n- the arrow points nowhere"
+    one = ["1: done: arrow ends at the desk"]
+    write(v1, "i" * 30, "f" * 30, first, one)
+    assert check(v1)[0] and not reused(v1), "a new report carries no note"
+    write(v1, "i" * 30, "f" * 30, first, one)
+    assert not reused(v1), "the same result written again is no reuse"
+    ok, _ = write(v2, "i" * 30, "f" * 30, first + "\n", one)
+    assert ok and "v1.png" in reused(v2), "an old report on a new result passes and is said"
+    write(v2, "i" * 30, "f" * 30, "The second reader:\n- the title is cut", ["1: done: title in two lines"])
+    assert check(v2)[0] and not reused(v2), "a new reader ends the note"
     print("acceptance selftest ok")
 
 
@@ -219,6 +317,8 @@ def main():
     else:
         ok, why = check(target)
     print(("ACCEPTED: " if ok else "NOT ACCEPTED: ") + why)
+    if ok and reused(target):
+        print(reused(target))
     return 0 if ok else 1
 
 

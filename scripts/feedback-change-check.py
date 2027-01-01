@@ -124,6 +124,8 @@ def main(argv):
     fb_diff = git(root, "diff", "--cached", "--unified=0", "--", FEEDBACK)
     if not fb_diff.strip():
         return 0
+    if not git(root, "rev-parse", "--verify", "-q", "HEAD").strip():
+        return 0  # a brain's first commit: the rules are the template's, there is no earlier rule to change (2026-12-31)
     header = git(root, "show", f":{FEEDBACK}")
     proto = protocol_path(header, declared_protocol(root))
     # a brain whose dated operator quotes live in feedback.md itself: its added lines are the protocol addition

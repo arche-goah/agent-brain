@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# covers: autonomous-idle-gate
+# covers: autonomous-idle-gate ledger-exit
 # Fixture for helpers/autonomous-idle-gate.cjs - both directions.
 # The must-block case is the incident (2026-10-28, macOS instance): in an autonomous run a turn woken by
 # a CI notification ended on a status report while own items stayed open, a watcher still running.

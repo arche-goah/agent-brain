@@ -70,6 +70,18 @@ out=$(node "$G" claim "$P/firmware" --note "mine too" --session s-a 2>&1); rc=$?
 [ "$rc" = 1 ] && ok "a claim on the path a live peer holds is refused (rc 1)" || bad "second claim rc=$rc"
 has "the refusal names the owner and its note" "$out" "brain-bb (firmware rework)"
 lacks "the refused claim is not written" "$(node "$G" show --session s-a)" '"mine too"'
+# The root of a disk is a slip: such a claim would hold every write of every peer (Windows review of #1277).
+# The slash in the program stays one: Git Bash wrote its install folder there (Windows review of #1279).
+TOP=$(MSYS2_ARG_CONV_EXCL='*' node -p 'require("path").parse(process.cwd()).root.replace(/\\/g, "/")')   # `/`, on Windows `C:/`
+node -e 'require("fs").symlinkSync(process.argv[1], process.argv[2], "junction")' "$TOP" "$(native "$T/to-top")"
+# the disk of the temp folder too: on a machine with two disks one of the two links leads to the other disk (#1279)
+TOP2=$(MSYS2_ARG_CONV_EXCL='*' node -p 'require("path").parse(process.argv[1]).root.replace(/\\/g, "/")' "$(native "$T")")
+node -e 'require("fs").symlinkSync(process.argv[1], process.argv[2], "junction")' "$TOP2" "$(native "$T/to-top2")"
+for top in "$TOP" "$TOP2" "$(native "$T/to-top")" "$(native "$T/to-top2")" "C:"; do
+  out=$(node "$G" claim "$top" --note "all of it" --session s-a 2>&1); rc=$?
+  [ "$rc" = 2 ] && has "a claim on the root of a disk is refused with the reason ($top)" "$out" "is the root of a disk" || bad "root claim $top rc=$rc: $out"
+done
+lacks "  ... and not written" "$(node "$G" show --session s-a)" '"all of it"'
 out=$(node "$G" claim "$P/firmware/drivers" --note "a sub-area" --session s-a 2>&1); rc=$?
 [ "$rc" = 0 ] && ok "a deeper claim inside a peer's claim stays allowed (a handed-over sub-area)" || bad "deeper claim rc=$rc: $out"
 node "$G" release "$P/firmware/drivers" --session s-a >/dev/null
@@ -282,7 +294,7 @@ ed4 v-1 "$B4/settle/x.md" >/dev/null
 out=$(V4 node "$G" show --session v-2); has "the claimant's line names release then claim" "$out" "release "
 sleep 1
 V4 node "$G" claim "$B4/settle" --note "settled" --session v-2 >/dev/null
-out=$(V4 node "$G" show --session v-2); has "control: a re-claim alone keeps the old time - still told" "$out" "written by brain-v1 $(echo "$B4" | sed 's#^'"$HOME"'#~#')/settle"
+out=$(V4 node "$G" show --session v-2); has "control: a re-claim alone keeps the old time - still told" "$out" "written by brain-v1 $(echo "$B4" | sed 's#^'"$(native "$HOME")"'#~#')/settle"
 V4 node "$G" release "$B4/settle" --session v-2 >/dev/null
 V4 node "$G" claim "$B4/settle" --note "settled" --session v-2 >/dev/null
 out=$(V4 node "$G" show --session v-2); lacks "release then claim settles the earlier write" "$out" "/settle. Coordinate"

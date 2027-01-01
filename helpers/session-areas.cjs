@@ -498,7 +498,17 @@ function cli(argv, now) {
       // A path a live peer already claimed is refused (2026-12-15, macOS instance: two sessions claimed the same
       // ledger and claim-write-gate held EACH write for the other's claim - neither could write). Equal paths only:
       // a deeper claim inside a peer's is a handed-over sub-area and wins there; a wider one loses inside the peer's.
-      const want = norm(path.resolve(pos[0]));
+      const want = norm(pos[0]);
+      // The root of a disk is a slip (a lone `/`, an empty variable in front of one): such a claim holds every write of
+      // every other session (Windows review of #1277). `C:` alone would be that drive's working folder.
+      // Asked of the place a link leads to: its own spelling names the disk it stands on, not another one (review of #1279).
+      // A volume mounted into the one tree of macOS and Linux is a folder like any other: a work tree can be one.
+      const place = real(want);
+      if (same(place, path.parse(place).root) || /^[a-z]:$/i.test(pos[0])) {
+        console.error(`session-areas: ${pos[0]} is the root of a disk - not claimed, it would hold every write of every other session. `
+          + 'Name the folder or the file you work on.');
+        return 2;
+      }
       for (const s of sessions(root, now)) {
         if (s.id === id) continue;
         const c = (s.claims || []).find((x) => same(x.path, want));
@@ -513,7 +523,7 @@ function cli(argv, now) {
     const rec = loadOwn(root, id);
     rec.claims = rec.claims || [];
     if (cmd === 'claim') {
-      const p = norm(path.resolve(pos[0]));
+      const p = norm(pos[0]);
       // A claim on a file is compared against written files, a claim on a folder against areas. A path that does
       // not exist yet counts as a file when it has an extension.
       let file; try { file = fs.statSync(p).isFile(); } catch (e) { file = path.extname(p) !== ''; }

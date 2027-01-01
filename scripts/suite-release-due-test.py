@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 TOOL = Path(__file__).resolve().parent / "suite-release-due.py"
@@ -22,7 +23,8 @@ def check(cond, what):
 with tempfile.TemporaryDirectory() as t:
     t = Path(t)
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env.update(CLAUDE_PROJECT_DIR=str(t / "brain"), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+    env.update(CLAUDE_PROJECT_DIR=str(t / "brain"), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
+               GIT_COMMITTER_DATE="2026-01-02T10:00:00 +0000")   # tags of another day
     work, origin = t / "my-suite", t / "origin.git"
 
     def git(*a, cwd=work):
@@ -61,6 +63,23 @@ with tempfile.TemporaryDirectory() as t:
     commit("hooks/guard.cjs", "fix(guard): holds the right call")
     rc, out = run()
     check(rc == 0 and "1 change(s)" in out and "next patch v1.2.10" in out and "fix(guard)" in out, f"a fix in a hook makes it due ({out!r})")
+    # no second cut within a day of the last one (operator 2026-12-27)
+    old_day = env.pop("GIT_COMMITTER_DATE")
+    git("tag", "-a", "v1.2.9-x", "-m", "x")   # control: another tag of today changes nothing
+    check(run()[0] == 0, "a beta tag of today is no cut")
+    git("tag", "-d", "v1.2.9-x")
+    git("tag", "-f", "-a", "v1.2.9", "-m", "x", "v1.2.9^{}")
+    git("push", "-q", "-f", "origin", "v1.2.9")
+    rc, out = run()
+    check(rc == 1 and "cut less than a day ago" in out, f"the stable tag is of today: collecting ({out!r})")
+    for hours, zone, due in ((23, "+1400", 1), (25, "-1100", 0)):   # over midnight, and in the tagger's own zone
+        env["GIT_COMMITTER_DATE"] = f"@{int(time.time()) - hours * 3600} {zone}"
+        git("tag", "-f", "-a", "v1.2.9", "-m", "x", "v1.2.9^{}")
+        git("push", "-q", "-f", "origin", "v1.2.9")
+        check(run()[0] == due, f"a cut {hours} hours ago, zone {zone}: rc {due}")
+    env["GIT_COMMITTER_DATE"] = old_day
+    git("tag", "-f", "v1.2.9", "v1.2.9^{}")
+    git("push", "-q", "-f", "origin", "v1.2.9")
     rc, out = run("--quiet")
     check(rc == 0 and "fix(guard)" not in out, "--quiet names no commit")
     rc, out = run("--defer", "wait for more")

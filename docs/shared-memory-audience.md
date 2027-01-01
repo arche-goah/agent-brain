@@ -76,6 +76,7 @@ done' and he adds at most 'received and enough'"):
 - **The answerer:** an entry with `answers: <request-stem>` (or any entry of the addressee
   naming it).
 - **The asker:** an entry with `closes: <request-stem>` ("answer received, enough").
+- **Whoever cannot do it** writes `declines: <request-stem>` (`shared-memory-post.py decline`): it settles nothing for the others.
 - **A LOG-only request** has an id the inbox prints with it: `<area>/LOG@<date>#<n>` (n = the
   n-th heading that day in that LOG, whoever wrote it). Either side settles it by naming that id — in
   `answers:` / `closes:` / `claims:` of a file, or in a later LOG entry from an addressee (any
@@ -89,7 +90,7 @@ done' and he adds at most 'received and enough'"):
   rebuilt into state five times in nine days and still left answered requests open.
 
 **Write a request as a file**, not as a bare LOG heading: `scripts/shared-memory-post.py
-request|reply|note` writes the file with its fields, the LOG line that points at it, and the
+request|reply|note|claim|decline` writes the file with its fields, the LOG line that points at it, and the
 index. From `STATE_SINCE` on the lint names a LOG heading to a party that asks something and
 points at no file. Only fact files carry a priority — a LOG-only heading has no frontmatter.
 Name request files `request-…` or `question-…`: those prefixes are what every reader recognises.

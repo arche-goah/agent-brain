@@ -305,6 +305,11 @@ with tempfile.TemporaryDirectory() as td:
     ok(sf.window_end("x (last 14 days)", "yesterday") == sf.window_end("x (last 99999999999 days)", "2026-11-01") == "",
        "a mark that is no date, a window past the calendar: no window, no abort")
     ok(sf.fingerprint("!! x: 2 rules missing", []) != sf.fingerprint("!! x: 3 rules missing", []), "a count is part of the fingerprint")
+    ran = "    (ledger reconcile: result of 2026-12-27 09:14; the next run is measuring in the background)"
+    since = "    (%d commit(s) since that result - an entry above may be ticked already; the background run re-measures)"
+    ok(sf.fingerprint("!! x: a", [ran]) == sf.fingerprint("!! x: a", [ran, since % 1]) == sf.fingerprint("!! x: a", [ran, since % 2]),
+       "the note about the run a result comes from is no content")
+    ok(sf.fingerprint("!! x: a", [ran, "    b"]) != sf.fingerprint("!! x: a", [ran, "    c"]), "a sub-line beside that note still counts")
     ok(sf.fingerprint("!! x: 3 h old, 2 d since, 40 min", []) == sf.fingerprint("!! x: 5 h old, 9 d since, 41 min", []),
        "an age in hours, days or minutes is not")
 

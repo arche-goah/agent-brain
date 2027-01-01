@@ -91,6 +91,7 @@ known:     scripts/alpha_catch_up.py=6
 known:     scripts/open-end-check.py=3
 known:     scripts/feedback-change-check.py=1
 known:     scripts/own-writes.py=3
+known:     scripts/test-shell-segments.sh=1
 known:     scripts/own-writes-test.py=18
 known:     scripts/folder-hygiene.py=6
 known:     scripts/always-loaded.py=4
@@ -350,6 +351,8 @@ BLOCK stays silent, which the fixture cannot distinguish from a gate working cor
 pattern:   mktemp -d
 paths:     --include=test-*.sh scripts
 known:     scripts/test-start-check.sh=1
+known:     scripts/test-crash-recorder.sh=1
+known:     scripts/test-train-full-run.sh=1
 known:     scripts/test-person-text.sh=1
 known:     scripts/test-alpha-catch-up.sh=1
 known:     scripts/test-pr-form.sh=1
@@ -367,6 +370,8 @@ known:     scripts/test-autonomy-diagnose.sh=1
 known:     scripts/test-basics-hint.sh=1
 known:     scripts/test-core-push-lint-member.sh=1
 known:     scripts/test-bootstrap-brain.sh=1
+known:     scripts/test-bootup-compact.sh=1
+note-2026-12-27: scripts/test-bootup-compact.sh +1 - read: the temp folder reaches bash and its stub script only, no native process
 known:     scripts/test-bootup-deadlines.sh=1
 known:     scripts/test-bootup-auto-update.sh=1
 known:     scripts/test-bootup-declared-alpha.sh=1
@@ -485,6 +490,7 @@ known:     scripts/test-root-files-gate.sh=1
 known:     scripts/test-run-keeper.sh=1
 known:     scripts/test-secret-guard.sh=1
 known:     scripts/test-session-areas.sh=1
+known:     scripts/test-session-bootup-bg.sh=1  # CLAUDE_PROJECT_DIR and the paths python reads go through native(); 2026-12-06
 known:     scripts/test-session-scope.sh=1
 known:     scripts/test-claim-write-gate.sh=1
 known:     scripts/test-session-closing.sh=1
@@ -1396,7 +1402,7 @@ known:     scripts/repo-activity-watch.sh=1
 known:     scripts/shared-memory-watch-lock-test.sh=3
 known:     scripts/test-eco-owner.sh=1
 known:     scripts/test-python-probe.sh=1
-known:     scripts/test-review-post.sh=29  # every hit is the array C or N, each filled once before its first use; read 2026-12-23
+known:     scripts/test-review-post.sh=33  # every hit is the array C, N or DP, each filled once before its first use; read 2026-12-27
 instances: 3
 repeat:    no
 status:    closed

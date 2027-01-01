@@ -127,22 +127,19 @@ probe "private worktree, commit"     "$TWO" "git -C $PRIV_N commit -m x"        
 probe "private worktree, rebase"     "$TWO" "git -C $PRIV_N rebase origin/main"                     allow
 probe "private worktree, windows shape" "$TWO" "git -C $PRIVW_N commit -m x"                        allow
 probe "private worktree, claude-<uid>/s/<n> shape" "$TWO" "git -C $PRIVS_N cherry-pick abc"           allow
+# the same shape on Windows has no uid: `%TEMP%\claude\s\<number>\scratchpad\…` (measured 2026-12-24)
+PRIVSW="$TMP/claude/s/525704674118/scratchpad/wt"; mkdir -p "$(dirname "$PRIVSW")"; git -C "$REPO" worktree add -q "$PRIVSW" -b fixture-private-s-win; PRIVSW_N=$(native "$PRIVSW")
+probe "private worktree, claude/s/<n>/scratchpad shape without uid" "$TWO" "git -C $PRIVSW_N commit -m x"  allow
 NEARS="$TMP/claude/s/1/repo"; mkdir -p "$(dirname "$NEARS")"; git -C "$REPO" worktree add -q "$NEARS" -b fixture-near-s; NEARS_N=$(native "$NEARS")
-probe "claude/s/<n> without uid and scratchpad segment is no scratchpad" "$TWO" "git -C $NEARS_N cherry-pick abc" block
+probe "claude/s/<n> without the scratchpad segment is no scratchpad" "$TWO" "git -C $NEARS_N cherry-pick abc" block
 probe "look-alike dir is no scratchpad" "$TWO" "git -C $LOOK_N commit -m x"                         block
-# The Windows shape without digits, `<temp>\claude\s\<number>\scratchpad\…` (measured 2027-01-01). It carries no uid and no
-# session id, so it counts only directly under the temp dir; here the temp dir is pointed at the fixture root.
-PRIVN="$TMP/claude/s/000123456789/scratchpad/wt"
-mkdir -p "$(dirname "$PRIVN")"
-git -C "$REPO" worktree add -q "$PRIVN" -b fixture-private-nouid
-PRIVN_N=$(native "$PRIVN")
-TMPDIR="$TMP_N" TEMP="$TMP_N" TMP="$TMP_N" probe "private worktree, claude\\s\\<n> shape without digits" "$TWO" "git -C $PRIVN_N commit --no-edit" allow
+# A merge is finished there by a whole-index `git commit --no-edit` (measured 2027-01-01 on a Windows instance), also with
+# the path as Windows writes it.
+probe "private worktree without uid: commit --no-edit finishing a merge" "$TWO" "git -C $PRIVSW_N commit --no-edit" allow
 if command -v cygpath >/dev/null 2>&1; then   # backslashes as Windows writes them (`\\` is the JSON-style escape probe() reads)
-  PRIVN_B=$(cygpath -w "$PRIVN" | sed 's/\\/\\\\/g')
-  TMPDIR="$TMP_N" TEMP="$TMP_N" TMP="$TMP_N" probe "  ... the same path with backslashes" "$TWO" "git -C \\\"$PRIVN_B\\\" commit --no-edit" allow
+  PRIVSW_B=$(cygpath -w "$PRIVSW" | sed 's/\\/\\\\/g')
+  probe "  ... the same path with backslashes" "$TWO" "git -C \\\"$PRIVSW_B\\\" commit --no-edit" allow
 fi
-probe "the same shape outside the temp dir's claude tree is held" "$TWO" "git -C $PRIVN_N commit --no-edit" block
-TMPDIR="$TMP_N" TEMP="$TMP_N" TMP="$TMP_N" probe "claude/s/<n> without a scratchpad segment stays held" "$TWO" "git -C $NEARS_N commit -m x" block
 # The refusal of a whole-index call offers no claim: the claim does not lift the count rule for `commit` and `add`.
 probe "whole-index commit, two sessions" "$TWO" "git -C $REPO_N commit -m x" block
 case "$LAST_OUT" in *'session-areas.cjs claim'*) bad "the commit refusal still offers a claim: $LAST_OUT" ;; *) ok "the commit refusal offers no claim" ;; esac

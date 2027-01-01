@@ -38,6 +38,13 @@ wait_for() {  # $1 file, $2 fixed string, $3 tries of 0.2 s
   for ((i = 0; i < ${3:-50}; i++)); do grep -qF -- "$2" "$1" 2>/dev/null && return 0; sleep 0.2; done
   return 1
 }
+# What a case builds on has to stand before it goes on: a silent give-up after 10 s let a line reach the log before the
+# follower did on a loaded runner, and the case called it lost (train/next 60c3666, 2026-12-25; the other places: Windows
+# review of #1301). Up to 300 tries, a minute or more, and what never came is said as that.
+# Every start in the background writes a file no earlier case wrote, or one removed in front of it: `bash x > f &` empties f in
+# the child, after the shell went on. Case 6 took the name of case 5b, found that case's note still in the file, logged its line
+# before the follower had read the size of the log, and called it lost (train/next e7b4536, 2026-12-27; ubuntu 2026-12-23).
+started() { wait_for "$1" "$2" 300 || bad "never started, so the next case measures nothing: no '$2' in $(cat "$1")"; }
 
 echo "1. a live holder: the second session follows its events"
 sleep 300 & FAKE=$!
@@ -88,7 +95,7 @@ grep -q '^BATCH' <<<"$out" && bad "a filtered burst of 2 shown lines got a BATCH
 sleep 300 & FAKE=$!
 echo "$FAKE" > "$T/state/collab-watch.pid"
 COLLAB_WATCH_SHOW='3d-print' bash "$CW" > "$T/out5" 2>&1 & RUN=$!
-wait_for "$T/out5" "following its events" 50 || true
+started "$T/out5" "following its events"
 echo "COMMENT acme/agent-brain https://x/pull/9 :: a core comment" >> "$T/state/events.log"
 echo "PR acme/3d-print-suite #5: a 3d PR" >> "$T/state/events.log"
 wait_for "$T/out5" "a 3d PR" 50 && ok "the follower tells its topic" || bad "topic event not relayed: $(cat "$T/out5")"
@@ -98,7 +105,7 @@ grep -q "a core comment" "$T/state/events.log" && ok "the log still holds the fo
 # every event twice and tail + awk leaked. The holder ends, the follower takes over: ONE arm note, and after the run
 # is killed no filter process with this topic survives.
 kill "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null; FAKE=""
-wait_for "$T/out5" "NOTE: collaboration watch armed" 50 || true
+started "$T/out5" "NOTE: collaboration watch armed"
 sleep 2
 n_arm=$(grep -ac "NOTE: collaboration watch armed" "$T/out5")
 [ "$n_arm" -eq 1 ] && ok "after the takeover the arm note comes once" || bad "arm note $n_arm times after the takeover: $(cat "$T/out5")"
@@ -141,7 +148,7 @@ kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""; kill "$FAKE" 2>/dev/nu
 follows() { # $1 label, $2 cwd, $3 project dir, $4 state dir
   sleep 300 & FAKE=$!
   echo "$FAKE" > "$I/.claude-state/collab-watch/collab-watch.pid"
-  rm -rf "$I/.claude-state/collab-watch-topic"
+  rm -rf "$I/.claude-state/collab-watch-topic"; rm -f "$T/out6b"
   ( cd "$2" && CLAUDE_PROJECT_DIR="$3" COLLAB_WATCH_STATE="$4" exec bash "$CW" ) > "$T/out6b" 2>&1 & RUN=$!
   if wait_for "$T/out6b" "no second set" 50 && ! grep -q "NOTE: collaboration watch armed" "$T/out6b" \
      && [[ ! -f "$I/.claude-state/collab-watch-topic/collab-watch.pid" ]]; then ok "$1: follows the running set"
@@ -199,16 +206,16 @@ REAL_TAIL="$(command -v tail)"
 printf '#!/usr/bin/env bash\nsleep 2\nexec "%s" "$@"\n' "$REAL_TAIL" > "$T/slowbin/tail"; chmod +x "$T/slowbin/tail"
 sleep 300 & FAKE=$!
 echo "$FAKE" > "$T/state/collab-watch.pid"
-PATH="$T/slowbin:$PATH" bash "$CW" > "$T/out6" 2>&1 & RUN=$!
-wait_for "$T/out6" "following its events" 50 || true
+PATH="$T/slowbin:$PATH" bash "$CW" > "$T/outslow" 2>&1 & RUN=$!
+started "$T/outslow" "following its events"
 size6=$(wc -c < "$T/state/events.log" | tr -d ' ')
 echo "COMMENT acme/core https://example.invalid/pull/8 :: logged before tail is up" >> "$T/state/events.log"
-if wait_for "$T/out6" "logged before tail is up" 50; then ok "a line logged before tail is up still reaches the follower"
+if wait_for "$T/outslow" "logged before tail is up" 50; then ok "a line logged before tail is up still reaches the follower"
 else
   # red once on ubuntu (2026-12-23) with nothing to tell a late line from a lost one: the red run says it itself
   now6="tail running as: $(ps -ef 2>/dev/null | grep -aF "$T/state/events.log" | grep -a "tail -c" | grep -av grep | sed 's/.*tail -c/tail -c/' | tr '\n' ';')"
-  wait_for "$T/out6" "logged before tail is up" 100 && late6="came after 10 to 30 s" || late6="never came in 30 s"
-  bad "line lost in the start window: $late6; log $size6 bytes before the line, $(wc -c < "$T/state/events.log" | tr -d ' ') now; $now6 follower: $(cat "$T/out6") | log: $(tail -n 5 "$T/state/events.log")"
+  wait_for "$T/outslow" "logged before tail is up" 100 && late6="came after 10 to 30 s" || late6="never came in 30 s"
+  bad "line lost in the start window: $late6; log $size6 bytes before the line, $(wc -c < "$T/state/events.log" | tr -d ' ') now; $now6 follower: $(cat "$T/outslow") | log: $(tail -n 5 "$T/state/events.log")"
 fi
 kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""
 kill "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null; FAKE=""
@@ -217,8 +224,8 @@ echo "7. a filtered follower that ends takes its tail with it, even when no furt
 echo "   tail -F on deleted fixture logs ran on for hours)"
 sleep 300 & FAKE=$!
 echo "$FAKE" > "$T/state/collab-watch.pid"
-COLLAB_WATCH_SHOW='3d-print' bash "$CW" > "$T/out7" 2>&1 & RUN=$!
-wait_for "$T/out7" "following its events" 50 || true  # CHECK-OK: a sync point only; the tail count below is the check
+COLLAB_WATCH_SHOW='3d-print' bash "$CW" > "$T/outgone" 2>&1 & RUN=$!
+started "$T/outgone" "following its events"
 kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""
 mv "$T/state/events.log" "$T/state/events.gone"
 for _ in $(seq 1 10); do
@@ -236,7 +243,7 @@ printf '%s\n' '{"parallel_sessions": {"interval": 3600}, "parties": [], "wake_fi
 sleep 300 & FAKE=$!
 echo "$FAKE" > "$T/state/collab-watch.pid"
 COLLAB_WATCH_CONFIG="$T/wake.json" bash "$CW" > "$T/out7b" 2>&1 & RUN=$!
-wait_for "$T/out7b" "following its events" 50 || true  # CHECK-OK: a sync point only
+started "$T/out7b" "following its events"
 printf 'QUIET one\nCI-RED acme/core main\n' >> "$T/state/events.log"
 wait_for "$T/out7b" "CI-RED acme/core main" 50 && ok "the follower tells the line that wakes" || bad "not told: $(cat "$T/out7b")"
 grep -q "QUIET one" "$T/out7b" && bad "the follower told a dropped line" || ok "the follower leaves the dropped line out"

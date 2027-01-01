@@ -24,4 +24,8 @@ run SUITE_ALPHA_HOME="$T/none" >/dev/null; quiet && ok "no alpha clone, nothing 
 run STUB_SAY="suite-alpha: demo has local changes - refused" >/dev/null; settled
 out=$(cd "$T" && env SUITE_ALPHA_HOME="$T/none" HERE="$T/core/helpers" bash -c "$BLOCK")
 case "$out" in "!! suite alpha not updated at the last start: suite-alpha: demo has local changes"*) ok "the next start names a refusal" ;; *) bad "refusal not said: $out" ;; esac
+O="suite-alpha demo: /mcp needed - started before the clone moved at 18:10:01"
+out=$(run IS_BG_CHILD=1 STUB_SAY="$O"); [ "$out" = "!! $O" ] && ok "a report built in the background names the older server" || bad "older server not said: $out"
+out=$(run STUB_SAY="$O"); settled; [ -z "$out" ] && ok "a start in the foreground does not wait for it (control)" || bad "foreground: $out"
+out=$(run IS_BG_CHILD=1); [ -z "$out" ] && ok "no older server, no line (control)" || bad "line without a finding: $out"
 fixture_end

@@ -42,7 +42,8 @@ on every screen.
        node "$brain\core\helpers\session-start.cjs" start - @args
      } else {
        $exe = Get-Command claude -CommandType Application | Where-Object Extension -in '.exe', '.cmd' | Select-Object -First 1
-       & $exe.Source @args
+       # a function does not pass what is piped into it on by itself
+       if ($MyInvocation.ExpectingInput) { $input | & $exe.Source @args } else { & $exe.Source @args }
      }
    }
    ```
@@ -73,7 +74,14 @@ on every screen.
    line at the start: this file cannot switch off the core's gates or a permission. A suite's plugin goes with
    everything it carries, a guard of its own too. Skills inside a plugin cannot be hidden one by one.
 
-Projects are also every `docs/<name>/` of a registered ledger and every project confirmed in an earlier start.
+Projects are also every `docs/<name>/` or `docs/projects/<name>/` of a registered ledger and every project confirmed in an earlier start.
+
+## In the status line
+
+The core's status line shows kind and project behind the run mode ("Technical: Website"), as soon as the brain has a
+`.claude/rules/session-kinds.json` and the session's kind is known: from the launcher, or from the answer in the chat. Label and
+colour (`"color": "r;g;b"`) are data of the kind, a helper session adds the word in `"helper_label"` ("Technical: Website (helper)"); `"statusline": false` switches it off. A brain with a status line of its own
+in its project settings sees that one instead.
 
 ## Later in the session
 
