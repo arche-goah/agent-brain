@@ -22,7 +22,7 @@
  *            comment says OK for the OS at the head (merge-request-gate's textOk, the reader the merge uses).
  * The OWN keys, not this machine's key alone: two machines of one operator share the duty, and a review by either pays it.
  *
- * On an owed review it launches ONE headless run (`claude -p`, model = pr-risk.json `minimum.<risk>.review`, risk read by
+ * On an owed review it launches ONE headless run (`claude -p`, model and effort = pr-risk.json `minimum` and `effort`, `<risk>.review`, risk read by
  * content-review-gate's prRisk) in the brain root, which runs the collab-watch review for that PR and posts one comment.
  * Before the launch it posts a CLAIM comment on the PR (`<!-- review-duty-claim: <sha7> -->`, own key): a claim at the head
  * younger than claim_ttl_minutes means "in progress" for every own machine, and when two machines claimed at once, the

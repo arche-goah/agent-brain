@@ -77,7 +77,7 @@ function classOf(word, classes) {
  * "the" line: judge() takes the one that names the call's class. */
 function modelLines(prompt, classes) {
   // a list item (`-`, `*`, `1.`), a quote (`>`) and markdown bold (`**Model:**`) are the same line (review of #653, round two)
-  const re = /^[ \t>*-]*(?:\d+[.)][ \t]+)?[ \t>*-]*Model(?:[ \t]+choice)?\**:\**[ \t]*([A-Za-z][\w.\-[\]]*)[ \t]*(?:\d[\d.]*[ \t]*|\([^)\n]*\)[ \t]*(?=,))?(?:[-—–:,(][ \t]*)?(.*)$/gim;
+  const re = /^[ \t>*-]*(?:\d+[.)][ \t]+)?[ \t>*-]*Model(?:[ \t]+choice)?\**:\**[ \t]*([A-Za-z][\w.\-[\]]*)[ \t]*(?:\d[\d.]*[ \t]*|\((?![^)\n]*effort)[^)\n]*\)[ \t]*(?=,[ \t]*effort[ \t:=]*[a-z]+\b[ \t]*[-—–:,;]))?(?:[-—–:,(][ \t]*)?(.*)$/gim;
   const out = [];
   for (let m; (m = re.exec(String(prompt || ''))) !== null;) {
     const e = EFFORT_AT.exec(m[2]);
@@ -105,13 +105,14 @@ function effortNote(input, line) {
   if (line.effort !== 'inherit' && !levels.includes(line.effort)) return `the model line names effort "${line.effort}", which is no level.\n  ${form}`;
   if (line.effort !== called) return `the model line says effort ${line.effort}, the call ${called === 'inherit' ? 'sets none' : 'sets ' + called}. Line and call say the same level.`;
   if (!CHECKING.test(line.why)) return '';
-  // the risk the brief itself names: the words of the line's own reason ("review of a high-risk change" above a quoted
-  // `Risk: medium`, deep read of #1344), then an explicit `Risk: <level>` - it wins over the words "high-risk" elsewhere ("it
-  // touches no high-risk file", Windows review of #1344) -, the highest one, a brief may quote the scale
+  // the risk the brief itself names: the higher of the line's own reason ("review of a high-risk change" above a quoted
+  // `Risk: medium`, deep read of #1344) and an explicit `Risk: <level>`, whose highest one counts, a brief may quote the scale.
+  // The words "high-risk" elsewhere only where neither says it ("it touches no high-risk file", Windows review of #1344)
   const p = String(ti.prompt || '');
   const named = (pre, post) => ['high', 'medium', 'low'].find((r) => new RegExp(`${pre}${r}${post}`, 'im').test(p));
   const words = (t) => ['high', 'medium', 'low'].find((r) => new RegExp(`\\b${r}[- ]risk\\b`, 'i').test(t));
-  const risk = words(line.why) || named('(?:^|[\\s(>*`"\'\\[|-])Risk(?: level)?[*`]*[ \\t]*[-:=]?[ \\t]*[*`"]*[ \\t]*', '\\b(?!\\|)') || words(p);
+  const stated = named('(?:^|[\\s(>*`"\'\\[|-])Risk(?: level)?[*`]*[ \\t]*[-:=]?[ \\t]*[*`"]*[ \\t]*', '\\b(?!\\|)');
+  const risk = ['high', 'medium', 'low'].find((r) => r === stated || r === words(line.why)) || words(p);
   const least = risk && data.effort && data.effort[risk] && data.effort[risk].review;
   if (!least || levels.indexOf(called) >= levels.indexOf(least)) return '';
   return `a ${risk}-risk review runs at effort ${least} or above (pr-risk.json, effort), this call ${called === 'inherit' ? 'sets none' : 'sets ' + called}.`;

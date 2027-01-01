@@ -156,7 +156,11 @@ try {
     says(b('adversarial review of a high-risk change', 'high', 'Risk: medium - one gate'), 'high-risk review runs at effort xhigh');
     for (const w of ['deep read of a high-risk core PR', 'second read of a high-risk core PR']) says(b(w, 'high'), 'high-risk review runs at effort xhigh');
   });
+  ok('the higher of the reason and a stated Risk line counts', () => {
+    says(eff(call(`Model: opus, effort medium \u2014 reviewing the low-risk half of the change\nRisk: high${END}`, 'opus'), 'medium'), 'high-risk review runs at effort xhigh');
+  });
   ok('an effort behind a bracket or a version number is read', () => {
+    assert.strictEqual(run(eff(call(`Model: opus (effort high), judging the diff against the core${END}`, 'opus'), 'high')), '');
     assert.strictEqual(run(eff(call('Model: inherit (Opus), effort high \u2014 writing the new module\nGo.'), 'high')), '');
     assert.strictEqual(run(eff(call('Model: opus 5.6, effort high \u2014 writing the new module\nGo.', 'opus'), 'high')), '');
     assert.strictEqual(run(eff(call('Model: opus (effort high) \u2014 writing the new module\nGo.', 'opus'), 'high')), '');

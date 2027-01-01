@@ -87,7 +87,8 @@ FINDINGS = re.compile(r"^[ \t>*`-]*findings[*`]*:[*`]*[ \t]*(\d+)\b", re.I | re.
 
 def fit(model, why):
     """over | under | ok | unclear for one spawn: class chosen against the task kind its reason names."""
-    light, judge = bool(LIGHT.search(why or "")), bool(JUDGE.search(why or ""))
+    why = re.sub(r"\b(?:deep|second)[- ]read\b", "review", why or "", flags=re.I)   # judging, though LIGHT knows "read"
+    light, judge = bool(LIGHT.search(why)), bool(JUDGE.search(why))
     if light == judge:
         return "unclear"  # no kind word, or both: no verdict from a formula
     if judge:

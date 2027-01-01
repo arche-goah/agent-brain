@@ -223,6 +223,8 @@ with tempfile.TemporaryDirectory() as tmp:
     check("findings: 3 from 1 checking agent(s), 6.0 per 100k tokens; 3 checking agent(s) ended without" in out,
           "AA-30: findings, price and the agents without the line are printed")
     check("2 inherit: the model that ran is not known" in out, "AA-29: what stays unresolved is said")
+    check(rp.fit("opus", "second read of two high-risk changes") == "ok" and rp.fit("opus", "reading and tagging files") == "over",
+          "a second read is judging, reading files is a light task")
     check(rp.fit("sonnet", "judging the diff") == "under" and rp.fit("sonnet", "review of a low-risk diff") == "ok",
           "AA-29: judging on sonnet fits only a low-risk task")
 
