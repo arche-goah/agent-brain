@@ -123,7 +123,7 @@ function behindAssignment(w) {
 // A folder the shell computes is not computed here. `$(git -C <dir> rev-parse --show-toplevel)` names it, `$(pwd)` names none
 // and is the folder in front, `$(echo /tmp/x*)` names one that is not there: null, unknown (replay of #1304: 35 past pushes).
 const SUBST = /\$\(|`/;
-const NAMED = /(?:^|[\s("'`=])((?:~|[A-Za-z]:)?[\\/][^\s"'`()]*)/;
+const NAMED = /(?:^|[\s("'`=])((?:~|[A-Za-z]:)?[\\/][^\s"'`();&|]*)/;
 function knownDir(base, d, vars) {
   const s = expand(d, vars); const sub = SUBST.test(s);
   if (sub && /\bmktemp\b/.test(s)) return null;   // a new folder is none the reader knows
@@ -189,7 +189,8 @@ function gitCalls(cmd, cwd, ps, glued) {
       for (const x of aw) { const m = x.match(ASSIGN); vars[m[1]] = expand(m[2].replace(/^~(?=$|[\\/])/, home()), vars); }
       continue;
     }
-    if (ps ? DIR_PS.test(w[0]) : DIR_SH.test(w[0])) {
+    // the segment as it stands: a `cd` behind a block's bracket may not run or goes back, the folder in front still counts
+    if (ps ? DIR_PS.test(seg[0]) : DIR_SH.test(w[0])) {
       const to = w.slice(1).find((x) => !/^-(?:-|P|L|Path|LiteralPath)$/i.test(x));
       if (to && to !== '-') { dirUnresolved = unknown(to); vars.OLDPWD = dir; known = knownDir(known, to, vars); dir = abs(dir, to, vars); vars.PWD = dir; }
       continue;

@@ -115,8 +115,8 @@ function committedFiles(root, resp) {
  *  end (a heredoc, an open quote) falls back to a plain split — a hook here only records, never blocks. */
 function commitCalls(cmd, ps) {
   const segs = shellSegments(cmd, ps) || cmd.split(/&&|\|\||;|\n/).map((s) => s.trim().split(/\s+/).map(unquote));
-  return segs.filter((w) => { const g = w.indexOf('git'); return g >= 0 && w.indexOf('commit', g) > g; })
-    .map((w) => w.slice(w.indexOf('git')));
+  const at = (w) => w.findIndex((x) => /^[({]*git$/.test(x));   // `{git commit …}` of a PowerShell block, as gitCalls counts it
+  return segs.filter((w) => { const g = at(w); return g >= 0 && w.indexOf('commit', g) > g; }).map((w) => w.slice(at(w)));
 }
 
 /** The areas one tool call writes to. */

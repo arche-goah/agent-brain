@@ -198,19 +198,20 @@ const BUILTIN_DECISION = ['\\b(i|we) (should|shall|may|can)\\b', "\\byou(?:'d|�
   '\\byou(?:\\x27ve|’ve| have)? (decided|chosen|approved|agreed|confirmed)\\b', '\\bwhich (one|option|version|way)\\b', '\\byour (call|ok|okay|go|approval|decision|choice)\\b',
   '\\bsay the word\\b', '\\bme to\\b', '\\b(ok|okay|happy|fine|go-ahead|green light|good to go|works for you|suits you|approved|wanted|all ?right|blessing|made up your mind)\\b', "\\b(?:i|we)(?:\\b|(?='|’))", '\\bwhich\\b', '\\b(when|whether) to\\b', '\\b(should|can|may) (be|go)\\b', '\\blooks? (good|right)\\b', '\\bbefore the (merge|push|tag|release)\\b',
   // a verdict of the operator, in the "if ... not" form
-  "\\bshould(?:n['’]t)?\\b", '\\bbetter\\b', '\\bfor you\\b', '\\b(?:want|desired|wish)\\b'];
+  "\\bshould(?:n['’]t)?\\b", '\\bbetter\\b', '\\bfor you\\b', '\\b(?:want|desired|wish|decision|wording|verdict)\\b'];
 // The event is a STATE of a thing. A bare "once / when / after" stands in nearly every hand-over, and each word of reading,
 // choosing or consenting the list above lacks let one pass (two second looks at #1339: 10 of 14 and 14 of 16).
-const BUILTIN_EVENT = ['\\b(?:once|when|after|as soon as)\\b[^.!?\\n]{0,60}?\\b(?:plugged|connected|attached|powered|switched|turned|online|restarted|rebooted|installed|logged in|arrived|in place|back (?:up|on)|up again)\\b',
+const BUILTIN_EVENT = ['\\b(?:once|when|after|as soon as)\\b[^.!?\\n]{0,60}?\\b(?:(?:un)?plugged|connected|attached|powered|(?:switched|turned) (?:(?:it|them) )?(?:on|off)|online|restarted|(?:re)?booted|installed|logged in|arrived(?! at)|in place|back (?:up|on)|up again)\\b',
   "\\bif\\b[^.!?\\n]{0,60}?(?:\\bnot\\b|n['’]t\\b|\\b(?:wrong|fails?|stays?|breaks?|broken|missing)\\b)"];
 // Only a request for a NOTICE can wait for an event; "yours to decide when you are back" hands over, event or not. What passes
 // is named, never what is held (deep read of #1339). Data key: `handoff_notice_patterns`; a language without it keeps every hold.
 const BUILTIN_NOTICE = ['\\blet me know\\b', '\\btell me (if|whether)\\b'];
-// A label whose text is none, or a hand step that is over or the agent's own, names no step to wait for; a WAITING line for the
+// A label whose text is none, or a hand step that is over or the agent's own, names no step to wait for; a line for the
 // agent's own run needs the live waiter (second look at #1339, nine probes).
-const NO_STEP = /^(?:(?:none|nothing|no|not|n\/a|done|over)\b|[-–—.]*\s*$)/i;
-const OWN_RUN = /\b(?:my|our|own|CI|runs?|tests?|build)\b/i;
+const NO_STEP = /^\(?(?:(?:none|nothing|n\/a)\b|not (?:needed|necessary|required|blocked)\b|(?:no|(?:already )?(?:done|over))\W*$|[-–—.]*\s*$)/i;
+const OWN_RUN = /\bmyself\b|\b(?:my|our) (?:own )?(?:CI|runs?|tests?|build|push|lint)\b|^(?:(?:the )?CI|the (?:test|run|build))\b(?!.*\b(?:your|other|others?'?|instance|party|partner|side|operator|windows)\b)/i;
 const STEP_OVER = /^[^.\n]{0,24}\b(?:done|over|not needed|not necessary|myself)\b/i;
+const STILL_AHEAD = /\b(?:once|when|as soon as|after|until|cannot|can['’]t)\b[^.\n]*$/i;   // "once your hand step is done"
 const NO_STEP_BEFORE = /\b(?:nothing|no|none|not)\b[^.\n]{0,24}$/i;
 /** Does the line or sentence right before the announcement, or its own sentence, name a step of someone else? That is what an
  *  ordered step waits for; a step named for another item releases nothing (delta read of #1339). A code block alone is not
@@ -220,11 +221,11 @@ function stepBefore(body, index, cwd) {
   const start = Math.max(upto.lastIndexOf('. '), upto.lastIndexOf('\n'), -1) + 1;
   const before = upto.slice(0, start).trimEnd();
   const line = before.slice(before.lastIndexOf('\n') + 1);
-  const label = /^[ \t>*_`-]*(?:\*\*)?(BLOCKED|HAND STEP|WAITING)(?:\*\*)?:[ \t*]*(.*)$/i.exec(line);
-  if (label) return !NO_STEP.test(label[2]) && !(/^waiting$/i.test(label[1]) && OWN_RUN.test(label[2]));   // the label line decides
+  const label = /^[ \t>*_`-]*(?:\*\*)?(?:BLOCKED|HAND STEP|WAITING)(?:\*\*)?:[ \t*]*(.*)$/i.exec(line);
+  if (label) return !NO_STEP.test(label[1]) && !OWN_RUN.test(label[1]);   // the label line decides
   const t = before.slice(Math.max(before.lastIndexOf('. '), before.lastIndexOf('\n'), -1) + 1) + ' ' + upto.slice(start);
   return [...t.matchAll(loadPatterns(cwd, 'hand_step_patterns', BUILTIN_HAND_STEP))]
-    .some((m) => !NO_STEP_BEFORE.test(t.slice(0, m.index)) && !STEP_OVER.test(t.slice(m.index + m[0].length)));
+    .some((m) => !NO_STEP_BEFORE.test(t.slice(0, m.index)) && (STILL_AHEAD.test(t.slice(0, m.index)) || !STEP_OVER.test(t.slice(m.index + m[0].length))));
 }
 
 /** The sentence of `text` around the match at `index`. */

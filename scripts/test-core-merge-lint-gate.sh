@@ -493,6 +493,10 @@ EOF" "cat >> ~/.bashrc <<'EOF'
 $P origin HEAD:main
 EOF" "git config core.hooksPath h && cat > h/pre-commit <<'EOF'
 $P origin HEAD:main
+EOF" "cat > .githooks/pre-push <<'EOF'
+$P origin HEAD:main
+EOF" "cat > .husky/pre-push <<'EOF'
+$P origin HEAD:main
 EOF" "cat > .git/hooks/post-commit <<'EOF'
 $P origin HEAD:main
 EOF" "cat <<<'EOF'
