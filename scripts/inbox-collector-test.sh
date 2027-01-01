@@ -59,7 +59,7 @@ took=$(( $(date +%s) - start ))
 kill "$holder" 2>/dev/null
 if [ "$took" -lt 10 ] && ! printf '%s' "$out" | grep -aq '^FOUND:'; then ok "with a live watcher holding the lock the pass does nothing (${took}s)"; else bad "the pass waited or polled beside a live watcher (${took}s): $out"; fi
 
-node_out=$(node "$HINT" --selftest 2>&1)
-if printf '%s' "$node_out" | grep -aq '35 ok'; then ok "inbox-hint selftest (35 cases)"; else bad "inbox-hint selftest: $node_out"; fi
+node_out=$(node "$HINT" --selftest 2>&1); node_rc=$?   # the verdict and its line, never the number of cases: it stood here a second time
+if [ "$node_rc" = 0 ] && printf '%s' "$node_out" | grep -aqE 'selftest: [1-9][0-9]* ok$'; then ok "$node_out"; else bad "inbox-hint selftest: rc=$node_rc $node_out"; fi
 
 fixture_end

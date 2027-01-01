@@ -10,13 +10,11 @@ set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CORE="$(cd "$HERE/.." && pwd)"
 PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python
+. "$HERE/fixture-lib.sh"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf %s "$1"; fi; }
-fail=0
-ok()  { echo "  OK   $1"; }
-bad() { echo "  FAIL $1: $2"; fail=1; }
-has()  { case "$3" in *"$2"*) ok "$1";; *) bad "$1" "'$2' is not in the report";; esac; }
-hasnt() { case "$3" in *"$2"*) bad "$1" "'$2' is in the report";; *) ok "$1";; esac; }
+has()  { case "$3" in *"$2"*) ok "$1";; *) bad "$1: '$2' is not in the report";; esac; }
+hasnt() { case "$3" in *"$2"*) bad "$1: '$2' is in the report";; *) ok "$1";; esac; }
 
 B="$T/brain"; H="$T/home"; SM="$T/sm"
 mkdir -p "$B/.claude/rules" "$B/docs" "$H/.claude" "$T/bin"
@@ -52,7 +50,7 @@ has   "second start, no folder at all: the index is missing"    "MEMORY.md missi
 # the folder is the right one (transcripts are in it), nothing was remembered yet
 M="$(sed -n 's/.*MEMORY.md missing (looked at: \(.*\)).*/\1/p' <<< "$out" | head -1)"
 P="${M%/memory/MEMORY.md}"
-if [ -z "$M" ]; then bad "the looked-at path is readable" "none in the report"; else
+if [ -z "$M" ]; then bad "the looked-at path is readable: none in the report"; else
   mkdir -p "$P"; printf '{"type":"user","message":{"role":"user","content":"hi"}}\n' > "$P/11111111-2222-3333-4444-555555555555.jsonl"
   hasnt "transcripts there, nothing remembered: no finding"     "MEMORY.md missing" "$(start third-1)"
   mkdir -p "$P/memory"; echo fact > "$P/memory/a-fact.md"
@@ -78,7 +76,7 @@ for f in "$HERE"/*.py; do [ -e "$T/stub/scripts/$(basename "$f")" ] || cp "$f" "
 given() { env PY="$PY" HERE="$(native "$T/stub/helpers")" R="$(native "$B")" HOOK_INPUT='' SHARED_MEMORY_REPO="$(native "$SM")" SHARED_MEMORY_SELF="$1" bash -c "$BLOCK" 2>/dev/null | tail -1; }
 for row in "|set=[guards]" "beta-win|set=[guards]" "alpha-mac|set=[]"; do
   got="$(given "${row%%|*}")"
-  [ "$got" = "${row#*|}" ] && ok "self-test for '${row%%|*}': $got" || bad "self-test for '${row%%|*}'" "got '$got', want '${row#*|}'"
+  [ "$got" = "${row#*|}" ] && ok "self-test for '${row%%|*}': $got" || bad "self-test for '${row%%|*}': got '$got', want '${row#*|}'"
 done
 
-[ "$fail" = 0 ] && echo "first-start: all cases pass" || { echo "first-start: FAILURES"; exit 1; }
+fixture_end
