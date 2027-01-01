@@ -18,6 +18,10 @@ const H = (c, proj = PROJ) => needless('scratch-heredoc', c, 'auto', proj);
 const X = "<<'X'\nhi\nX";
 const TMP = '/tmp/x';
 const HOMES = 'Us' + 'ers';   // the leak scan reads a written home path
+const WT = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'tic-')).replace(/\\/g, '/') + '/s/wt';
+fs.mkdirSync(WT, { recursive: true });
+const UP = '../'.repeat(WT.split('/').length);
+process.on('exit', () => fs.rmSync(path.dirname(path.dirname(WT)), { recursive: true, force: true }));
 const OPEN = '$' + '{';   // a shell variable in braces, not one of this file
 
 for (const c of [
@@ -31,6 +35,10 @@ for (const c of [
   `cat > ${TMP}/a.py ${X}\ngrep -rn foo . --include=*.md; find . -name "*.py"`, `{\ncat > ${TMP}/a ${X}\n}`, `cat > ${TMP}/a ${X}\ncat > ${TMP}/b.js <<'X'\nf(\n)\n} > x\nX`,
   `cat > ${TMP}/m.md ${X}\ngrep -c hi ${TMP}/m.md | head -1`,
   `cat > ${TMP}/s/scratchpad/a ${X}`, `cat > C:/${HOMES}/u/AppData/Local/Temp/a ${X}`, `cat > "c:\\users\\U~1\\AppData\\Local\\Temp\\a" ${X}`,
+  // `../x` counts from the folder of the `cd`; the end words of a loop inside a quoted text close nothing (2026-12-29)
+  `cd ${WT} && cat > ../a.md ${X}`, `cd ${WT}; python3 - ${X}\ncat > ../../a.cjs ${X}\nnode ../../a.cjs`,
+  `cat > ${TMP}/a.md ${X}\npost --title "fps fields absent" --trailer "A <a@b.c>"; echo rc`, `cat > ${TMP}/a.md ${X}\ngit commit -m "all done" -m "B: C <a@b.c>"`,
+  `cat > ${TMP}/a.md ${X}\nfor i in 1 2; do ls; done || true`,
   // a name with a blank that is only read, and a file nobody opens
   `cat > "${TMP}/a b.sh" ${X}\nwc -l "${TMP}/a b.sh"`, `cat > ${TMP}/a.txt ${X}\nopen notes.html`, `cat > "${TMP}/a b.sh" ${X}\nbash c.sh`,
 ]) is(true, H(c), 'passes: ' + one(c));
@@ -55,6 +63,10 @@ for (const c of [
   `S=/r/docs; [ -d $S ] || S=${TMP}; cat > $S/a ${X}`, `if t; then S=/r; else S=${TMP}; fi; cat > $S/a ${X}`, `S=/r # was S=${TMP}\ncat > $S/a ${X}`, `echo S=${TMP}; cat > $S/a ${X}`,
   `cat <<'X' | sort -o notes.md\nhi\nX`, `cat <<'X' | uniq - notes.md\nhi\nX`, `exec > notes.md\ncat ${X}`, `exec 3> notes.md\ncat >&3 ${X}`,
   `{\ncat ${X}\necho b; } > notes.md`, `for i in 1; do\ncat ${X}\necho b; done > notes.md`, `# see <<A\ncat > notes.md ${X}\nA`,
+  // `../x` out of the temp folder, from a folder that is not there, or with more `..` behind a name
+  `cd ${WT} && cat > ${UP}r/a.md ${X}`, `cd ${TMP}/none/wt && cat > ../a.md ${X}`, `cd ${WT} && cat > ../b/../../../../../../../../../../r/a.md ${X}`, `cat > ../a.md ${X}`,
+  `cd ${WT} && cat > ../a.sh ${X}\nbash ../a.sh`, `cd ${WT}; cd ..; cat > ../a.md ${X}`,
+  `for i in 1; do\ncat ${X}\necho b; done | tee notes.md`, `if t; then\ncat ${X}\nfi > notes.md`, `{\ncat ${X}\necho "done <a>"; } >> notes.md`,
   // run by a shell
   `F=${TMP}/a.sh; cat > $F ${X}\n$F`, `F=${TMP}/a.sh; cat > $F ${X}\nchmod +x "$F" && "$F"`, `cat > ${TMP}/a.sh ${X}\nssh h "$(cat ${TMP}/a.sh)"`,
   `cat > ${TMP}/a.sh ${X}\neval "$(cat ${TMP}/a.sh)"`, `cat > ${TMP}/a.sh ${X}\nbash -c "${TMP}/a.sh --flag"`, `cat > ${TMP}/a.sh ${X}\ncat ${TMP}/a.sh |\n bash`,
@@ -77,7 +89,13 @@ for (const c of [
   `cat > ${TMP}/a.sh ${X}\nbash ${TMP}/[[:alpha:]].sh`, `cat > ${TMP}/a.sh ${X}\nbash ${TMP}/{x/{a,c},b}.sh`, `cat > ${TMP}/ab.sh ${X}\nbash ${TMP}/{a[bc],x}.sh`, `cat > ${TMP}/a.bat ${X}\ncmd /c ${TMP}/{a,b}`,
   // not read to its end, too long, no heredoc
   `cat > ${TMP}/a <<'X'\nhi`, `cat > ${TMP}/a ${X}\n: ${'a '.repeat(30000)}`, 'ls',
+  `echo "$(for i in 1; do\ncat ${X}\ndone)" > notes.md`, `echo "$(if true; then\ncat ${X}\nfi)" | bash`,
+  // the second heredoc of a command stands in the quote, not the first; an apostrophe before it changes nothing (delta read of #1339)
+  `cat > ${TMP}/a.md ${X}\necho "$(for i in 1; do\ncat ${X}\ndone)" > notes.md`, `cat > ${TMP}/a.md ${X}\necho "$(for i in 1; do\ncat ${X}\ndone)" | bash`,
 ]) is(false, H(c), 'holds: ' + one(c));
+
+// quotes before the heredoc that are closed: an apostrophe inside double quotes, one in a comment (delta read of #1339)
+for (const c of [`git commit -m "the operator's fix"; echo 'done'; cat > ${TMP}/a.md ${X}`, `# don't stop\ncat > ${TMP}/a.md ${X}`]) is(true, H(c), 'passes: ' + one(c));
 
 // brackets and braces beside a runner that cannot name the written file (second read of #1277)
 for (const c of ['bash run.sh "$' + '{arr[@]}"', "ssh host 'ls /srv/{a,b}'", "sh build.sh --set 'a={x,y}'", 'bash run.sh x[1] {b,c}.sh', 'if [ -d x ]; then bash run.sh; fi',

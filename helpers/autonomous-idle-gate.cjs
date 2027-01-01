@@ -613,13 +613,19 @@ const STANDING_MIN = 30;
 const CHANGES = /\bgh\s+(pr|issue)\s+create\b|shared-memory-post/;
 const CHANGE_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit', 'MultiEdit']);
 const LEDGER_FILE = /offene-punkte|ledger|wip-liste|auftraege|open-items|\.claude[\\/]rules[\\/]ledgers\.json/i;
-function standingMeasurement(all, measurers, now) {
+// Even then only for a line that says NOTHING is left: what this session itself opened, posted or wrote it knows, and a
+// RUNNING or BLOCKED line names one thing and claims no empty list (2026-12-29, macOS instance: 38 of 94 holds for this
+// reading since 2026-12-14 came minutes after one, voided by the session's own PR, post or ledger line; 2 of the 94
+// replies said the list was empty).
+const EMPTY_LINE = /^[ \t>*_`-]*(POOL EMPTY|LIST EMPTY):\s*\S/m;
+function standingMeasurement(all, measurers, now, text = '') {
   if (!Array.isArray(all)) return false;
   let at = -1;
   all.forEach((c, i) => { if (c.cmd && measurers.some((r) => r.test(c.cmd))) at = i; });
   if (at < 0) return false;
   const ts = all[at].ts;
   if (!ts || (now || Date.now()) - ts > STANDING_MIN * 60000) return false;
+  if (text && !EMPTY_LINE.test(text)) return true;
   return !all.slice(at + 1).some((c) => (CHANGE_TOOLS.has(c.name) && LEDGER_FILE.test(c.file || '')) || (c.cmd && CHANGES.test(c.cmd)));
 }
 
@@ -767,7 +773,7 @@ function judgeTurn(input, now, root, autonomous, seen) {
   void t.wake;
   const m = measurers(root);
   // A helper's list is its orders, read here from the transcript - no own-items command measures it.
-  const measured = Boolean(scope) || t.cmds.some((c) => m.some((r) => r.test(c))) || standingMeasurement(t.all, m, now);
+  const measured = Boolean(scope) || t.cmds.some((c) => m.some((r) => r.test(c))) || standingMeasurement(t.all, m, now, t.text);
   // RUNNING stands only on a background run - started in this turn, or still alive from an earlier one.
   const ends = (s) => END_LINE.test(s) || (autonomous && HAND_STEP_LINE.test(s));
   if (ends(t.text) && !ends(effective(t.text, running))) {
