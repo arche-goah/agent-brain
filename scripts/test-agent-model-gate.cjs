@@ -150,6 +150,17 @@ try {
     assert.strictEqual(run(b('Risk: medium - not high risk because it holds nothing', 'high')), '');
     for (const t of ['Review PR 5. Risk: high', '(Risk = high)', 'Risk level: high', '**Risk:** high']) says(b(t, 'high'), 'high-risk review runs at effort xhigh');
   });
+  ok('deep read of #1344: common ways to write the risk, the reason before a quoted lower line, a deep read is a check', () => {
+    const b = (w, l, t = '') => eff(call(`Model: opus, effort ${l} \u2014 ${w}\n${t}${END}`, 'opus'), l);
+    for (const t of ['Risk high (release chain)', 'risk-high', '`Risk: high`', 'Risk: **high**', '["Risk: high"]']) says(b('reviewing the diff against the core', 'high', t), 'high-risk review runs at effort xhigh');
+    says(b('adversarial review of a high-risk change', 'high', 'Risk: medium - one gate'), 'high-risk review runs at effort xhigh');
+    for (const w of ['deep read of a high-risk core PR', 'second read of a high-risk core PR']) says(b(w, 'high'), 'high-risk review runs at effort xhigh');
+  });
+  ok('an effort behind a bracket or a version number is read', () => {
+    assert.strictEqual(run(eff(call('Model: inherit (Opus), effort high \u2014 writing the new module\nGo.'), 'high')), '');
+    assert.strictEqual(run(eff(call('Model: opus 5.6, effort high \u2014 writing the new module\nGo.', 'opus'), 'high')), '');
+    assert.strictEqual(run(eff(call('Model: opus (effort high) \u2014 writing the new module\nGo.', 'opus'), 'high')), '');
+  });
   ok('no review, or a review that names no risk -> no level is demanded (control)', () => {
     assert.strictEqual(run(eff(call('Model: opus, effort low \u2014 writing the text\nRisk: high', 'opus'), 'low')), '');
     assert.strictEqual(run(eff(call(`Model: opus, effort low \u2014 reviewing the text\nRisk: low|medium|high${END}`, 'opus'), 'low')), '');

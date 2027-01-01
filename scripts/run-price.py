@@ -79,7 +79,7 @@ JUDGE = re.compile(r"\b(judge|judging|judgment|verify|verifying|verification|rev
 # a spawn whose result is findings (writing, designing and synthesizing judge too, but find nothing to count);
 # agent-model-gate asks for the line with the same words
 CHECKING = re.compile(r"\b(judge|judging|verify|verifying|verification|review|reviewing|audit|auditing|adversarial|"
-                      r"refut\w+|fresh[- ]eyes)\b", re.I)
+                      r"refut\w+|fresh[- ]eyes|(?:deep|second)[- ]read)\b", re.I)
 BIG = ("opus", "fable")
 LOW_RISK = re.compile(r"\blow[- ]risk\b", re.I)
 FINDINGS = re.compile(r"^[ \t>*`-]*findings[*`]*:[*`]*[ \t]*(\d+)\b", re.I | re.M)
