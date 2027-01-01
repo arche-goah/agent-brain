@@ -6,7 +6,8 @@ then, and for every start that does not go through the launcher, `claude` starts
 ## What the person sees
 
 `claude` asks two things before it starts: what kind of session (Enter = the first row), then which project (Enter = the general
-area). Everything can be typed at once: `2 website`. Two more questions come only when they are needed: an unknown name shows
+area). Everything can be typed at once: `2 website`, or behind the command: `claude 2 website`. The session then opens by itself
+with its start report (`"opening_prompt"` in the data is what it is sent, translated with the other texts so that the first reply comes in the person's language; `""` = it waits for the person). Two more questions come only when they are needed: an unknown name shows
 the related projects first, and a project whose technical session already runs asks whether this one is its helper. `b` goes back
 on every screen.
 
@@ -20,6 +21,7 @@ on every screen.
 
 ```
 node core/helpers/session-start.cjs setup            # what is missing: the brain's file and the shell's function
+node core/helpers/session-start.cjs setup --texts    # prints the texts of the selection; with a file it takes a translation
 node core/helpers/session-start.cjs setup --check    # one line per part, changes nothing
 node core/helpers/session-start.cjs setup --off      # takes the function out and records it: nobody asks again
 ```
@@ -31,9 +33,14 @@ CI or in a helper session.
 - `.claude/rules/session-kinds.json` is written when it is missing, with only what is needed (`--label creative="<name>"` names a
   kind); a file that is there is never changed, `--off` and a later `setup` only add and remove its `"off": true`. It belongs to
   the brain: commit it. The function belongs to the machine: run `setup` on each one.
+- Where the person's language is not English, the AI then translates the texts of the selection. `setup --texts <file>` refuses a
+  text whose `{mark}` got lost and never overwrites one the brain has set by hand.
 - The function goes into the profile the shell really reads (zsh, bash, Windows PowerShell and PowerShell 7, Git Bash where a
   `.bashrc` exists), between two marks, with a dated copy of the file beside it. Then a new shell is asked whether it has it.
 - A `claude` function or alias of your own stays as it is; `setup` prints the block for you to merge.
+  What stands between our two marks counts as ours, also where somebody typed it in by hand: `setup` replaces it.
+- `setup --off` takes the block out. A profile that had no last line break keeps the one `setup` added, and a profile that did not
+  exist before stays as an empty file.
 - After a core update that changes the function the AI is told once to run `setup` again.
 
 What it writes, for zsh and bash:
@@ -47,7 +54,7 @@ function claude {
   case "$(pwd -P)/" in
     '/path/to/brain/'*) launcher='/path/to/brain/core/helpers/session-start.cjs';;
   esac
-  if [[ -f "$launcher" && ( $# -eq 0 || "$1" == "-r" || "$1" == "--resume" ) ]] && command -v node >/dev/null; then
+  if [[ -f "$launcher" && ( $# -eq 0 || "$1" == "-r" || "$1" == "--resume" || "$1" == [1-9] ) ]] && command -v node >/dev/null; then
     node "$launcher" start - "$@"
   else
     command claude "$@"
@@ -65,7 +72,7 @@ For PowerShell (the text is checked, its run on a Windows machine is not yet mea
 function claude {
   $brain = @('C:\path\to\brain') | Where-Object { "$PWD\".StartsWith("$_\", [StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1
   $launcher = "$brain\core\helpers\session-start.cjs"
-  if ($brain -and ($args.Count -eq 0 -or $args[0] -cin '-r', '--resume') -and (Test-Path -LiteralPath $launcher) -and (Get-Command node -ErrorAction SilentlyContinue)) {
+  if ($brain -and ($args.Count -eq 0 -or $args[0] -cmatch '^(-r|--resume|[1-9])$') -and (Test-Path -LiteralPath $launcher) -and (Get-Command node -ErrorAction SilentlyContinue)) {
     node $launcher start - @args
   } else {
     $exe = Get-Command claude -CommandType Application | Where-Object Extension -in '.exe', '.cmd' | Select-Object -First 1
