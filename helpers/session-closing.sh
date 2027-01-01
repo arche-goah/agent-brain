@@ -226,6 +226,10 @@ if [ "$pre_commit" -eq 1 ]; then
   # overwrote the shared stamp, so the earlier session's close turn no longer read as a close and a gate demanded the
   # mode question in it). The readers take the session's own stamp first (helpers/close-stamp.cjs, autonomous-mode.cjs).
   [ -n "$sid" ] && printf '%s\n%s\n' "$sid" "$close_line" > ".claude-state/session-close.$sid.stamp"
+  # A main session with running helpers hands over to one of them; prints one HAND OVER line, else nothing.
+  if [ -n "$sid" ] && command -v node >/dev/null 2>&1; then
+    node "$HERE/session-scope.cjs" hand-over --session "$sid" --root "$R" || echo "WARN hand-over: could not name the next main session - tell your helpers yourself"
+  fi
   # Lines of sessions that ended without a close wait untracked (header); this commit takes them.
   # They are the only copy: deleted only once they are in the log (a missing folder or a full
   # disk keeps them, with a WARN - review of #77).

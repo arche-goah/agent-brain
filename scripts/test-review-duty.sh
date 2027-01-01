@@ -77,6 +77,7 @@ brain '{"enabled": true}'; pr "$TRAIN" '[]'
 run
 expect "owed release review is named" "$([ "$RC" = 3 ] && grep -q "^OWED o/core#946 aaaaaaa release" <<<"$OUT"; echo $?)"
 expect "the headless run starts" "$(launched && grep -q '"-p"' "$T/claude.log"; echo $?)"
+expect "the run uses the review effort of the PR's risk (high -> xhigh)" "$(grep -q '"--effort","xhigh"' "$T/claude.log"; echo $?)"
 expect "the run uses the review model of the PR's risk (hooks/* = high -> opus)" "$(grep -q '"--model","opus"' "$T/claude.log"; echo $?)"
 expect "the prompt names the PR, the head and the no-merge limit" "$(grep -q 'o/core#946' "$T/claude.log" && grep -q "$HEAD" "$T/claude.log" && grep -q 'Never merge' "$T/claude.log"; echo $?)"
 expect "a claim with this instance's key is posted before the run" "$(grep -q "review-duty-claim: aaaaaaa" "$T/posted.json" && grep -q "instance-key: $ME" "$T/posted.json"; echo $?)"

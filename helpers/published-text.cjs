@@ -80,6 +80,13 @@ function closing(cmd, from, ps) {
   return cmd.length;
 }
 
+/** PowerShell: the index behind the block comment `<# … #>` that opens at `i`, 0 when none does. One that never closes is a
+ *  parse error, nothing runs, and it is read as before. */
+function blockComment(cmd, i) {
+  const end = cmd.startsWith('<#', i) ? cmd.indexOf('#>', i + 2) : -1;
+  return end < 0 ? 0 : end + 2;
+}
+
 /** `here`: only the first command is read, and a heredoc or here-string operator is the redirect it is. The reader finds the
  *  end of that command itself, so nothing behind it - a heredoc's body, the next command - has a say. Without it a command
  *  with a heredoc is not readable (null), because its body is no command. `glued`: PowerShell's `<<` inside a word is the letters
@@ -293,6 +300,56 @@ function substitutionSpans(cmd, ps, comments) {
       out.push([i + 1, j]);
       i = j;
     }
+  }
+  return out;
+}
+/** The PowerShell command without its comments, a blank for a block comment: what stands in one never runs, sets nothing and
+ *  names nothing. A `#` or `<#` in a quoted text, a here-string or a word is none. With `--%` or a typographic quote this reader is not
+ *  sure, nor with a `<#` or `$(` inside a word, or a `#` there that has a quote behind it in its line, and the command comes back as it stands. Behind a quote or a comment that never closes nothing is taken out (a parse
+ *  error, nothing runs). */
+function withoutCommentsPs(cmd) {
+  if (!cmd.includes('#') || /--%|[\u2018-\u201f]/.test(cmd)) return cmd;
+  let out = '';
+  const outer = [];      // the round brackets open in the text around each `$(` that stands in double quotes
+  let q = ''; let depth = 0;
+  let start = true;      // a comment opens where a word may start
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i];
+    if (q === "'") { if (c === "'") q = ''; out += c; continue; }
+    if (c === '`') {   // a line end behind it joins the lines: a word goes on, between words the next may start
+      const end = /^`(?:\r\n|[^])?/.exec(cmd.slice(i, i + 3))[0];
+      out += end; i += end.length - 1; start = start && /[\r\n]$/.test(end);
+      continue;
+    }
+    const whole = c === '$' && /^\$(?:\$|\{(?:`[^]|[^}`])*\})/.exec(cmd.slice(i, i + 300));   // `$$` and `${n}`: one piece, no word starts in or behind it
+    if (whole) { out += whole[0]; i += whole[0].length - 1; start = false; continue; }
+    if (q) {
+      if (c === '$' && cmd[i + 1] === '(') { outer.push(depth); q = ''; depth = 0; out += '$('; i++; start = true; continue; }
+      if (c === '"') q = '';
+      out += c;
+      continue;
+    }
+    const here = c === '@' && /^@(['"])[ \t]*\r?\n/.exec(cmd.slice(i, i + 200));
+    const end = here ? cmd.indexOf(`\n${here[1]}@`, i + here[0].length - 1) : -1;
+    if (end >= 0) {   // one that never closes is read as a plain quote
+      out += cmd.slice(i, end + 3); i = end + 2; start = false;
+      continue;
+    }
+    if (start && blockComment(cmd, i)) { out += ' '; i = blockComment(cmd, i) - 1; continue; }
+    if (start && cmd.startsWith('<#', i)) return out + cmd.slice(i);
+    if (start && c === '#') {
+      while (i + 1 < cmd.length && !/[\r\n]/.test(cmd[i + 1])) i++;
+      continue;
+    }
+    // inside a word: `5<# x #>` holds a comment, `5#x` is one in an expression and a letter in an argument, and in `?$(#x)` PowerShell
+    // 5.1 sees none (measured by the Windows instance, review of #1334). `#` is let stand; where it could mislead, the whole command
+    if (!start && (cmd.startsWith('<#', i) || cmd.startsWith('$(', i) || /^#[^\r\n"']*["']/.test(cmd.slice(i, i + 2000)))) return cmd;
+    if (c === "'" || c === '"') q = c;
+    else if (c === '(') depth++;
+    else if (c === ')' && depth) depth--;
+    else if (c === ')' && outer.length) { q = '"'; depth = outer.pop(); }
+    start = /[\s;&|(){},]/.test(c);
+    out += c;
   }
   return out;
 }
@@ -517,4 +574,4 @@ function answerHalves(text) {
   return [...String(text || '').matchAll(ANSWER_PAIR)].map((m) => m[1]).join('\n');
 }
 
-module.exports = { ghOrder, isGh, shellSegments, redirectReadings, publishedText, ranTexts, substitutions, substitutionSpans, invocations, withoutPublished, unquote, expandVars, nativePath, answerHalves, scriptBodies, GH_WRITES, ghWrites };
+module.exports = { ghOrder, isGh, shellSegments, redirectReadings, publishedText, ranTexts, substitutions, substitutionSpans, withoutCommentsPs, invocations, withoutPublished, unquote, expandVars, nativePath, answerHalves, scriptBodies, GH_WRITES, ghWrites };

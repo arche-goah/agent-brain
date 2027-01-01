@@ -63,44 +63,32 @@ CFG="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 changed=0; plugin_moved=0; failed=0; alpha_stack=""
 mkt_failed=""; plug_failed=""   # marketplaces / plugins this run could not refresh (their cached state is not a pin)
 
-# -- settings readers (project + user merged) ---------------------------------
+# -- settings readers (user, project, local; the later one wins) ---------------------------------
 # Every reader ends in `tr -d '\r'`: Windows Python writes CRLF to pipes, and MSYS
 # `$(...)` only strips the TRAILING CR — in a multi-line list every item except the
 # last keeps its `\r` through word splitting, so plugin-id lookups fail silently
 # (measured 2026-08-13, Windows brain: `brain-core@arche-goah` reported "not
 # installed" while installed at 1.9.0; on a stale brain the update would no-op and
 # still print DONE). Same class effect-check guards with `pver=${pver%$'\r'}`.
-marketplaces() {
+# One reader of the layers (scripts/settings_layers.py): what the brain switches off stays off although the user layer has it
+# on, and settings.local.json counts. A `<your-org>` of the template that nobody filled in names nothing: a new brain on a
+# machine with brain-core-next at user level read as "both channels enabled" and its first update ended there (2026-12-31).
+_layers() { # $1 = marketplaces | plugins | unfilled
   "$PY" -c '
-import json, os, sys
-def load(p):
-    try:
-        with open(p, encoding="utf-8") as f: return json.load(f)
-    except Exception: return {}
-cfg = sys.argv[1]
-seen = set()
-for s in (load(".claude/settings.json"), load(os.path.join(cfg, "settings.json"))):
-    for name in (s.get("extraKnownMarketplaces") or {}):
-        if name not in seen:
-            seen.add(name); print(name)
-' "$CFG" | tr -d '\r'
+import sys
+sys.path.insert(0, sys.argv[1])
+import settings_layers as L
+kind = sys.argv[2]
+if kind != "marketplaces":
+    names = [k for k, v in L.enabled_plugins(".").items() if v]
+else:
+    names = dict.fromkeys(n for p, _ in reversed(L.layers(".")) for n in ((L.read(p) or {}).get("extraKnownMarketplaces") or {}))
+print("\n".join(n for n in names if ("<" in n) == (kind == "unfilled")))
+' "$SELF" "$1" | tr -d '\r'
 }
-
-enabled_plugins() {
-  "$PY" -c '
-import json, os, sys
-def load(p):
-    try:
-        with open(p, encoding="utf-8") as f: return json.load(f)
-    except Exception: return {}
-cfg = sys.argv[1]
-seen = set()
-for s in (load(".claude/settings.json"), load(os.path.join(cfg, "settings.json"))):
-    for k, v in (s.get("enabledPlugins") or {}).items():
-        if v and k not in seen:
-            seen.add(k); print(k)
-' "$CFG" | tr -d '\r'
-}
+unfilled_plugins() { _layers unfilled; }   # the template's `brain-core@<your-org>`, still as shipped
+marketplaces() { _layers marketplaces; }
+enabled_plugins() { _layers plugins; }
 
 installed_version() { # $1 = plugin id (name@marketplace)
   "$PY" -c '
@@ -177,9 +165,11 @@ echo "=== brain-update: $BRAIN ==="
 # known marketplace nor an enabled plugin cannot be running this script.
 mkts=$(marketplaces)
 plugs=$(enabled_plugins)
+unfilled=$(unfilled_plugins)
+[ -z "$unfilled" ] || echo "NOTE not filled in, left out: ${unfilled//$'\n'/, } (.claude/settings.json) - put your marketplace's name in place of <...>"
 if [ -z "$mkts" ] && [ -z "$plugs" ]; then
   echo "FAIL no marketplaces AND no enabled plugins read from the settings — nothing was updated."
-  echo "     Either the settings are unreadable or $PY does not run; this is NOT an up-to-date brain."
+  [ -n "$unfilled" ] || echo "     Either the settings are unreadable or $PY does not run; this is NOT an up-to-date brain."
   exit 1
 fi
 

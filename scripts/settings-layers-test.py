@@ -46,7 +46,7 @@ check("an unreadable layer counts as empty", sl.enabled_plugins(root, home) == {
 # Shrink-only (2026-11-17): readers of enabledPlugins that still list the layers themselves. A file may leave the list
 # (it moved to settings_layers), never join it - a new reader uses the module.
 KNOWN = {
-    "helpers/mechanism-guard.cjs", "helpers/session-bootup.sh", "helpers/skill-gate.cjs",
+    "helpers/mechanism-guard.cjs", "helpers/skill-gate.cjs",
     "scripts/device-status.py", "scripts/hook-coverage.py",
     "scripts/local-machinery.py", "scripts/mcp-table-check.py",
 }

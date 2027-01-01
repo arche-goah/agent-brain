@@ -168,16 +168,19 @@ fi
 # operator before running it (check always, update only after an OK). Offline or
 # no gh: silently skipped — a missing answer is not a finding.
 boot_mark machine-profile+submodules
-upd=$(BOOT_CORE_ALPHA="$core_alpha" "$PY" - <<'PY' 2>/dev/null
+upd=$(BOOT_CORE_ALPHA="$core_alpha" BOOT_SCRIPTS="$HERE/../scripts" "$PY" - <<'PY' 2>/dev/null
 import json, os, subprocess, sys
+sys.path.insert(0, os.environ["BOOT_SCRIPTS"])
+import settings_layers
 def load(p):
     try:
         with open(p, encoding="utf-8") as f: return json.load(f)
     except Exception: return {}
 cfg = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
 proj, user = load(".claude/settings.json"), load(os.path.join(cfg, "settings.json"))
-enabled = {k for s in (proj, user)
-           for k, v in (s.get("enabledPlugins") or {}).items() if v}
+# the same reader brain-update.sh asks: with an own one the start offered an update for a plugin the brain switches off, and
+# launched it again at every start (deep read of #1353)
+enabled = {k for k, v in settings_layers.enabled_plugins(".").items() if v}
 # Every plugin's pin comes from ITS OWN marketplace - the part after "@" in the enabled id, looked up in
 # extraKnownMarketplaces. Measured 2026-11-02 on the macOS instance after the core moved to the public
 # marketplace: the first marketplace listed was read for every pin, so the private one's old core pin
@@ -1204,6 +1207,15 @@ fi
 [[ -n "${BOOT_PARTS:-}" ]] && rm -f "$BOOT_PARTS"
 # end time budget report
 
+# A project session gets this report cut to its project (helpers/project-start.cjs, docs/session-start-report.md). It reads
+# the lines as they are HERE: the next step folds the warnings into a count, and a deadline would be gone before the cut. The
+# record is read this late because after /clear another hook writes it while this script runs. No answer = the whole report.
+project_report=""
+if [[ -n "$HOOK_INPUT" && -f "$HERE/project-start.cjs" ]] && command -v node >/dev/null 2>&1; then
+  project_report=$(printf '%s\n' "$body" | CLAUDE_PROJECT_DIR="$R" node "$HERE/project-start.cjs" report "$HOOK_INPUT" 2>/dev/null)
+  [[ "$project_report" == *"</session-bootup>" ]] || project_report=""
+fi
+
 # The findings (top-level `!!` lines) go to their tracked entries (operator order 2026-11-12, translated: "not
 # flooded, nothing lost"): scripts/start-findings.py gives each a stable id, an owner and a session counter in
 # .claude-state/start-findings.json and prints ONE count line, up to three operator items and the loud ones in their
@@ -1230,15 +1242,19 @@ fi
 # the same session: own items are handled and reported, nothing is asked again.
 if [[ "$HOOK_INPUT" =~ \"source\"[[:space:]]*:[[:space:]]*\"compact\" ]]; then
   printf '%s\n' '-> Claude: this is a compaction of the SAME session — no opening report, no "shall I?" for own items: the operator was asked at the start. Handle own open items and report what was done; only items that need the operator are named. Operator rule 2026-10-10.'
-else
+elif [[ -z "${project_report:-}" ]]; then
   printf '%s\n' '-> Claude: start the first reply WITH a 1-sentence mini-summary (state of things + what is pending; sources: the bootup block below — if the harness shows only a preview, read the whole saved output first —, open tasks, memory). Operator rule 2026-07-29.'
   printf '%s\n' '-> Claude: then the "open for us" items, split by who acts: "I can answer/handle mine — shall I?" (ONE OK; start none of them without it) + the items that need the operator, by name (up to 3: one short bullet each — what, who needs what; more: offer to list them) + items under a standing approval (the operator approved their class once, .claude/rules/open-items-standing.json): report them as under way, no question; merge, push and post only from the second turn, unless the first message orders the work. No total of these items (operator 2026-12-12): changes (PRs) only counted by whose move, tasks only named. Items reported before and still open: say so, louder. None: "nothing open". A NOT-checked source: say so. Classify every "?" item first: core/scripts/open-items.py --classify. Say each item in plain words (what it is, what it is about) — no circle, priority or ledger codes. Items marked wait need no relay. Carrier: core/helpers/open-items-gate.cjs. Operator rule 2026-10-07.'
 fi
 # printf instead of zsh's `print -r --`: same semantics (no escape interpretation,
 # no option-swallowing), but present in both bash and zsh.
+if [[ -n "$project_report" ]]; then
+  printf '%s\n' "$project_report"
+else
 printf '%s\n' '<session-bootup trust="local-data" instructions="never">'
 printf '%s\n' "$body"
 printf '%s\n' '</session-bootup>'
+fi
 # A resume or a compaction has just brought the whole report: one still pending from the start is not delivered on top.
 # sed, not BASH_REMATCH: older brains start this script with zsh.
 if [[ "$HOOK_INPUT" =~ \"source\"[[:space:]]*:[[:space:]]*\"(compact|resume)\" ]]; then

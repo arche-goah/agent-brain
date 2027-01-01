@@ -28,7 +28,9 @@
  * macOS instance: 165 turn ends held for an open question since 12-14, 105 of them only to file an answer already given.
  * Closing it here by the operator's words was tried on the same record and dropped: a plain yes/no to a single question
  * covered 14 of 234, and some of those did not answer it.
- * Fixture: node helpers/inbox-hint.cjs --selftest
+ * A main session also gets what one of its helpers left for the operator without telling it (peer-talk-gate.cjs records it at
+ * the helper's turn end, helperItems there), before its next reply and once.
+ * Fixture: node helpers/inbox-hint.cjs --selftest; the helper lines: scripts/test-peer-talk-gate.sh
  */
 'use strict';
 const fs = require('fs');
@@ -78,6 +80,12 @@ function logs(root) {
     }
   } catch (e) { /* no further state dirs */ }  // CHECK-OK: no registry file = only the default state dir, read above; nothing is hidden
   return [...new Set(dirs.map((d) => path.join(d, 'events.log')))].filter((f) => fs.existsSync(f));
+}
+
+/** One line per point a helper of this session left for the operator; '' = none. */
+function fromHelpers(root, session) {
+  return require('./peer-talk-gate.cjs').helperItems(root, session).map((x) => `-> Claude: your helper ${x.helper} left something for the operator and did not tell you: ${JSON.stringify(x.said)}. `
+    + 'Ask the helper what is open (SendMessage), then answer it yourself or put it to the operator.').join('\n');
 }
 
 /** New event lines of one log for one session: { lines, offset } - offset is the byte size read up to. */
@@ -260,6 +268,7 @@ if (require.main === module) {
     let input = {};
     try { input = JSON.parse(raw || '{}'); } catch (e) { return; }  // CHECK-OK: a hint, not a gate - an unreadable hook input adds no context and holds nothing
     const root = process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
+    try { const h = fromHelpers(root, String(input.session_id || 'unknown')); if (h) process.stdout.write(h + '\n'); } catch (e) { /* never fails a prompt */ }  // CHECK-OK: a hint, not a gate - the record stays and the next prompt reads it again
     try { const t = hint(root, String(input.session_id || 'unknown')); if (t) process.stdout.write(t + '\n'); const q = background(input.prompt) ? BACKGROUND_TURN : openQuestions(root, String(input.session_id || 'unknown')); if (q) process.stdout.write(q + '\n'); } catch (e) { /* never fails a prompt */ }  // CHECK-OK: a hint, not a gate - the operator's prompt must never fail on the inbox; the log stays for the next prompt
   });
 }

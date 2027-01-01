@@ -1314,6 +1314,16 @@ fixtures and an OS run, one of them carrying a second copy of a dispatcher rule 
 Built: `helpers/content-review-gate.cjs`, data `pr-risk.json` (families, not versions), `docs/content-review.md`
 (the questions, the risk criteria, agent vs. session decided by the work, not asked of the operator).
 
+#### The effort is set per task, on purpose (2026-12-31)
+
+The operator, translated: "can you now set model + effort for agents? I would like to use that cleanly and on purpose,
+depending on the task, also for the reviews of PRs etc.: choose the reasoning level by severity". Measured the same day
+on that machine, from the agents' transcripts (every assistant line names its `effort`): of 1124 agents on the current
+models 1123 had run at `medium`, one at `max`; 115 of the medium ones had a brief that named a high risk and a review.
+Nobody had chosen it. The call's `effort` parameter (Claude Code 2.1.292) tells the agent to leave it alone unless the
+operator or a rule asks for it, so the rule has to ask. Built on what is there: the brief's `Model:` line, its record
+and its reader, and one block in `pr-risk.json`; a note, no new hold.
+
 #### A refused file is returned as text (2026-10-26)
 
 Measured 2026-10-18 on the Windows workstation instance: the harness refused subagents (Agent tool,

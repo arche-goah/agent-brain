@@ -31,7 +31,7 @@
     "start-findings.json": "start-findings.py: operator_patterns in the instance's language and loud_after_days; missing file = English built-ins, loud after 3 days",
     "stop-patterns.json": "stoppen-gate.cjs: stop patterns in the instance's language; missing file = English built-ins",
     "watch-gate.json": "watch-gate.cjs, done-claim.cjs, verification-gate.cjs: hand-step/done-claim/reload-ask words in the instance's language; missing file = English built-ins",
-    "gate-modes.json": "optional: which recordable PreToolUse gates this instance runs as record ({\"record\": {\"<gate>.cjs\": \"<why, whose word, until when>\"}}); missing = every gate holds as shipped"
+    "gate-modes.json": "optional: which recordable PreToolUse gates this instance runs as record ({\"record\": {\"<gate>.cjs\": \"<why, whose word, until <YYYY-MM-DD>>\"}}; gate-health asks again from that day on); missing = every gate holds as shipped"
   },
   "unclassified": []
 }

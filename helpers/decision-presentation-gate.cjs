@@ -52,6 +52,7 @@ const { queuedHumanPrompt, isTranscriptRecord } = require('./turn-kind.cjs');
 const { closeOpenEnds } = require('./close-stamp.cjs');
 const { newestExitKind } = require('./ledger-exit.cjs');
 const { pathInside } = require('./check-scope.cjs');
+const { mine } = require('./project-start.cjs');
 
 // Decision circles that need the operator (open-items.py CIRCLE_WORDS: B, E, F = human).
 const OPERATOR_CIRCLES = new Set(['B', 'E', 'F']);
@@ -70,6 +71,8 @@ function questionRx(cfg) {
 // only the ledgers inside its claims (2026-12-21, macOS instance: a light-installation session was made to put three
 // website decisions through the question tool; the operator asked "is that your topic?"). Claims that cover no registered
 // ledger - a project repo outside the brain, a few files inside it - name no topic: every ledger counts (review of #1147).
+// A session of one project (start screens) needs no claim: its project says which ledgers and questions are its own
+// (project-start.cjs mine, 2026-12-31).
 function claimedPaths(root, sessionId) {
   if (!sessionId || !/^[\w-]+$/.test(sessionId)) return [];
   const rec = readJson(path.join(root, '.claude-state', 'session-areas', `${sessionId}.json`)) || {};
@@ -79,8 +82,9 @@ function claimedPaths(root, sessionId) {
 function ledgerDecisions(root, sessionId) {
   const cfg = readJson(path.join(root, '.claude', 'rules', 'ledgers.json')) || {};
   const out = [];
-  const claims = claimedPaths(root, sessionId);
-  const ledgers = cfg.ledgers || [];
+  const own = mine(sessionId, root);
+  const claims = own.project ? [] : claimedPaths(root, sessionId);
+  const ledgers = (cfg.ledgers || []).filter(own.has);
   const claimed = ledgers.filter((rel) => claims.some((c) => pathInside(path.resolve(root, rel), c)));
   for (const rel of claimed.length ? claimed : ledgers) {
     let text;
@@ -126,9 +130,11 @@ function ledgerDecisions(root, sessionId) {
   return out;
 }
 
-function registerDecisions(root) {
+function registerDecisions(root, sessionId) {
+  const { project } = mine(sessionId, root);
   const reg = readJson(path.join(root, '.claude-state', 'open-questions.json')) || {};
   return Object.values(reg).filter((q) => q && ['deferred', 'unanswered'].includes(q.status))
+    .filter((q) => !project || mine(q.session, root).project === project)
     .map((q) => String(q.q || '').slice(0, 80));
 }
 
@@ -189,7 +195,7 @@ function judge(input) {
   if (last.autonomous && !window) return null; // in the run, or "yes, continue"
   const wasOn = window || (n > 0 && modes[n - 1].autonomous);
   if (!now.asks && !wasOn) return null;
-  const open = [...ledgerDecisions(root, input.session_id), ...registerDecisions(root)];
+  const open = [...ledgerDecisions(root, input.session_id), ...registerDecisions(root, input.session_id)];
   const { calls, cmds, since } = turnSince(input.transcript_path, now.text);
   if (window && !open.length && !calls.length) return null;
   const missing = [];
