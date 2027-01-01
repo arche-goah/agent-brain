@@ -191,13 +191,17 @@ const BUILTIN_AFTER = ['\\b(after that|after which|afterwards|then)\\b'];
 // A handoff bound to an event ("let me know when it is plugged in", "if not, tell me which") waits for that event; it
 // hands no decision back. One that asks for a yes or a choice does, condition or not ("let me know if I should merge").
 // Measured the same day: of 34 handoffs held since 2026-11-19 about 13 were bound to an event. Data keys: `handoff_event_patterns`,
-// `handoff_decision_patterns`; a language that names no event words keeps every hold.
-const BUILTIN_DECISION = ['\\b(i|we) (should|shall|may|can)\\b', '\\byou (want|would like|prefer|decide)\\b', '\\bwhich (one|option|version|way)\\b',
-  '\\byour call\\b', '\\bsay the word\\b', '\\bme to\\b'];
+// `handoff_decision_patterns`; a language that names no event words keeps every hold. Two grounds make it a decision: a word
+// of wish or consent, or the agent's own next step in the same sentence ("before I merge it") - that step waits for a yes
+// (Windows review of #1339: six such sentences had passed on a list of wishes alone).
+const BUILTIN_DECISION = ['\\b(i|we) (should|shall|may|can)\\b', "\\byou(?:'d|’d| would)? (want|like|prefer|rather|decide|choose|approve|agree|confirm|accept)\\b",
+  '\\byou(?:\\x27ve|’ve| have)? (decided|chosen|approved|agreed|confirmed)\\b', '\\bwhich (one|option|version|way)\\b', '\\byour (call|ok|okay|go|approval|decision|choice)\\b',
+  '\\bsay the word\\b', '\\bme to\\b', '\\b(ok|okay|happy|fine|go-ahead|green light|good to go|works for you|suits you)\\b', '\\b(before|and|then|so|so that) (i|we)\\b'];
 const BUILTIN_EVENT = ['\\b(once|when|after|as soon as|before|if)\\b'];
-/** A line or a command block that hands a step to someone else: it is what an ordered step waits for. */
+/** A line that hands a step to someone else: it is what an ordered step waits for. A code block alone is not one - a report
+ *  quotes its test output in the same form (Windows review of #1339). */
 function stepsElsewhere(text, cwd) {
-  return /^[ \t>*_`-]*(?:\*\*)?(?:BLOCKED|HAND STEP|WAITING)(?:\*\*)?:\s*\S/m.test(text) || /```/.test(text)
+  return /^[ \t>*_`-]*(?:\*\*)?(?:BLOCKED|HAND STEP|WAITING)(?:\*\*)?:\s*\S/m.test(text)
     || loadPatterns(cwd, 'hand_step_patterns', BUILTIN_HAND_STEP).test(stripQuoted(text));
 }
 

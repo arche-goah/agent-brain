@@ -299,12 +299,23 @@ run_gate handoff-on-event '"The counters are at zero. Let me know when it is plu
 run_gate handoff-on-event-negated '"I took the new values over. If that is wrong, let me know."' allow "$CWD" "" false
 run_gate handoff-event-permission '"The fix is ready. Let me know if I should merge it."' block "$CWD" "" false
 run_gate handoff-event-choice '"Both are built. When you have looked, tell me which one goes in."' block "$CWD" "" false
+# Windows review of #1339: a word of consent, or the agent's own next step, makes it a decision, event word or not.
+run_gate handoff-consent-ok "\"The fix is ready. Let me know if it's OK to merge.\"" block "$CWD" "" false
+run_gate handoff-consent-youd-like "\"The fix is ready. Let me know if you'd like the merge.\"" block "$CWD" "" false
+run_gate handoff-consent-works '"The fix is ready. Let me know if that works for you and I merge it."' block "$CWD" "" false
+run_gate handoff-own-next-step '"The fix is ready. Let me know before I merge it."' block "$CWD" "" false
+run_gate handoff-consent-approve '"The fix is ready. Let me know when you approve the merge."' block "$CWD" "" false
+run_gate handoff-consent-happy '"Both are built. Let me know if you are happy with the first."' block "$CWD" "" false
+run_gate handoff-event-you-did '"The counters are at zero. Let me know when you have plugged it in."' allow "$CWD" "" false
 run_gate handoff-no-event '"Both are built. Let me know."' block "$CWD" "" false
 run_gate handoff-event-question '"The counters are at zero. Shall I merge it when it is plugged in?"' block "$CWD" "" false
 # A step in an order, behind a step someone else takes and the reply names; behind nothing it is an announcement.
 run_gate after-hand-step '"HAND STEP: plug the controller in\nAfter that I will now read the counters."' allow "$CWD" "" false
 run_gate after-blocked '"BLOCKED: merge of #6 - the review of the other side\nAfter that I will continue with #7."' allow "$CWD" "" false
 run_gate after-nothing '"The lint is green. After that I will continue with the push."' block "$CWD" "" false
+# a quoted test output is no step of someone else; a hand step with its command block is
+run_gate after-quoted-output '"The test output:\n```\n12 passed\n```\nAfter that I will continue with the push."' block "$CWD" "" false
+run_gate after-hand-step-block '"HAND STEP: run this on the desk machine\n```\nsudo reboot\n```\nAfter that I will now read the counters."' allow "$CWD" "" false
 run_gate no-order-beside-blocked '"BLOCKED: merge of #6 - the review of the other side\nI will continue with #7."' block "$CWD" "" false
 # Another language brings its own words: without them every hold stays (handoff-bescheid above), with them the same reading.
 DE2="$T/cwd-de2"; mkdir -p "$DE2/.claude/rules"
