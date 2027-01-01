@@ -84,14 +84,15 @@ const brainsIn = (cur) => { const m = /^# brains: (\[.*\])\s*$/m.exec(cur || '')
 
 // ---------- the person's shells
 const lastLine = (s) => String(s || '').replace(/\uFEFF/g, '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop() || '';
-const MARK = /@@claude=([^@\n]*)@@/;
+// the answer's form does not stand in the command: a profile that prints every command answered with it (delta read of #1347)
+const MARK = /@@claude=([^@\n]*)@@/; const ASK = "printf '\\n@@%s=%s@@\\n'";
 /** What `claude` is in a NEW terminal: function, alias, other; null = could not be asked. A posix shell marks its answer: a
  *  profile may print a title without a line end, or something at the exit, and a program it starts may hold the output open. */
 function asked(cmd, args, env) {
   // detached: an interactive shell would otherwise take the terminal from this process
   const r = spawnSync(cmd, args, { env, input: '', encoding: 'utf8', timeout: 20000, windowsHide: true, detached: process.platform !== 'win32' });
   const m = MARK.exec(r.stdout || '');
-  if (!m && (r.error || r.signal || args.some((a) => a.includes('@@claude=')))) return null;
+  if (!m && (r.error || r.signal || args.some((a) => a.startsWith(ASK)))) return null;
   const w = (m ? m[1].trim() : lastLine(r.stdout)).split(/\s+/).pop().toLowerCase();
   return ['function', 'alias'].includes(w) ? w : 'other';
 }
@@ -113,7 +114,7 @@ function shells(root, platform = process.platform, env = process.env) {
   }
   const shell = env.SHELL || os.userInfo().shell || ''; const name = path.basename(shell); const login = platform === 'darwin';
   const brain = fs.realpathSync.native(root);  // as the disk spells it: the function compares with `pwd -P`
-  const add = (file, query) => out.push({ name, kind: 'posix', file, brain, now: () => asked(shell, [login ? '-lic' : '-ic', `printf '\n@@claude=%s@@\n' "$(${query})"`], env) });
+  const add = (file, query) => out.push({ name, kind: 'posix', file, brain, now: () => asked(shell, [login ? '-lic' : '-ic', `${ASK} claude "$(${query})"`], env) });
   if (name === 'zsh') add(path.join(env.ZDOTDIR || home, '.zshrc'), 'whence -w claude');
   if (name === 'bash') {
     // a login shell reads only the first of these, and .bashrc only when that file loads it
@@ -140,13 +141,14 @@ function store(file, text, enc) {
   if (!fs.existsSync(file)) { write(file, text, enc); return ' (new file)'; }
   fs.accessSync(file, fs.constants.W_OK);  // a read-only profile stays one, and collects no copies
   const at = new Date().toISOString().replace(/[:.]/g, '-'); const copy = `${file}.${at}.bak`;
-  const real = fs.realpathSync.native(file); const next = `${real}.${at}.new`;
+  const real = fs.realpathSync.native(file); const next = `${real}.${at}.new`; const made = [];
+  const take = (to) => { fs.copyFileSync(real, to, fs.constants.COPYFILE_EXCL); made.push(to); };  // its mode with it
   try {
-    fs.copyFileSync(file, copy, fs.constants.COPYFILE_EXCL);
-    fs.copyFileSync(real, next, fs.constants.COPYFILE_EXCL);  // its rights with it
-    fs.writeFileSync(next, text, enc);
-    fs.renameSync(next, real);
-  } catch (e) { for (const f of [next, copy]) fs.rmSync(f, { force: true }); throw e; }
+    take(copy);
+    if (fs.statSync(real).nlink > 1) {  // a hard link (dotfiles repo) would be cut by the rename: written in place, put back on a failure
+      try { fs.writeFileSync(real, text, enc); } catch (e) { fs.copyFileSync(copy, real); throw e; }
+    } else { take(next); fs.writeFileSync(next, text, enc); fs.renameSync(next, real); }
+  } catch (e) { for (const f of made) fs.rmSync(f, { force: true }); throw e; }
   return `, the file as it was: ${copy}`;
 }
 
@@ -165,8 +167,8 @@ function part(p, mode) {
       return say('set', `function taken out${store(p.file, others.length ? put(text(others)) : f.text.replace(new RegExp(`(?:\\r?\\n)?${BLOCK.source}\\r?\\n?`, 'g'), ''), f.enc)}`);
     }
     let did = 'function in place';
-    if (!f.blocks.length && now === null && !p.blind) return say('failed', 'a new terminal gave no answer whether it has a `claude` of its own, so nothing was written', mode === 'setup');
     if (!f.blocks.length && (f.own || ['function', 'alias'].includes(now))) return say('own', `a \`claude\` function or alias of the person's own is there${f.own ? '' : ' (it comes from another file)'}, left as it is`, mode === 'setup');
+    if (!f.blocks.length && now === null && !p.blind) return say('failed', 'a new terminal gave no answer whether it has a `claude` of its own, so nothing was written', mode === 'setup');
     const next = text([...others, p.brain]);
     if (f.blocks.length !== 1 || f.blocks[0] !== next) {
       if (mode === 'check') return say('missing', f.blocks.length ? 'our function, not as this core writes it: run setup' : 'no function yet: run setup');
@@ -225,7 +227,8 @@ const stayed = (got, now, at = '') => Object.keys(got).flatMap((k) => (plainObje
 /** `--texts` prints them, `--texts <file>` takes the translation. */
 function translate(root, file) {
   if (!file) return { code: 0, text: JSON.stringify(texts(), null, 2) };
-  const d = brainData(root); if (!d || d.off === true) return { code: 1, text: `${REL}: ${d ? 'switched off' : 'missing'}, run setup first` };
+  let d; try { d = brainData(root); } catch (e) { return { code: 2, text: `${REL}: ${e.message}` }; }  // CHECK-OK: said in one line, ends with 2, nothing is written
+  if (!d || d.off === true) return { code: 1, text: `${REL}: ${d ? 'switched off' : 'missing'}, run setup first` };
   let got; try { const raw = read(path.resolve(file)); if (!raw) return { code: 2, text: `${file}: not there` }; got = object(raw.toString('utf8')); } catch (e) { return { code: 2, text: `${file}: ${e.message}` }; }  // CHECK-OK: said in one line, ends with 2, nothing is written
   const bad = faults(got, texts());
   if (bad.length) return { code: 1, text: ['nothing written, put this right first:', ...bad.map((b) => `  ${b}`)].join('\n') };
