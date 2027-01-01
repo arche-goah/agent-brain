@@ -223,6 +223,8 @@ with tempfile.TemporaryDirectory() as tmp:
     check("findings: 3 from 1 checking agent(s), 6.0 per 100k tokens; 3 checking agent(s) ended without" in out,
           "AA-30: findings, price and the agents without the line are printed")
     check("2 inherit: the model that ran is not known" in out, "AA-29: what stays unresolved is said")
+    check(rp.fit("opus", "second read of two high-risk changes") == "ok" and rp.fit("opus", "reading and tagging files") == "over",
+          "a second read is judging, reading files is a light task")
     check(rp.fit("sonnet", "judging the diff") == "under" and rp.fit("sonnet", "review of a low-risk diff") == "ok",
           "AA-29: judging on sonnet fits only a low-risk task")
 
@@ -246,6 +248,26 @@ with tempfile.TemporaryDirectory() as tmp:
     rc, out = run("--repo", str(repo4), "--project-dir", str(pd))
     check("1 spawn(s) ran on another class than the call asked for" in out, "#1165: the difference is printed")
     gate_js = (SCRIPT.parent.parent / "helpers" / "agent-model-gate.cjs").read_text(encoding="utf-8")
+    # operator order 2026-12-31: the effort that ran is read from the transcript and set against the level asked for
+    def ran_at(i, level):
+        p = sub / f"agent-{i}.jsonl"
+        recs = [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines()]
+        p.write_text("\n".join(json.dumps({**r, "effort": level} if r["type"] == "assistant" else r) for r in recs) + "\n",
+                     encoding="utf-8")
+
+    check(f5["efforts"] == {} and f5["effort_differs"] == 0, f"effort: a transcript without the field counts nowhere (got {f5})")
+    ran_at(6, "medium")
+    ran_at(7, "xhigh")
+    rows6 = [{**rows5[0], "effort": "xhigh"}, {**rows5[1], "effort": "xhigh"}, {**rows5[2], "effort": "high"}]
+    (repo4 / ".claude-state" / "agent-spawns.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in rows6) + "\n", encoding="utf-8")
+    rc, out = run("--repo", str(repo4), "--project-dir", str(pd))
+    check("effort that ran: medium 1, xhigh 1; 1 at another level than the call asked for" in out,
+          f"effort: the levels that ran and the one that differs are printed (got {out})")
+    (repo4 / ".claude-state" / "agent-spawns.jsonl").write_text(
+        json.dumps({**rows5[0], "effort": "inherit"}) + "\n" + json.dumps(rows5[1]) + "\n", encoding="utf-8")
+    rc, out = run("--repo", str(repo4), "--project-dir", str(pd))
+    check("effort that ran: medium 1, xhigh 1\n" in out, "effort: inherit and an older row ask for no level, so none differs (control)")
     words = re.search(r"const CHECKING = /(.+)/i;", gate_js)
     check(bool(words) and words.group(1) == rp.CHECKING.pattern, "#1165: gate and reader hold the same CHECKING words")
 

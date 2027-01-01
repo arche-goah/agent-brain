@@ -22,7 +22,7 @@
  *            comment says OK for the OS at the head (merge-request-gate's textOk, the reader the merge uses).
  * The OWN keys, not this machine's key alone: two machines of one operator share the duty, and a review by either pays it.
  *
- * On an owed review it launches ONE headless run (`claude -p`, model = pr-risk.json `minimum.<risk>.review`, risk read by
+ * On an owed review it launches ONE headless run (`claude -p`, model and effort = pr-risk.json `minimum` and `effort`, `<risk>.review`, risk read by
  * content-review-gate's prRisk) in the brain root, which runs the collab-watch review for that PR and posts one comment.
  * Before the launch it posts a CLAIM comment on the PR (`<!-- review-duty-claim: <sha7> -->`, own key): a claim at the head
  * younger than claim_ttl_minutes means "in progress" for every own machine, and when two machines claimed at once, the
@@ -291,13 +291,15 @@ function main() {
   }
 
   const risk = prRisk(d.pr);
-  const model = String(((readJson(path.join(__dirname, '..', 'pr-risk.json'), {}).minimum || {})[RISKS[risk]] || {}).review || 'opus');
+  const table = readJson(path.join(__dirname, '..', 'pr-risk.json'), {});
+  const level = (k) => ((table[k] || {})[RISKS[risk]] || {}).review;
+  const model = String(level('minimum') || 'opus'), effort = String(level('effort') || 'high');
   const log = path.join(STATE, 'review-duty', `${d.repo.replace(/[^\w.-]+/g, '-')}-${d.pr.number}-${head.slice(0, 7)}.log`);
   const order = prompt(d.repo, d.pr, d.duty, me);
   if (!order) { console.log(`review-duty: ${id(d)} has a repo, number or head that is not plain - no run`); return 3; }
-  const argv = ['-p', order, '--model', model, ...boundary(d.repo, d.pr.number), ...narrow.args];
-  fs.appendFileSync(recPath, JSON.stringify({ t: NOW.toISOString(), repo: d.repo, nr: d.pr.number, head, kind: d.duty.kind, risk: RISKS[risk], model, log }) + '\n');
-  console.log(`LAUNCH ${id(d)} ${d.duty.kind} model=${model} (risk ${RISKS[risk]}) - log ${log}`);
+  const argv = ['-p', order, '--model', model, '--effort', effort, ...boundary(d.repo, d.pr.number), ...narrow.args];
+  fs.appendFileSync(recPath, JSON.stringify({ t: NOW.toISOString(), repo: d.repo, nr: d.pr.number, head, kind: d.duty.kind, risk: RISKS[risk], model, effort, log }) + '\n');
+  console.log(`LAUNCH ${id(d)} ${d.duty.kind} model=${model} effort=${effort} (risk ${RISKS[risk]}) - log ${log}`);
   const fake = process.env.REVIEW_DUTY_CLAUDE;
   const r = spawnSync(fake ? process.execPath : 'claude', fake ? [fake, ...argv] : argv,
     { cwd: RUN_DIR, encoding: 'utf8', timeout: (Number(rd.run_timeout_minutes) || 60) * 60000, maxBuffer: 64 * 1024 * 1024 });

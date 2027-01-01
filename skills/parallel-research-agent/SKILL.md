@@ -38,7 +38,7 @@ Spawns 3-5 parallel sub-agents for research tasks. Inspired by the `/ultraplan` 
 
 Evaluate before every spawn, never inherit blindly:
 - **Sub-agents (pure research: search/read/collect)** → small model
-  (`model: "haiku"` in the Agent call)
+  (`model: "haiku"`, `effort: "low"` in the Agent call; `medium` when sources have to be weighed)
 - **Master synthesis and everything that judges** → session model (no override)
 - If a sub-agent needs real judgment (rating sources, resolving
   contradictions), it stays on the session model — justification in the spawn text
@@ -61,10 +61,10 @@ Example: "product launch setup"
 - Agent 3 (researcher): Marketing
 - Agent 4 (researcher): Pricing
 - Agent 5 (researcher): Community
-Each call: model="haiku", and the prompt's first line
-  Model: haiku — searching and collecting sources, no judgment
+Each call: model="haiku", effort="low", and the prompt's first line
+  Model: haiku, effort low — searching and collecting sources, no judgment
 (a sub-agent that rates sources or resolves contradictions instead:
-  Model: inherit — <what it judges>)
+  model unset, effort="high", Model: inherit, effort high — <what it judges>)
 ```
 
 ### Step 3: Aggregation
