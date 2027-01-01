@@ -273,14 +273,15 @@ async function dialog(c, root, data, ask, say) {
 // ---------- the start
 /** argv -> {args for claude, env, rec?}; asks only when ask is given. */
 async function plan(argv, root, data, ask, say) {
-  argv = argv[0] === '-' ? ['', ...argv.slice(1)] : [...argv];
+  const typed = argv[0] === '-' ? argv.slice(1) : null;  // the words behind `claude`, from the profile's function
+  argv = typed ? ['', ...typed] : [...argv];
   let c = {};
   const first = argv[0] ? kindWord(argv[0], data) : null;
   if (first) c.kind = first;
   if (first || argv[0] === '') argv.shift();
   const at = argv.findIndex((a) => a.startsWith('-'));
   const words = (at < 0 ? argv : argv.slice(0, at)).join(' '); const rest = at < 0 ? [] : argv.slice(at);
-  if (!data) return { args: rest, env: {} };
+  if (!data) return { args: typed || rest, env: {} };
   const withSettings = (kind, topic, areas, id) => {
     const split = areasOf(kind, topic, areas, root, data);
     if (!split) return { split, args: [] };

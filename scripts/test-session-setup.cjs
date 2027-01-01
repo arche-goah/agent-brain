@@ -85,6 +85,24 @@ for (const [shell, rc] of [[zsh, '.zshrc'], [bash, process.platform === 'darwin'
   fresh(); write(path.join(H, rc), '# alias claude=x\nalias claude-old=y\nfunction claude_x { :; }\n'); ok('a comment or a longer name is none', run().code === 0);
   fresh(); write(path.join(H, rc), S.block('posix', [B]).replace(/\n# <<<.*/, '\n')); r = run(); ok('our block without its last line is left alone', r.code === 1 && r.text.includes('lost its last line') && !baks().length, r);
 
+  console.log(`- ${name}: deep read of #1347`);
+  const sourced = '. "$HOME/more.sh"\n'; const exits = name === 'zsh' ? 'zshexit() { printf bye; }\n' : 'trap "printf bye" EXIT\n';
+  for (const [what, line, own] of [['a title without a line end', 'printf "\\033]0;%s\\007" me\n', true], ['output at the exit', exits, true], ['a title, no function of their own', 'printf "\\033]0;%s\\007" me\n', false]]) {
+    fresh(); const f = path.join(H, rc); write(f, sourced + line); write(path.join(H, 'more.sh'), own ? 'claude() { echo OWN; }\n' : 'x=1\n'); r = run();
+    ok(`${what}: ${own ? 'the sourced function stays' : 'the new function is seen'}`, own ? r.code === 1 && readT(f) === sourced + line && r.text.includes("person's own") : r.code === 0 && r.text.includes('a new terminal has it'), r);
+  }
+  fresh(); { const f = path.join(H, rc); write(f, 'exec false\n'); r = run(); ok('a shell that gives no answer: nothing written, block printed', r.code === 1 && readT(f) === 'exec false\n' && r.text.includes('gave no answer') && r.text.includes('function claude {') && !fs.existsSync(record()), r); }
+  { const whole = S.block('posix', [B]); const cut = whole.replace(/\n# <<<.*/, '\n'); const between = 'export KEEP=1\nalias ll=x\n'; const both = cut + between + whole + '\n';
+    for (const mode of [[], ['--off']]) { fresh(); const f = path.join(H, rc); write(f, both); r = run(...mode); ok(`a block without its end before a whole one${mode}: the lines between stay`, readT(f) === both && r.text.includes('lost its last line'), r); }
+    fresh(); const f = path.join(H, rc); const mineB = S.block('posix', [B]); const o = path.join(H, 'other'); write(f, `${S.block('posix', [o])}\n${between}${mineB}\n`);
+    ok('two whole blocks: check says so', run('--check').code === 1); r = run(); const one = readT(f);
+    ok('  ... setup leaves one, with both brains', r.code === 0 && one.split('>>> brain').length === 2 && one.includes(between) && one.includes(S.block('posix', [B, o])), one);
+    write(f, `${mineB}\n${between}${mineB}\n`); run('--off'); ok('  ... off takes out both', readT(f).trim() === between.trim(), readT(f)); }
+  if (!ROOTLIKE) { fresh(); const f = path.join(H, rc); write(f, 'x=1\n'); fs.chmodSync(f, 0o444); r = run(); run(); ok('a read-only profile: not written, no copies', r.code === 1 && readT(f) === 'x=1\n' && !baks().length && r.text.includes('nothing written'), r); }
+  { fresh(); const f = path.join(H, 'dot', 'rc'); write(f, 'x=1\n'); fs.symlinkSync(f, path.join(H, rc)); r = run(); ok('a linked profile stays a link, no half file left', r.code === 0 && fs.lstatSync(path.join(H, rc)).isSymbolicLink() && readT(f).includes('function claude {') && fs.readdirSync(path.dirname(f)).length === 1, r); }
+  { fresh(); const was = fs.renameSync; fs.renameSync = () => { throw new Error('ENOSPC'); }; const f = path.join(H, rc); write(f, 'x=1\n'); r = run(); fs.renameSync = was; ok('a write that fails leaves the profile whole and nothing beside it', readT(f) === 'x=1\n' && fs.readdirSync(H).filter((x) => x.startsWith(rc)).length === 1 && r.text.includes('nothing written'), r); }
+  { const lines = S.block('posix', [B, path.join(B, 'in')]).split('\n'); const at = (x) => lines.findIndex((l) => l.includes(x)); ok('a brain inside another one stands first', at("/in/'*)") > 0 && at("/in/'*)") < at("s/'*)"), lines); }
+
   console.log(`- ${name}: the profile cannot be written`);
   fresh(); fs.mkdirSync(path.join(H, rc)); r = run();
   ok('named, the block printed, no throw, not recorded as done', r.code === 1 && r.text.includes('nothing written') && r.text.includes('function claude {') && !fs.existsSync(record()), r);
@@ -139,6 +157,8 @@ for (const e of ['sdk-cli', 'sdk-ts', 'claude-code-github-action']) { process.en
 write(kinds(), {}); ok('  ... no chat question either', prompt() === ''); process.env.CLAUDE_CODE_ENTRYPOINT = 'cli';
 t = prompt(); ok('with data but no function: no question about names, the chat question beside it', offered(t) && t.includes('has its data already') && !t.includes('--label') && t.includes('"Session kind"'), t); fs.rmSync(kinds());
 process.env.CI = 'true'; ok('nothing in CI', prompt() === ''); delete process.env.CI;
+process.env.CLAUDE_CODE_REMOTE = 'true'; ok('nothing in a cloud session', prompt() === ''); delete process.env.CLAUDE_CODE_REMOTE;
+write(kinds(), {}); ok('no chat question for a helper', prompt('You are a helper, only orders from the main session') === ''); ok('  ... and it says not in an autonomous run', prompt().includes('autonomous run: then go on without asking')); fs.rmSync(kinds());
 ok('nothing for a helper', prompt('You are a helper, only orders from the main session') === '');
 write(path.join(B, '.claude-state', 'session-kind', 'h.json'), { helps: 'x' }); ok('nothing for a helper of the launcher', prompt('x', 'h') === '');
 write(path.join(B, '.claude-state', 'session-kind', 'l.json'), { launched: '2026-01-01T00:00:00Z', kind: 'technical' }); ok('nothing where a start through the launcher worked', prompt() === ''); fs.rmSync(path.join(B, '.claude-state'), { recursive: true });
@@ -163,6 +183,9 @@ console.log('- the command and the launcher');
     ok('texts: taken over, the hand-set one stays', q.status === 0 && d.screens.loads === 'L\u00e4dt: {on}' && d.screens.kind === 'von Hand' && d.kinds.creative.label === 'Kreativ' && d.kinds.creative.general.label === 'Allgemein', d.screens);
     ok('texts: the first message is translated too', en.opening_prompt === 'Session start' && d.opening_prompt === 'Hallo, was steht an?', d.opening_prompt);
     ok('texts: the English words still count', d.words.back.includes('b') && d.words.back.includes('zur\u00fcck'), d.words.back);
+    ok('texts: what was set by hand is named', q.stdout.includes('left as they are') && q.stdout.includes('screens.kind') && !q.stdout.includes('screens.loads'), q.stdout);
+    for (const [name, v] of [['a trailing comma', '{"a": 1,}'], ['an empty file', ''], ['a list', '[]']]) { write(f, v); q = cli('setup', '--texts', f); ok(`texts: ${name} is one line, no stack trace`, q.status === 2 && q.stdout.includes('no readable JSON') && q.stderr === '', q); }
+    { const keep = readT(kinds()); write(kinds(), { opening_prompt: '--dangerously-skip-permissions' }); ok('a first message is never an option of claude', K.load(B).opening_prompt === 'dangerously-skip-permissions'); write(kinds(), keep); }
     const was = readT(kinds());
     for (const [name, v] of [['a lost mark', { screens: { loads: 'L\u00e4dt' } }], ['an unknown key', { ask: false }], ['a kind that is none', { kinds: { other: {} } }], ['a number', { screens: { kind: 3 } }], ['a word that is no list', { words: { back: 'z' } }]]) {
       q = put(v); ok(`texts: refused, nothing written: ${name}`, q.status === 1 && readT(kinds()) === was, q);
@@ -174,6 +197,7 @@ console.log('- the command and the launcher');
     r = cli('setup', '--check'); ok('check through the command', r.status === 1 && r.stdout.includes('missing'), r);
     write(path.join(H, 'bin', 'claude'), '#!/bin/sh\necho "ARGS $* IN $PWD"\n'); fs.chmodSync(path.join(H, 'bin', 'claude'), 0o755); env.PATH = `${path.join(H, 'bin')}:${env.PATH}`;
     write(kinds(), { off: true }); r = cli('start', '-', '-r', 'x'); ok('switched off, an old function still there: plain claude, no complaint', r.stdout.startsWith('ARGS -r x') && r.stderr === '', r);
+    r = cli('start', '-', '5', 'ideas'); ok('  ... the words behind claude go on to it', r.stdout.startsWith('ARGS 5 ideas'), r);
     write(kinds(), {}); write(path.join(B, 'core', '.git'), 'gitdir: x');
     write(path.join(B, '.claude-state', 'session-kind', 'abc.json'), { launched: '2026-01-01T00:00:00Z', kind: 'technical', name: 'technical-general' });
     const at = (cwd) => spawnSync('node', [path.join(CORE, 'helpers', 'session-start.cjs'), 'start', '-', '--resume', 'abc'], { encoding: 'utf8', input: '', env, cwd }).stdout.trim();

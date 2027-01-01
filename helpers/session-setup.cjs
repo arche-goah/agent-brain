@@ -18,7 +18,7 @@
  *
  * How it reaches people: offer(), called by the prompt hook of session-kind.cjs at a session's first prompt, until this
  * machine is set up (`.claude-state/session-start-setup.json`), a session was started through the launcher here, or the
- * brain is switched off. Never in a one-shot run, in CI or in a helper session. Texts: `setup_*` in
+ * brain is switched off. Never in a one-shot run, in CI, in a cloud session or in a helper session. Texts: `setup_*` in
  * templates/rules-instance/session-kinds.json. Fixture: scripts/test-session-setup.cjs.
  */
 'use strict';
@@ -28,7 +28,8 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const BEGIN = '# >>> brain session-start >>>'; const END = '# <<< brain session-start <<<';
-const BLOCK = new RegExp(`${BEGIN}[\\s\\S]*?${END}`);
+// never over a second begin: between a block that lost its end and a whole one stand the person's own lines
+const BLOCK = new RegExp(`${BEGIN}(?:(?!${BEGIN})[\\s\\S])*?${END}`, 'g');
 const REL = '.claude/rules/session-kinds.json';
 const TEMPLATE = path.join(__dirname, '..', 'templates', 'rules-instance', 'session-kinds.json');
 const kindsFile = (root) => path.join(root, REL);
@@ -49,6 +50,7 @@ const ascii = (v) => JSON.stringify(v).replace(/[^\x20-\x7e]/g, (c) => '\\u' + c
 
 /** The block for these brains. docs/session-start.md shows it word for word (the fixture compares). */
 function block(kind, brains) {
+  brains = [...brains].sort((a, b) => b.length - a.length || (a < b ? -1 : 1));  // the first match wins: a brain inside another one's folder stands before it
   const head = [BEGIN, '# Written by core/helpers/session-start.cjs setup, which also replaces it; setup --off takes it out.', `# brains: ${ascii(brains)}`, 'function claude {'];
   if (kind === 'powershell') {
     return [...head,
@@ -82,12 +84,15 @@ const brainsIn = (cur) => { const m = /^# brains: (\[.*\])\s*$/m.exec(cur || '')
 
 // ---------- the person's shells
 const lastLine = (s) => String(s || '').replace(/\uFEFF/g, '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop() || '';
-/** What `claude` is in a NEW terminal: function, alias, other; null = could not be asked. */
+const MARK = /@@claude=([^@\n]*)@@/;
+/** What `claude` is in a NEW terminal: function, alias, other; null = could not be asked. A posix shell marks its answer: a
+ *  profile may print a title without a line end, or something at the exit, and a program it starts may hold the output open. */
 function asked(cmd, args, env) {
   // detached: an interactive shell would otherwise take the terminal from this process
   const r = spawnSync(cmd, args, { env, input: '', encoding: 'utf8', timeout: 20000, windowsHide: true, detached: process.platform !== 'win32' });
-  if (r.error || r.signal) return null;
-  const w = lastLine(r.stdout).split(/\s+/).pop().toLowerCase();
+  const m = MARK.exec(r.stdout || '');
+  if (!m && (r.error || r.signal || args.some((a) => a.includes('@@claude=')))) return null;
+  const w = (m ? m[1].trim() : lastLine(r.stdout)).split(/\s+/).pop().toLowerCase();
   return ['function', 'alias'].includes(w) ? w : 'other';
 }
 /** [{name, kind, file, brain, now()}]: the profile each shell of this person really reads. */
@@ -103,12 +108,12 @@ function shells(root, platform = process.platform, env = process.env) {
     }
     // Git Bash only where the person uses it; it is not asked: `bash` on PATH can be another system's
     const rc = path.join(home, '.bashrc');
-    if (fs.existsSync(rc)) out.push({ name: 'bash', kind: 'posix', file: rc, brain: root.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (m, d) => '/' + d.toLowerCase()), now: () => null });
+    if (fs.existsSync(rc)) out.push({ name: 'bash', kind: 'posix', file: rc, brain: root.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (m, d) => '/' + d.toLowerCase()), blind: true, now: () => null });
     return out;
   }
   const shell = env.SHELL || os.userInfo().shell || ''; const name = path.basename(shell); const login = platform === 'darwin';
-  const brain = fs.realpathSync(root);  // the function compares with `pwd -P`
-  const add = (file, query) => out.push({ name, kind: 'posix', file, brain, now: () => asked(shell, [login ? '-lic' : '-ic', query], env) });
+  const brain = fs.realpathSync.native(root);  // as the disk spells it: the function compares with `pwd -P`
+  const add = (file, query) => out.push({ name, kind: 'posix', file, brain, now: () => asked(shell, [login ? '-lic' : '-ic', `printf '\n@@claude=%s@@\n' "$(${query})"`], env) });
   if (name === 'zsh') add(path.join(env.ZDOTDIR || home, '.zshrc'), 'whence -w claude');
   if (name === 'bash') {
     // a login shell reads only the first of these, and .bashrc only when that file loads it
@@ -124,17 +129,24 @@ function profile(p) {
   const buf = read(p.file) || Buffer.alloc(0);
   if (buf[0] === 0xfe && buf[1] === 0xff) throw new Error('its encoding (UTF-16 BE) is not supported');
   const enc = buf[0] === 0xff && buf[1] === 0xfe ? 'utf16le' : 'latin1';
-  const text = buf.toString(enc); const cur = (BLOCK.exec(text) || [null])[0];
+  const text = buf.toString(enc); const blocks = text.match(BLOCK) || [];
   const code = text.replace(BLOCK, '').split(/\r?\n/).filter((l) => !/^\s*#/.test(l)).join('\n');
   const own = [/\balias\s[^\n]*\bclaude=/, /\b(?:set|new)-alias\b[^\n]*\bclaude\b/i, /\bfunction\s+(?:global:)?claude(?![\w-])/i, /(?:^|[\s;&])claude\s*\(\s*\)/].some((rx) => rx.test(code));
-  return { text, enc, cur, broken: !cur && text.includes(BEGIN), own };
+  return { text, enc, blocks, broken: text.replace(BLOCK, '').includes(BEGIN), own };
 }
-/** The dated copy first; when that fails nothing is written. A link (dotfiles repo) stays a link. */
+/** The dated copy first; when that fails nothing is written. The new text is complete on the disk before it takes the
+ *  profile's place (a full disk left an empty profile, deep read of #1347). A link (dotfiles repo) stays a link. */
 function store(file, text, enc) {
   if (!fs.existsSync(file)) { write(file, text, enc); return ' (new file)'; }
-  const copy = `${file}.${new Date().toISOString().replace(/[:.]/g, '-')}.bak`;
-  fs.copyFileSync(file, copy, fs.constants.COPYFILE_EXCL);
-  fs.writeFileSync(file, text, enc);
+  fs.accessSync(file, fs.constants.W_OK);  // a read-only profile stays one, and collects no copies
+  const at = new Date().toISOString().replace(/[:.]/g, '-'); const copy = `${file}.${at}.bak`;
+  const real = fs.realpathSync.native(file); const next = `${real}.${at}.new`;
+  try {
+    fs.copyFileSync(file, copy, fs.constants.COPYFILE_EXCL);
+    fs.copyFileSync(real, next, fs.constants.COPYFILE_EXCL);  // its rights with it
+    fs.writeFileSync(next, text, enc);
+    fs.renameSync(next, real);
+  } catch (e) { for (const f of [next, copy]) fs.rmSync(f, { force: true }); throw e; }
   return `, the file as it was: ${copy}`;
 }
 
@@ -143,19 +155,22 @@ function part(p, mode) {
   const say = (state, line, print) => ({ state, line: `${p.name}: ${p.file} - ${line}`, print });
   const text = (brains) => Buffer.from(block(p.kind, brains), 'utf8').toString('latin1');
   try {
-    const f = profile(p); const eol = p.kind === 'powershell' ? '\r\n' : '\n';
-    const others = brainsIn(f.cur).filter((b) => b !== p.brain);
+    let now = mode === 'off' ? null : p.now();
+    const f = profile(p); const eol = p.kind === 'powershell' ? '\r\n' : '\n';  // read behind the question: a profile can take seconds to load
+    const named = [...new Set(f.blocks.flatMap(brainsIn))]; const others = named.filter((b) => b !== p.brain);
+    let n = 0; const put = (next) => f.text.replace(BLOCK, () => (n++ ? '' : next));  // one block, wherever more stand
     if (f.broken) return say('own', 'our block has lost its last line, left as it is: take it out by hand', mode === 'setup');
     if (mode === 'off') {
-      if (!brainsIn(f.cur).includes(p.brain)) return say('set', 'no function of ours for this brain, nothing changed');
-      return say('set', `function taken out${store(p.file, others.length ? f.text.replace(BLOCK, () => text(others)) : f.text.replace(new RegExp(`(?:\\r?\\n)?${BLOCK.source}\\r?\\n?`), ''), f.enc)}`);
+      if (!named.includes(p.brain)) return say('set', 'no function of ours for this brain, nothing changed');
+      return say('set', `function taken out${store(p.file, others.length ? put(text(others)) : f.text.replace(new RegExp(`(?:\\r?\\n)?${BLOCK.source}\\r?\\n?`, 'g'), ''), f.enc)}`);
     }
-    let now = p.now(); let did = 'function in place';
-    if (!f.cur && (f.own || ['function', 'alias'].includes(now))) return say('own', `a \`claude\` function or alias of the person's own is there${f.own ? '' : ' (it comes from another file)'}, left as it is`, mode === 'setup');
-    const next = text([...others, p.brain].sort());
-    if (f.cur !== next) {
-      if (mode === 'check') return say('missing', f.cur ? 'our function, not as this core writes it: run setup' : 'no function yet: run setup');
-      did = `function ${f.cur ? 'replaced' : 'written'}${store(p.file, f.cur ? f.text.replace(BLOCK, () => next) : `${f.text}${f.text && !f.text.endsWith('\n') ? eol : ''}${f.text ? eol : ''}${next}${eol}`, f.enc)}`;
+    let did = 'function in place';
+    if (!f.blocks.length && now === null && !p.blind) return say('failed', 'a new terminal gave no answer whether it has a `claude` of its own, so nothing was written', mode === 'setup');
+    if (!f.blocks.length && (f.own || ['function', 'alias'].includes(now))) return say('own', `a \`claude\` function or alias of the person's own is there${f.own ? '' : ' (it comes from another file)'}, left as it is`, mode === 'setup');
+    const next = text([...others, p.brain]);
+    if (f.blocks.length !== 1 || f.blocks[0] !== next) {
+      if (mode === 'check') return say('missing', f.blocks.length ? 'our function, not as this core writes it: run setup' : 'no function yet: run setup');
+      did = `function ${f.blocks.length ? 'replaced' : 'written'}${store(p.file, f.blocks.length ? put(next) : `${f.text}${f.text && !f.text.endsWith('\n') ? eol : ''}${f.text ? eol : ''}${next}${eol}`, f.enc)}`;
       now = p.now();
     }
     if (now === null) return say('set', `${did}; not tried out in a new terminal`);
@@ -205,15 +220,18 @@ function faults(got, want, at = '') {
 const plainObject = (v) => v && typeof v === 'object' && !Array.isArray(v);
 /** `add` laid under what the brain's file says already: a text somebody set by hand stays. */
 const under = (own, add) => { const out = { ...own }; for (const [k, v] of Object.entries(add)) out[k] = !Object.hasOwn(out, k) ? v : plainObject(out[k]) && plainObject(v) ? under(out[k], v) : out[k]; return out; };
+/** The texts of `got` that are not in `now`, by name. */
+const stayed = (got, now, at = '') => Object.keys(got).flatMap((k) => (plainObject(got[k]) ? stayed(got[k], now[k] || {}, `${at}${k}.`) : JSON.stringify(got[k]) === JSON.stringify(now[k]) ? [] : [at + k]));
 /** `--texts` prints them, `--texts <file>` takes the translation. */
 function translate(root, file) {
   if (!file) return { code: 0, text: JSON.stringify(texts(), null, 2) };
   const d = brainData(root); if (!d || d.off === true) return { code: 1, text: `${REL}: ${d ? 'switched off' : 'missing'}, run setup first` };
-  const raw = read(path.resolve(file)); if (!raw) return { code: 2, text: `${file}: not there` };
-  const got = object(raw.toString('utf8')); const bad = faults(got, texts());
+  let got; try { const raw = read(path.resolve(file)); if (!raw) return { code: 2, text: `${file}: not there` }; got = object(raw.toString('utf8')); } catch (e) { return { code: 2, text: `${file}: ${e.message}` }; }  // CHECK-OK: said in one line, ends with 2, nothing is written
+  const bad = faults(got, texts());
   if (bad.length) return { code: 1, text: ['nothing written, put this right first:', ...bad.map((b) => `  ${b}`)].join('\n') };
-  write(kindsFile(root), JSON.stringify(under(d, got), null, 2) + '\n');
-  return { code: 0, text: `${REL}: texts taken over, commit it with the brain. What is not translated stays English` };
+  const next = under(d, got); const stay = stayed(got, next);
+  write(kindsFile(root), JSON.stringify(next, null, 2) + '\n');
+  return { code: 0, text: `${REL}: texts taken over, commit it with the brain. What is not translated stays English${stay.length ? `\nset there before and left as they are (change them in the file): ${stay.join(', ')}` : ''}` };
 }
 
 /** -> {code, text} */
@@ -252,12 +270,14 @@ function setup(root, argv, platform, env) {
 }
 
 // ---------- the way to the person
+/** A machine that is thrown away after the run: CI, a cloud session. */
+const passing = () => process.env.CI || process.env.CLAUDE_CODE_REMOTE === 'true';
 /** A run nobody sits in front of: `claude -p`, an SDK program, the GitHub action. */
 const oneShot = () => /^(sdk-|claude-code-github-action)/.test(process.env.CLAUDE_CODE_ENTRYPOINT || '');
 
 /** The text for a session's first prompt, '' = nothing to say. */
 function offer(input, root) {
-  if (oneShot() || process.env.CI || !fs.existsSync(launcherOf(root))) return '';
+  if (oneShot() || passing() || !fs.existsSync(launcherOf(root))) return '';
   const own = brainData(root);  // a file only its owner can mend throws: the hook then says nothing
   if (own && own.off === true) return '';
   const K = require('./session-kind.cjs'); const rec = K.readJson(recordFile(root));

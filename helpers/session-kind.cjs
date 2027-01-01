@@ -111,7 +111,7 @@ function load(root = ROOT()) {
     topic_header: pick('topic_header', 'Topic'),
     shared_context: joined(core.shared_context, inst.shared_context),
     kinds,
-    opening_prompt: String(pick('opening_prompt', '')).trim(),
+    opening_prompt: String(pick('opening_prompt', '')).replace(/^[\s-]+/, '').trim(),  // a first message, never an option of claude
     default_kind: kinds[pick('default_kind')] ? pick('default_kind') : Object.keys(kinds)[0],
     areas: entries(pick('areas', {}), ['plugins', 'servers', 'skills', 'words']), projects: withLoads(entries(pick('projects', {}), ['words', 'repos'])), resume_command: pick('resume_command', ''),
     helper_label: String(pick('helper_label', 'helper')), helper_context: pick('helper_context', ''), helper_opening: pick('helper_opening', ''), main_context: pick('main_context', ''),
@@ -274,9 +274,10 @@ function ofKind(input, root) {
   const parts = [];
   // ask: only at the session's first operator prompt, only what is unknown, only once
   // (nobody could answer in a one-shot run)
-  if (data.ask && !own && !require('./session-setup.cjs').oneShot() && !(st.kind && st.topic) && !asked(recs, data.kind_header) && !asked(recs, data.topic_header) && firstPrompt(tp)) {
+  if (data.ask && !own && !require('./session-setup.cjs').oneShot() && !(st.kind && st.topic) && !asked(recs, data.kind_header) && !asked(recs, data.topic_header) && firstPrompt(tp)
+      && !require('./session-scope.cjs').scopeOf(root, tp || 'none', [{ s: String(input.prompt || '') }])) {
     const q = question(st, data);
-    if (q) parts.push(`${q} After the answer${st.kind ? '' : 's'}, run \`node "${__filename}" context --transcript "${tp}"\` and follow what it prints.`);
+    if (q) parts.push(`${q} Not when this prompt orders an autonomous run: then go on without asking. After the answer${st.kind ? '' : 's'}, run \`node "${__filename}" context --transcript "${tp}"\` and follow what it prints.`);
   }
   const g = giveOnce(tp, input.session_id, st, data, root);
   if (g) parts.push(g);
