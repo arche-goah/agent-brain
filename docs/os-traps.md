@@ -99,7 +99,7 @@ known:     scripts/autonomy-diagnose.py=24
 known:     scripts/backprop-report.py=5
 known:     scripts/brain-friction.py=1
 known:     scripts/brain-selftest.sh=3
-known:     scripts/brain-update.sh=7
+known:     scripts/brain-update.sh=5
 note-2026-12-12: scripts/carrier-audit-test.py +3 - read: fixture files written into a temp brain and a path handed to the script
            as an argument; none is compared or written as text
 known:     scripts/carrier-audit-test.py=25

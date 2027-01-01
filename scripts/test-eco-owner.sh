@@ -159,7 +159,7 @@ asks() { # $1 = project repos -> "ask <repo>" when the update check would call G
   # A plugin of marketplace m1 is enabled: the update check reads each plugin's pin from ITS marketplace
   # (2026-11-02, #283) and asks no marketplace that has no enabled plugin. $2 = "none" leaves it out.
   [ "${2:-}" = none ] || "$PY" -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["enabledPlugins"]={"brain-core-next@m1": True}; json.dump(d, open(p, "w"))' "$T/p/.claude/settings.json"
-  (cd "$T/p" && CLAUDE_CONFIG_DIR="$T/cfg" "$PY" -c "$REC$UPDS")
+  (cd "$T/p" && CLAUDE_CONFIG_DIR="$T/cfg" BOOT_SCRIPTS="$(native "$HERE")" "$PY" -c "$REC$UPDS") || echo crashed   # "no call" is no crash
 }
 echo "7. update check: asks GitHub only about a real marketplace"
 is "real owner: one call (control)"                  "$(asks some-team/claude-marketplace)" "ask some-team/claude-marketplace"
