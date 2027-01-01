@@ -131,7 +131,7 @@ if (!WIN) {
 
   console.log('- PowerShell, answered by a stub');
   fresh(); const doc = path.join(H, 'One Drive', 'WindowsPowerShell', 'profile.ps1'); const state = path.join(H, 'kind');
-  write(path.join(H, 'bin', 'powershell.exe'), `#!/bin/sh\n[ -n "$PSModulePath" ] && exit 1\ncase "$*" in *PROFILE*) printf '\\357\\273\\277${doc}\\r\\n';; *) if LC_ALL=C tr -d '\\000' < '${doc}' 2>/dev/null | grep -q 'function claude'; then echo "\${PS_LOADS:-Function}"; else echo Application; fi;; esac\n`); fs.chmodSync(path.join(H, 'bin', 'powershell.exe'), 0o755);
+  write(path.join(H, 'bin', 'powershell.exe'), `#!/bin/sh\n[ -n "$PSModulePath" ] && exit 1\ncase "$*" in *PROFILE*) printf '\\357\\273\\277${doc}\\r\\n';; *) if LC_ALL=C tr -d '\\000' < '${doc}' 2>/dev/null | grep -q 'function claude'; then a="\${PS_LOADS:-Function}"; else a="\${PS_OWN:-Application}"; fi; printf '%s' "$PS_BEFORE"; [ -n "$PS_DEAD" ] && exit 3; case "$*" in *'@@{0}={1}@@'*) echo "@@claude=$a@@";; *) echo "$a";; esac; printf '%s' "$PS_AFTER";; esac\n`); fs.chmodSync(path.join(H, 'bin', 'powershell.exe'), 0o755);
   const env = { ...process.env, PATH: `${path.join(H, 'bin')}:/usr/bin:/bin`, PSModulePath: 'x' }; const win = (...a) => S.setup(B, a, 'win32', env);
   r = win(); let t = fs.readFileSync(doc, 'latin1');
   ok('the profile it names is written, folder with a blank included', r.code === 0 && t === S.block('powershell', [B]) + '\r\n', r);
@@ -141,6 +141,14 @@ if (!WIN) {
   write(doc, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('$x = "\u00fc"\r\n', 'utf16le')])); r = win(); t = fs.readFileSync(doc);
   ok('a UTF-16 profile stays one', r.code === 0 && t[0] === 0xff && t.toString('utf16le').startsWith('\ufeff$x = "\u00fc"\r\n') && t.toString('utf16le').includes('function claude {'), r);
   for (const own of ['Set-Alias claude C:\\x\\claude.exe', 'function global:claude { }']) { write(doc, own + '\r\n'); r = win(); ok(`left alone: ${own}`, r.code === 1 && readT(doc) === own + '\r\n', r); }
+  // a profile that prints without a line end or at the exit, or ends the shell (Windows review of #1347 for 2.2.1)
+  for (const [what, noise] of [['a title without a line end', { PS_BEFORE: 'my title' }], ['output at the exit', { PS_AFTER: 'bye' }]]) {
+    write(doc, '$x = 1\r\n'); Object.assign(env, noise, { PS_OWN: 'Function' }); r = win();
+    ok(`PowerShell, ${what}: a function of their own from another file stays in charge`, r.code === 1 && readT(doc) === '$x = 1\r\n' && r.text.includes('another file'), r);
+    delete env.PS_OWN; r = win(); ok('  ... without one of their own it is set up, and seen', r.code === 0 && readT(doc).includes('function claude {') && r.text.includes('a new terminal has it'), r);
+    for (const k of Object.keys(noise)) delete env[k];
+  }
+  write(doc, '$x = 1\r\n'); env.PS_DEAD = '1'; r = win(); ok('PowerShell, a profile that ends the shell: no answer, nothing written, said', r.code === 1 && readT(doc) === '$x = 1\r\n' && r.text.includes('gave no answer'), r); delete env.PS_DEAD;
   write(path.join(H, '.bashrc'), 'x=1\n'); r = win(); ok('Git Bash, where it is used, gets its function too', readT(path.join(H, '.bashrc')).includes('function claude {') && r.text.includes('not tried out'), r);
 }
 {
