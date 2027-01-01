@@ -107,7 +107,7 @@ const LIMITS = /\b(?:nice(?:\s+-n)?\s+-?\d+|timeout\s+(?:-\S+\s+)*\d\S*)\s+/g;  
 const runsWork = (cmd) => {
   const seps = [];
   return segments(cmd.replace(/\\(?=\w)/g, '/').replace(LIMITS, ''), seps).some((seg, i) => seps[i - 1] !== '|'
-    && [...commandWords(seg), ...commandWords(plainWrappers(seg))].some((w) => !NO_WORK.test(w.replace(/^.*\//, '')) && !WATCHER_SCRIPT.test(w)));
+    && commandWords(plainWrappers(seg)).some((w) => !NO_WORK.test(w.replace(/^.*\//, '')) && !WATCHER_SCRIPT.test(w)));
 };
 const observes = (b) => {
   const cmd = (b.input && b.input.command) || '';

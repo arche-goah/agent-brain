@@ -632,7 +632,7 @@ if CR=$(resolve mechanism-rules.json); then
   # as the program. `gh run list` stands for every rule with the usual anchored pattern, the push lint for a `command_word` one
   tr_probe "mechanism-guard/wrapper switches: the push lint behind env -C <dir>" Bash command "env -C /tmp/wt bash core/scripts/core-push-lint.sh --fast /tmp/wt" block
   tr_probe "mechanism-guard/wrapper switches: a pattern rule, bare" Bash command "gh run list -R o/r" block
-  for w in "env -C /tmp/wt" "env --chdir=/tmp/wt" "env -u HOME -i X=1" "/usr/bin/env -C '/tmp/a b'" "env -C /tmp/wt --" 'env -C $(pwd)' 'env -C $(git -C /x rev-parse --show-toplevel)' 'env -C $(dirname $(pwd))/b' 'env -C `git rev-parse --show-toplevel`' 'env -C /a\ b' "sudo -u root -E" "sudo -S" "command -p" "exec -a name" "time -p"; do
+  for w in "env -C /tmp/wt" "env --chdir=/tmp/wt" "env -u HOME -i X=1" "/usr/bin/env -C '/tmp/a b'" "env -C /tmp/wt --" 'env -C $(pwd)' 'env -C $(git -C /x rev-parse --show-toplevel)' 'env -C $(dirname $(pwd))/b' 'env -C `git rev-parse --show-toplevel`' 'env -C /a\ b' "sudo -u root -E" "sudo -S" "command -p" "exec -a name" "time -p" "env -C /a env -u X" "sudo -u a sudo -u b"; do
     tr_probe "mechanism-guard/wrapper switches: a pattern rule behind $w" Bash command "cd /x && $w gh run list -R o/r" block
   done
   tr_probe "mechanism-guard/wrapper switches: the form that passes, behind env -C (control)" Bash command "env -C /tmp/wt gh run list -R o/r --workflow CI" allow

@@ -579,9 +579,9 @@ process.stdin.on('end', () => {
   // the same line without the switches of env, sudo and their like: every rule is asked about both
   const plain = plainWrappers(stripped);
   const onCommand = (re) => re.test(stripped) || (plain !== stripped && re.test(plain));
-  // a script behind `env -C <dir>` is named from that folder
-  const envDir = (/(?:^|[\s;&|(])env\s(?:[^;&|\n]*?\s)?(?:-C\s*|--chdir[=\s]\s*)(?:"([^"$`\n]+)"|'([^'\n]+)'|([^\s;&|()"'`$]+))/.exec(stripped) || []).slice(1).find(Boolean);
   const longRun = () => {
+    // a script behind `env -C <dir>` is named from that folder
+    const envDir = (/(?:^|[\s;&|(])env\s(?:[^;&|\n]*?\s)?(?:-C\s*|--chdir[=\s]\s*)(?:"([^"$`\n]+)"|'([^'\n]+)'|([^\s;&|()"'`$]+))/.exec(stripped) || []).slice(1).find(Boolean);
     const { longRunScript } = require('./long-runs.cjs');
     const ask = (line, dir) => longRunScript(line, project, transcript, dir);
     return ask(stripped, hinCwd) || (plain !== stripped ? ask(plain, hinCwd) || (envDir && ask(plain, path.resolve(hinCwd || project, envDir))) : null) || null;

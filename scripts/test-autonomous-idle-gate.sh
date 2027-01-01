@@ -561,6 +561,8 @@ wdcase "a RUNNING line over the collaboration watch ends the armed guard (the in
 wdcase "the same with nothing armed" "$f" allow none
 f="$T/wd8.jsonl"; { user "$AUTO"; bash_cmd "$MEAS"; start toolu_w2 Bash "bash core/scripts/ci-watch.sh pr o/r 7" "$BG"; asst "$RW"; } > "$f"
 wdcase "a RUNNING line over a CI watch in the background" "$f" allow none
+f="$T/wd8b.jsonl"; { user "$AUTO"; bash_cmd "$MEAS"; start toolu_w2 Bash "env -C /w bash core/scripts/ci-watch.sh pr o/r 7" "$BG"; asst "$RW"; } > "$f"
+wdcase "  ... behind env -C <dir>: the folder is no program" "$f" allow none
 f="$T/wd9.jsonl"; { user "$AUTO"; bash_cmd "$MEAS"; start toolu_w3 Monitor "tail -f log" ',"persistent":true'; asst "$RW"; } > "$f"
 wdcase "a RUNNING line over a persistent Monitor" "$f" allow none
 f="$T/wd10.jsonl"; { user "$AUTO"; start toolu_b1 Bash "bash suite.sh" "$BG"; res toolu_b1 "Command running in background with ID: bxy12z."; asst "Go."; user "go on"; bash_cmd "$MEAS"; start toolu_w1 Monitor "bash scripts/collab-watch.sh" ""; asst "$RW"; } > "$f"
