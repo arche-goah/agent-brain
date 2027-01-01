@@ -17,6 +17,12 @@ stages, by their STAGED content, and never writes. Measured 2026-11-08 on the ma
 `exit:` lines went through three path commits on one ledger, because only ledger-reconcile.py (session start) knew the
 convention; the operator the same day, translated: "exit vs was-exit apparently needs a mechanical safeguard".
 
+`--staged` also asks for the `open:` line: a commit that adds a dated state line to an open entry and leaves the entry's older
+`open: ...` line as it is, is held until that line is rewritten (what is done goes out of it). Measured 2027-01-01 on the
+macOS instance: an entry said "open: first session in a fresh brain" and, four lines further down, that the operator had
+done it; the agent read the first line and asked the operator for it again. Only an entry this commit touches is judged.
+Words of another language: `open_line_patterns` in ledgers.json (regular expressions for the word in front of the colon).
+
 Default is a preview. Exit 0 = nothing to change (or written), 1 = the preview found entries to change, 2 = no registry.
 """
 import argparse
@@ -69,6 +75,37 @@ def migrate(lines):
     return n_entries, n_lines
 
 
+DATE = re.compile(r"\b20\d\d-\d\d-\d\d\b")
+FIELD = re.compile(r"^\s+[*_`]*(?:was-)?(?:exit|id|check|goal|plan|class|origin|waiting|register|carrier)\b")
+
+
+def open_line(words):
+    return re.compile(r"^\s+[*_]*(?:" + "|".join(words) + r")\b[^:\n]{0,40}:", re.I)
+
+
+def added_lines(root, rel):
+    """Line numbers (1-based, new side) the staged diff of `rel` adds."""
+    r = subprocess.run(["git", "-C", str(root), "diff", "--cached", "-U0", "--", rel], capture_output=True, text=True, encoding="utf-8")
+    out = set()
+    for m in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", r.stdout, re.M):
+        out.update(range(int(m.group(1)), int(m.group(1)) + int(m.group(2) or 1)))
+    return out
+
+
+def stale_open(lines, added, rx):
+    """[(line of the open line, its text)]: the entry got a dated state line in this commit, its open line stayed as it was."""
+    out = []
+    for a, b in entries(lines):
+        if a + 1 in added:   # the entry itself is new or reworded
+            continue
+        opens = [k for k in range(a + 1, b) if rx.match(lines[k])]
+        if not opens or any(k + 1 in added for k in opens):
+            continue
+        if any(k + 1 in added and DATE.search(lines[k][:60]) and not FIELD.match(lines[k]) for k in range(a + 1, b)):
+            out += [(k + 1, lines[k].strip()[:100]) for k in opens]
+    return out
+
+
 def known_exits():
     """The exit kinds the aggregator reads - its own set (open-items.py EXITS), never a second list here. None if unreadable."""
     import importlib.util
@@ -106,7 +143,8 @@ def main(argv=None):
     root = Path(a.root).resolve()
     reg = root / ".claude" / "rules" / "ledgers.json"
     try:
-        ledgers = json.loads(reg.read_text(encoding="utf-8")).get("ledgers") or []
+        registry = json.loads(reg.read_text(encoding="utf-8"))
+        ledgers = registry.get("ledgers") or []
     except (OSError, ValueError) as e:
         print(f"ledger-one-exit: cannot read {reg.as_posix()}: {e}", file=sys.stderr)
         return 2
@@ -119,7 +157,12 @@ def main(argv=None):
     kinds = known_exits() if a.staged else None
     if a.staged and kinds is None:
         print("ledger-one-exit: exit-kind check off: open-items.py unreadable", file=sys.stderr)
-    bad_kinds = []
+    bad_kinds, stale = [], []
+    try:
+        rx = open_line([r"(?:still )?open"] + list(registry.get("open_line_patterns") or []))
+    except (re.error, TypeError) as e:
+        print(f"ledger-one-exit: open_line_patterns unreadable ({e}), the built-in word alone counts", file=sys.stderr)
+        rx = open_line([r"(?:still )?open"])
     for rel in ledgers:
         p = root / rel
         if staged is not None:
@@ -137,6 +180,8 @@ def main(argv=None):
             # Measured 2026-11-08 (macOS instance): `exit: ask-operator` went through a commit; only the session-start
             # aggregator said "unknown exit" a session later.
             bad_kinds += [(rel, n, k) for n, k in unknown_kinds(lines, kinds)]
+        if a.staged:
+            stale += [(rel, n, t) for n, t in stale_open(lines, added_lines(root, rel), rx)]
         n_entries, n_lines = migrate(lines)
         if n_lines:
             total_entries += n_entries
@@ -154,7 +199,9 @@ def main(argv=None):
               f"  python3 {shlex.quote(Path(__file__).resolve().as_posix())} --root {shlex.quote(root.as_posix())} --write")
     for rel, n, k in bad_kinds:
         print(f"{rel}:{n}: unknown exit kind '{k}' - write one of {', '.join(sorted(kinds))} (skill backlog-catch-up)")
-    if bad_kinds:
+    for rel, n, t in stale:
+        print(f"{rel}:{n}: the entry got a newer state, its open line stayed: \"{t}\" - rewrite it to what is open NOW and stage again")
+    if bad_kinds or stale:
         return 1
     return 0 if (a.write or not total_lines) else 1
 
