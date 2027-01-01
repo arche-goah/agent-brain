@@ -12,6 +12,7 @@
  *   area <name> --session <id>                            a running session needs more: what it reads now, what a resume adds
  *   switch <kind> [project] --session <id>                a running session becomes the other kind or project
  *   yes --session <id>                                    the operator said yes to this session's new project
+ *   setup [--label <kind>=<name>] | --check | --off       this machine's shell and the brain's file: session-setup.cjs
  *
  * The launcher picks the session id and writes the session's record (`.claude-state/session-kind/<id>.json`); reader and
  * description of it: session-kind.cjs. All names, words and texts are data: templates/rules-instance/session-kinds.json,
@@ -60,7 +61,7 @@ function projects(root, data) {
   const out = new Map();
   const add = (id, p = {}) => { if (id && !out.has(id)) out.set(id, { id, label: p.label || id, words: p.words || [], loads: p.loads, repos: p.repos || [] }); };
   for (const [id, p] of Object.entries(data.projects)) add(id, p);
-  for (const l of (readJson(path.join(root, '.claude', 'rules', 'ledgers.json')) || {}).ledgers || []) add((/^docs\/([^/]+)\//.exec(String(l)) || [])[1]);
+  for (const l of (readJson(path.join(root, '.claude', 'rules', 'ledgers.json')) || {}).ledgers || []) add((/^docs\/(?:projects\/)?([^/]+)\//.exec(String(l)) || [])[1]);
   for (const r of sessions(root)) if (!r.isNew) add(r.topic, { label: r.label });
   return out;
 }
@@ -272,14 +273,15 @@ async function dialog(c, root, data, ask, say) {
 // ---------- the start
 /** argv -> {args for claude, env, rec?}; asks only when ask is given. */
 async function plan(argv, root, data, ask, say) {
-  argv = argv[0] === '-' ? ['', ...argv.slice(1)] : [...argv];
+  const typed = argv[0] === '-' ? argv.slice(1) : null;  // the words behind `claude`, from the profile's function
+  argv = typed ? ['', ...typed] : [...argv];
   let c = {};
   const first = argv[0] ? kindWord(argv[0], data) : null;
   if (first) c.kind = first;
   if (first || argv[0] === '') argv.shift();
   const at = argv.findIndex((a) => a.startsWith('-'));
   const words = (at < 0 ? argv : argv.slice(0, at)).join(' '); const rest = at < 0 ? [] : argv.slice(at);
-  if (!data) return { args: rest, env: {} };
+  if (!data) return { args: typed || rest, env: {} };
   const withSettings = (kind, topic, areas, id) => {
     const split = areasOf(kind, topic, areas, root, data);
     if (!split) return { split, args: [] };
@@ -298,7 +300,7 @@ async function plan(argv, root, data, ask, say) {
   }
   if (rest.length) return { args: [...(words ? [words] : []), ...rest], env: first ? { CLAUDE_SESSION_KIND: first } : {} };
   const all = projects(root, data);
-  if (words) c = { ...c, ...chosen({ ...read(words, data, all, false), ...(c.kind ? { kind: c.kind } : {}) }, all, data) };
+  if (words) c = { ...c, ...chosen({ ...read(words, data, all, !c.kind), ...(c.kind ? { kind: c.kind } : {}) }, all, data) };
   if (c.role === 'helper' && !data.kinds[c.kind].helpers) c.kind = Object.keys(data.kinds).find((k) => data.kinds[k].helpers);
   if (ask) c = await dialog(c, root, data, ask, say);
   if (!c.kind) { if (!words) return { args: [], env: {} }; c.kind = data.default_kind; }
@@ -320,7 +322,8 @@ async function plan(argv, root, data, ask, say) {
   if (split && split.unknown.length) say(`  ! no such area in session-kinds.json: ${split.unknown.join(', ')}`);
   const beside = live.filter((r) => (r.topic || null) === (rec.topic || null)).map((r) => `${r.name} (${r.status})`);
   if (beside.length) say('  ' + fill(s.partner, { list: beside.join(', ') }));
-  return { args: [...args, '--session-id', id, '--name', rec.name], env: { CLAUDE_SESSION_RECORD: id }, rec };
+  // without a first message the session sits there silent, and the person has to ask "and now?" (trial in a new brain, 2026-12-31)
+  return { args: [...args, '--session-id', id, '--name', rec.name, ...(data.opening_prompt ? [data.opening_prompt] : [])], env: { CLAUDE_SESSION_RECORD: id }, rec };
 }
 
 /** The claude that cmd would take from this PATH: the first folder that has one, in it the exe before a shim. */
@@ -358,10 +361,16 @@ function run(args, env, root) {
 /** The arguments meant for claude itself: everything from the first option on. */
 const claudeArgs = (argv) => { const a = argv[0] === '-' ? argv.slice(1) : argv; const i = a.findIndex((x) => x.startsWith('-')); return i < 0 ? [] : a.slice(i); };
 
+/** Is this folder in a repo of its own inside the brain (the core, a worktree)? There a bare `claude` means that repo. */
+function nested(root, cwd) {
+  for (let d = cwd; d.startsWith(root + path.sep); d = path.dirname(d)) if (fs.existsSync(path.join(d, '.git'))) return true;
+  return false;
+}
+
 async function start(argv) {
-  const root = ROOT(); const data = load(root);
+  const root = ROOT(); const data = argv[0] === '-' && nested(root, process.cwd()) ? null : load(root);
   const file = path.join(root, '.claude', 'rules', 'session-kinds.json');
-  if (!data && fs.existsSync(file)) console.error(`session-start: ${file} is no readable JSON - starting claude as without it`);
+  if (!data && fs.existsSync(file) && !readJson(file)) console.error(`session-start: ${file} is no readable JSON - starting claude as without it`);
   let ask = null; let rl = null; let closed = null;
   if (data && process.stdin.isTTY && process.stdout.isTTY) {
     rl = require('readline').createInterface({ input: process.stdin, output: process.stdout, prompt: '> ' });
@@ -417,17 +426,18 @@ function confirmNew(id, root) {
   return `"${rec.label}" is a project of this brain now.`;
 }
 
-module.exports = { projects, resolve, related, areasOf, settings, winClaude, winStart, context, makeRecord, read, dialog, plan, nameOf, area, change, confirmNew };
+module.exports = { sessions, projects, resolve, related, areasOf, settings, winClaude, winStart, context, makeRecord, read, dialog, plan, nameOf, area, change, confirmNew };
 
 if (require.main === module) {
   const argv = process.argv.slice(2); const verb = argv.shift();
   const i = argv.indexOf('--session'); const id = i >= 0 ? argv.splice(i, 2)[1] : null;
   const root = ROOT();
-  if (verb === 'start') start(argv).catch((e) => { console.error(`session-start: ${e.message} - starting claude as it is`); run(claudeArgs(argv), {}, root); });
+  if (verb === 'setup') { const r = require('./session-setup.cjs').setup(root, id ? ['--session'] : argv); console.log(r.text); process.exitCode = r.code; }
+  else if (verb === 'start') start(argv).catch((e) => { console.error(`session-start: ${e.message} - starting claude as it is`); run(claudeArgs(argv), {}, root); });
   else {
     const data = load(root);
     const out = !data || !id ? null : verb === 'area' ? area(argv.join(' '), id, root, data) : verb === 'switch' ? change(argv[0], argv.slice(1).join(' '), id, root, data) : verb === 'yes' ? confirmNew(id, root) : null;
-    if (out === null) { console.error('usage: session-start.cjs start [<kind>|-] [project] [claude arguments] | area <name> | switch <kind> [project] | yes   (the last three with --session <id>)'); process.exitCode = 2; }
+    if (out === null) { console.error('usage: session-start.cjs start [<kind>|-] [project] [claude arguments] | area <name> | switch <kind> [project] | yes   (the last three with --session <id>) | setup [--check | --off]'); process.exitCode = 2; }
     else console.log(out);
   }
 }

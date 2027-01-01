@@ -12,8 +12,8 @@
  * perceives), technical = the subject is the FUNCTION (build, measure, operate); both share one handover loop.
  *
  * Data: core defaults `templates/rules-instance/session-kinds.json`, merged with the brain's
- * `.claude/rules/session-kinds.json`. Without the brain's file this helper is silent (opt-in): a brain enables it by
- * copying the template. Merge per kind: `words`, `start_files` and `topics` are joined (instance after core), `context`
+ * `.claude/rules/session-kinds.json`. Without the brain's file, or with `"off": true` in it, this helper only leads through
+ * the set-up (session-setup.cjs, once, at a first prompt). Merge per kind: `words`, `start_files` and `topics` are joined (instance after core), `context`
  * is APPENDED to the core text, `label`/`summary` are replaced; a kind only the instance names is added. Top level:
  * `shared_context` appended; `ask`, `kind_header`, `topic_header` replaced. Kind words of other languages are data
  * (CONVENTIONS §3): the engine knows only the English labels.
@@ -28,9 +28,11 @@
  *
  *   prompt                       UserPromptSubmit hook (plugin hooks): at the session's first operator prompt asks for
  *                                what is unknown (kind first, then topic); once the kind is known gives its context
- *                                and its start files ONCE per session (state .claude-state/session-kind/<id>.json)
+ *                                and its start files ONCE per session (state .claude-state/session-kind/<id>.json);
+ *                                a session started without the launcher also gets its name then, once, unless it has one
  *   show --transcript <p>        {kind, kind_source, label, topic, topic_source} as JSON (a status line reads it)
- *   tag --transcript <p>         "<label>: <topic>" / "<label>" / "" - for a status line
+ *   tag --transcript <p>         "<label>: <topic>", without one its general label / "<label>" / "" - for a status line. The core's own (statusline.cjs)
+ *                                calls state() and tag(), in the kind's `color` ("r;g;b"); `"statusline": false` = off
  *   context --transcript <p>     what the prompt hook would give once (asked in the same turn as the questions)
  *   again                        SessionStart hook (`compact`, `clear`): a LAUNCHED session gets its context again; after
  *                                /clear the new id first takes over the record of the session before
@@ -80,7 +82,7 @@ function withLoads(ps) {
 /** Core defaults merged with the brain's data; null when the brain has no file (opt-in). */
 function load(root = ROOT()) {
   const inst = readJson(path.join(root, '.claude', 'rules', 'session-kinds.json'));
-  if (!inst || typeof inst !== 'object') return null;
+  if (!inst || typeof inst !== 'object' || inst.off === true) return null;
   const core = readJson(TEMPLATE) || {};
   const kinds = {};
   const ck = core.kinds || {}; const ik = inst.kinds || {};
@@ -89,6 +91,7 @@ function load(root = ROOT()) {
     const c = ck[name] || {}; const i = ik[name] || {};
     kinds[name] = {
       label: i.label || c.label || name,
+      color: i.color || c.color || '',
       summary: i.summary || c.summary || '',
       words: uniq([...arr(c.words), ...arr(i.words)].map((w) => String(w).toLowerCase())),
       context: joined(c.context, i.context),
@@ -104,13 +107,15 @@ function load(root = ROOT()) {
   const pick = (k, d) => (inst[k] !== undefined ? inst[k] : core[k] !== undefined ? core[k] : d);
   return {
     ask: pick('ask', true) !== false,
+    statusline: pick('statusline', true) !== false,
     kind_header: pick('kind_header', 'Session kind'),
     topic_header: pick('topic_header', 'Topic'),
     shared_context: joined(core.shared_context, inst.shared_context),
     kinds,
+    opening_prompt: String(pick('opening_prompt', '')).replace(/^[\s-]+/, '').trim(),  // a first message, never an option of claude
     default_kind: kinds[pick('default_kind')] ? pick('default_kind') : Object.keys(kinds)[0],
     areas: entries(pick('areas', {}), ['plugins', 'servers', 'skills', 'words']), projects: withLoads(entries(pick('projects', {}), ['words', 'repos'])), resume_command: pick('resume_command', ''),
-    helper_context: pick('helper_context', ''), helper_opening: pick('helper_opening', ''), main_context: pick('main_context', ''),
+    helper_label: String(pick('helper_label', 'helper')), helper_context: pick('helper_context', ''), helper_opening: pick('helper_opening', ''), main_context: pick('main_context', ''),
     new_project_context: pick('new_project_context', ''), not_loaded_context: pick('not_loaded_context', ''),
     vision: { ...core.vision, ...inst.vision },
     screens: { ...core.screens, ...inst.screens },
@@ -180,9 +185,9 @@ function inherited(root = ROOT()) {
 }
 const sidOf = (tp, id) => String(path.basename(tp || '', '.jsonl') || id || 'unknown');
 
-function state(tp, data, recs = null) {
-  const rec = launched(sidOf(tp));
-  if (data.kinds[rec.kind]) return { kind: rec.kind, kind_source: 'record', label: data.kinds[rec.kind].label, topic: rec.topic ? rec.label || rec.topic : null, topic_source: rec.topic ? 'record' : 'none' };
+function state(tp, data, recs = null, root = ROOT()) {
+  const rec = launched(sidOf(tp), root);
+  if (data.kinds[rec.kind]) return { kind: rec.kind, kind_source: 'record', label: data.kinds[rec.kind].label, topic: rec.topic ? rec.label || rec.topic : null, topic_source: rec.topic ? 'record' : 'none', ...(rec.topic ? {} : { general: data.kinds[rec.kind].general.label }), ...(rec.helps ? { helper: data.helper_label } : {}) };
   recs = recs || records(tp);
   let kind = null; let kindSource = 'none';
   const env = kindWord(process.env.CLAUDE_SESSION_KIND, data);
@@ -244,10 +249,21 @@ function question(st, data) {
 
 function stateFile(root, sid) { return path.join(root, '.claude-state', 'session-kind', `${sid.replace(/[^\w.-]/g, '_')}.json`); }
 
+/** No operator message in the transcript yet. A full read: callers ask it last. */
+function firstPrompt(tp) {
+  try { return require('./autonomous-idle-gate.cjs').operatorMessages(tp).filter((m) => !m.ans).length === 0; } catch (e) { return records(tp).length === 0; }  // CHECK-OK: without the reader an empty transcript is the first prompt; it only asks a question
+}
+
 /** The UserPromptSubmit output text ('' = nothing to say). */
 function onPrompt(input, root = ROOT()) {
+  let lead = ''; try { lead = require('./session-setup.cjs').offer(input, root); } catch (e) { lead = ''; }  // CHECK-OK: the set-up is an offer; the session goes on without it and the next one brings it again
+  const { text = '', title = '' } = ofKind(input, root); const all = [text, lead].filter(Boolean).join('\n');
+  return title ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', sessionTitle: title, ...(all ? { additionalContext: all } : {}) } }) : all;
+}
+/** {text, title} of the session's kind; {} = nothing. */
+function ofKind(input, root) {
   const data = load(root);
-  if (!data) return '';
+  if (!data) return {};
   const tp = input.transcript_path || '';
   // Nothing to ask and everything given: no look into the transcript. It was read in full at every prompt of a session
   // that had its context since the first one (2.7 s at 177 MB on a calm machine, 19 cancelled runs at the 5 s limit in
@@ -255,21 +271,45 @@ function onPrompt(input, root = ROOT()) {
   const sid = sidOf(tp, input.session_id);
   const given = readJson(stateFile(root, sid)) || {};
   const own = !!data.kinds[launched(sid, root).kind];
-  if ((own || !data.ask) && given.context && given.files) return '';
+  const named = own || given.title || !!input.session_title || hasName(sid);
+  if (given.context && given.files && named) return {};
   const recs = own ? [] : records(tp);
   const st = state(tp, data, recs);
   const parts = [];
   // ask: only at the session's first operator prompt, only what is unknown, only once
-  const firstPrompt = () => {   // a second full read: last in the condition
-    try { return require('./autonomous-idle-gate.cjs').operatorMessages(tp).filter((m) => !m.ans).length === 0; } catch (e) { return recs.length === 0; }  // CHECK-OK: without the reader an empty transcript is the first prompt; it only asks a question
-  };
-  if (data.ask && !own && !(st.kind && st.topic) && !asked(recs, data.kind_header) && !asked(recs, data.topic_header) && firstPrompt()) {
+  // (nobody could answer in a one-shot run)
+  if (data.ask && !own && !require('./session-setup.cjs').oneShot() && !(st.kind && st.topic) && !asked(recs, data.kind_header) && !asked(recs, data.topic_header) && firstPrompt(tp)
+      && !require('./session-scope.cjs').scopeOf(root, tp || 'none', [{ s: String(input.prompt || '') }])) {
     const q = question(st, data);
-    if (q) parts.push(`${q} After the answer${st.kind ? '' : 's'}, run \`node "${__filename}" context --transcript "${tp}"\` and follow what it prints.`);
+    if (q) parts.push(`${q} Not when this prompt orders an autonomous run: then go on without asking. After the answer${st.kind ? '' : 's'}, run \`node "${__filename}" context --transcript "${tp}"\` and follow what it prints.`);
   }
+  const asks = parts.length > 0;
   const g = giveOnce(tp, input.session_id, st, data, root);
   if (g) parts.push(g);
-  return parts.join('\n');
+  const title = !named && st.kind && !asks ? titleOnce(sid, st, data, root) : '';
+  return { text: parts.join('\n'), title };
+}
+
+/** A name somebody gave: `--name`, /rename or another hook. The harness's registry says who named a session; its own name is
+ *  `derived`. The prompt's `session_title` alone does not carry it (measured 2026-12-31: three running sessions of the macOS
+ *  instance had a name, and the hook would have renamed them at their next prompt). */
+function hasName(sid) {
+  try { return require('./session-areas.cjs').registry().some((r) => r.sessionId === sid && r.name && r.nameSource && r.nameSource !== 'derived'); } catch (e) { return false; }  // CHECK-OK: without the registry the prompt's own field and our record decide
+}
+
+/** The name the launcher would have given (kind-project), for a session it did not start. Written down before it is set, so it
+ *  is set once: a person's /rename later stays. */
+function titleOnce(sid, st, data, root) {
+  try {
+    const S = require('./session-start.cjs'); const { registry, alive } = require('./session-areas.cjs');
+    const p = st.topic && S.resolve(st.topic, S.projects(root, data));
+    const topic = p ? p.id : slug(st.topic);
+    const { name } = S.makeRecord({ kind: st.kind, topic, label: st.topic }, root, data, registry().filter((r) => r.sessionId !== sid && alive(r.pid)));
+    const sf = stateFile(root, sid);
+    fs.mkdirSync(path.dirname(sf), { recursive: true });
+    fs.writeFileSync(sf, JSON.stringify({ ...readJson(sf), title: name }));
+    return name;
+  } catch (e) { return ''; }  // CHECK-OK: a name is a convenience; without one the session keeps the harness's own
 }
 
 /** The kind's context and start files, ONCE per session each, as soon as they can be given ('' = nothing new). */
@@ -294,9 +334,16 @@ function giveOnce(tp, sessionId, st, data, root = ROOT(), opening = true) {
   return parts.join('\n');
 }
 
-function tag(st) { return st.kind ? (st.topic ? `${st.label}: ${st.topic}` : st.label) : ''; }
+// a helper of a session says so: main and helper of one project are the two most easily mixed up (Windows review of #1338)
+function tag(st) {
+  if (!st.kind) return '';
+  const what = st.topic || st.general;
+  // "General creative" names the kind itself; any other general label stands behind the kind
+  const whole = !st.topic && what && what.toLowerCase().includes(st.label.toLowerCase());
+  return (whole ? what : what ? `${st.label}: ${what}` : st.label) + (st.helper ? ` (${st.helper})` : '');
+}
 
-module.exports = { launched, readJson, stateFile, slug, fill, load, kindWord, state, startFiles, question, onPrompt, tag, topicWords };
+module.exports = { launched, readJson, stateFile, sidOf, firstPrompt, slug, fill, load, kindWord, state, startFiles, question, onPrompt, tag, topicWords };
 
 if (require.main === module) {
   const argv = process.argv.slice(2);

@@ -43,7 +43,10 @@ BUILTIN_PATHS = [r"/claude-\d+/"]
 SHOW = 5
 # The core's own detached run: cached-verdict.sh --background-on-miss starts a self-test without a parent on purpose, and
 # a full one takes over an hour beside other work (68 min measured 2026-12-23). Past this age it hangs, and is named.
-OWN_RUN = re.compile(r"^(?:\S*/)?(?:ba)?sh\s+\S*/cached-verdict\.sh\s.*--background-on-miss\b")
+# Only the brain's own script counts, and the flag only before the `--`: a copy left in a temp folder and a measured
+# command that carries the flag itself were left out too (review of #1260).
+OWN_RUN = (r"^(?:\S*/)?(?:ba)?sh\s+{repo}/(?:core/)?(?:helpers/\.\./)?scripts/cached-verdict\.sh\s+"
+           r"(?:(?!--\s)\S+\s+)*--background-on-miss(?:\s|$)")
 OWN_RUN_MAX = 6 * 3600
 
 
@@ -117,6 +120,7 @@ def main():
     repo = os.path.abspath(a.repo).replace("\\", "/")
     where = compile_all(BUILTIN_PATHS + [re.escape(repo + "/")] + inst_paths)
     allow = compile_all(inst_allow)
+    own_run = re.compile(OWN_RUN.replace("{repo}", re.escape(repo)))
 
     found = []
     for line in lines:
@@ -130,7 +134,7 @@ def main():
         cmd = f[3]
         if age < a.min_age or not any(r.search(cmd) for r in where):
             continue
-        if any(r.search(cmd) for r in allow) or (age < OWN_RUN_MAX and OWN_RUN.search(cmd)):
+        if any(r.search(cmd) for r in allow) or (age < OWN_RUN_MAX and own_run.search(cmd)):
             continue
         found.append((age, f[0], cmd))
 

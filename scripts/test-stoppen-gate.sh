@@ -294,6 +294,69 @@ out="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(
 run_gate hand-step-handoff '"Your hand: plug the controller back in. Let me know when it is in."' allow "$CWD" "" false
 run_gate hand-step-command-block '"Run this on the desk machine:\n```\nsudo reboot\n```\nLet me know when it is back."' allow "$CWD" "" false
 run_gate hand-step-with-question '"Your hand: plug the controller in. Shall I merge the fix afterwards?"' block "$CWD" "" false
+# A handoff bound to an event waits for it; one that asks for a yes or a choice hands the decision back (2026-12-29).
+run_gate handoff-on-event '"The counters are at zero. Let me know when it is plugged in."' allow "$CWD" "" false
+run_gate handoff-on-event-negated '"I took the new values over. If that is wrong, let me know."' allow "$CWD" "" false
+run_gate handoff-event-permission '"The fix is ready. Let me know if I should merge it."' block "$CWD" "" false
+run_gate handoff-event-choice '"Both are built. When you have looked, tell me which one goes in."' block "$CWD" "" false
+# Windows review of #1339: a word of consent, or the agent's own next step, makes it a decision, event word or not.
+run_gate handoff-consent-ok "\"The fix is ready. Let me know if it's OK to merge.\"" block "$CWD" "" false
+run_gate handoff-consent-youd-like "\"The fix is ready. Let me know if you'd like the merge.\"" block "$CWD" "" false
+run_gate handoff-consent-works '"The fix is ready. Let me know if that works for you and I merge it."' block "$CWD" "" false
+run_gate handoff-own-next-step '"The fix is ready. Let me know before I merge it."' block "$CWD" "" false
+run_gate handoff-consent-approve '"The fix is ready. Let me know when you approve the merge."' block "$CWD" "" false
+run_gate handoff-consent-happy '"Both are built. Let me know if you are happy with the first."' block "$CWD" "" false
+run_gate handoff-event-you-did '"The counters are at zero. Let me know when you have plugged it in."' allow "$CWD" "" false
+run_gate handoff-no-event '"Both are built. Let me know."' block "$CWD" "" false
+run_gate handoff-event-question '"The counters are at zero. Shall I merge it when it is plugged in?"' block "$CWD" "" false
+# A step in an order, behind a step someone else takes and the reply names; behind nothing it is an announcement.
+run_gate after-hand-step '"HAND STEP: plug the controller in\nAfter that I will now read the counters."' allow "$CWD" "" false
+run_gate after-blocked '"BLOCKED: merge of #6 - the review of the other side\nAfter that I will continue with #7."' allow "$CWD" "" false
+run_gate after-nothing '"The lint is green. After that I will continue with the push."' block "$CWD" "" false
+# a quoted test output is no step of someone else; a hand step with its command block is
+run_gate after-quoted-output '"The test output:\n```\n12 passed\n```\nAfter that I will continue with the push."' block "$CWD" "" false
+run_gate after-hand-step-block '"HAND STEP: run this on the desk machine\n```\nsudo reboot\n```\nAfter that I will now read the counters."' allow "$CWD" "" false
+run_gate no-order-beside-blocked '"BLOCKED: merge of #6 - the review of the other side\nI will continue with #7."' block "$CWD" "" false
+run_gate order-behind-own-step '"BLOCKED: merge of #6 - the review of the other side\nI will continue with #7 and then push it."' block "$CWD" "" false
+run_gate order-behind-nothing '"BLOCKED: none\nThe lint is green. After that I will continue with the push."' block "$CWD" "" false
+run_gate order-other-step-named '"BLOCKED: #6 - the review of the other side\n#7 is built. After that I will continue with the push."' block "$CWD" "" false
+run_gate order-blocked-bold-none '"**BLOCKED:** none\nAfter that I will continue with the push."' block "$CWD" "" false
+run_gate order-hand-step-none '"HAND STEP: NONE\nAfter that I will continue with the push."' block "$CWD" "" false
+run_gate order-right-behind-step '"BLOCKED: #6 - the review of the other side\nAfter that I will continue with #7."' allow "$CWD" "" false
+run_gate handoff-once-approved '"The branch is ready. Let me know once it is approved."' block "$CWD" "" false
+run_gate handoff-made-up-mind '"The branch is ready. Let me know when you have made up your mind."' block "$CWD" "" false
+run_gate order-no-hand-step '"No hand step is open. Then I will now merge the branch."' block "$CWD" "" false
+run_gate handoff-own-step-behind '"The branch is ready. Let me know when it looks good."' block "$CWD" "" false
+run_gate handoff-when-to '"The branch is ready. Let me know when to merge it."' block "$CWD" "" false
+run_gate handoff-before-merge '"The branch is ready. Let me know before the merge."' block "$CWD" "" false
+run_gate handoff-can-be '"The branch is ready. Let me know if this can be merged."' block "$CWD" "" false
+run_gate handoff-yours-on-event '"Both ways work. Yours to decide when you are back."' block "$CWD" "" false
+run_gate handoff-waiting-on-event '"All is pushed. Waiting for your word before the merge."' block "$CWD" "" false
+run_gate handoff-i-once '"All is pushed. Once you let me know, I merge it."' block "$CWD" "" false
+n=0; for s in "Let me know once you have had a look at the two drafts." "Let me know when you have made a choice." "Let me know as soon as you picked a colour." "Let me know after you read the plan." "Let me know when there is a go." "Let me know once the wording is settled." "Let me know if the merge shouldn't wait." "Tell me if the wall shouldn't be white." "Let me know if the second version isn't better." "Let me know if the price is wrong for you." \
+  "Let me know after you have picked one." "Let me know when you are ready for the merge." "Let me know when you sign off." "Let me know when you have reviewed it." "Let me know when the merge may happen." "Let me know when it is time to merge." "Let me know when you give the go." "Let me know as soon as you say yes." "Let me know once the merge is cleared." "Let me know if you don't want the merge." "Tell me if the merge is not desired." \
+  "Let me know when you have arrived at a decision." "Let me know after you turned down one of the two." "Let me know once you have turned it over in your mind." "Let me know when the final wording is in place."; do
+  n=$((n+1)); run_gate "handoff-reading-or-verdict-$n" "\"Both are built. $s\"" block "$CWD" "" false
+done
+n=0; for s in "HAND STEP: not needed" "HAND STEP: done" "BLOCKED: n/a" "WAITING: -" "BLOCKED: not blocked any more" "WAITING: the CI run of my push" "Thanks, your hand step is done." "No hand step is needed from you." "Your hand was not needed for this." "I did the hand step myself." \
+  "BLOCKED: my own test run" "BLOCKED: the CI of my push is still running" "HAND STEP: already done" "HAND STEP: (none)" "HAND STEP: I restart the server myself"; do
+  n=$((n+1)); run_gate "order-behind-no-step-$n" "\"$s\nAfter that I will continue with the push.\"" block "$CWD" "" false
+done
+n=0; for s in "Once your hand step is done, then I will continue with the push." "When the hand step is done, then I will continue with the push." "I cannot do the hand step myself, it needs the power button.\nAfter that I will continue." \
+  "WAITING: the test of the Windows instance\nAfter that I will continue." "WAITING: the Windows run of the other party\nAfter that I will continue." "WAITING: your build of the plugin\nAfter that I will continue." "WAITING: the answer of our partner\nAfter that I will continue." \
+  "BLOCKED: not reachable until the operator plugs the switch in\nAfter that I will continue." "BLOCKED: no access to the desk yet\nAfter that I will continue." "HAND STEP: over at the desk, plug in the cable\nAfter that I will continue." "Let me know when you have turned it on."; do
+  n=$((n+1)); run_gate "order-behind-a-real-step-$n" "\"$s\"" allow "$CWD" "" false
+done
+run_gate handoff-plugged-in '"The reader is ready. Let me know when it is plugged in."' allow "$CWD" "" false
+run_gate handoff-if-it-fails '"The reader is ready. Let me know if the light stays red."' allow "$CWD" "" false
+# Another language brings its own words: without them every hold stays (handoff-bescheid above), with them the same reading.
+DE2="$T/cwd-de2"; mkdir -p "$DE2/.claude/rules"
+node -e 'const fs=require("fs"),j=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); j.handoff_notice_patterns=["\\bBescheid\\b"]; j.handoff_event_patterns=["\\b(wenn|sobald|falls|bevor)\\b"]; j.handoff_decision_patterns=["\\bich\\b[^.\\n]{0,60}\\bsoll\\b"]; j.announce_after_patterns=["\\bdanach\\b"]; j.announce_patterns.push("\\bdanach [a-z]+ ich\\b"); fs.writeFileSync(process.argv[2], JSON.stringify(j))' "$(native "$DE/.claude/rules/stop-patterns.json")" "$(native "$DE2/.claude/rules/stop-patterns.json")"
+run_gate de-handoff-on-event '"Sag Bescheid, wenn er steckt."' allow "$DE2" "" false
+run_gate de-handoff-no-notice '"Das liegt bei dir, wenn du wieder da bist."' block "$DE2" "" false
+run_gate de-handoff-permission '"Sag Bescheid, wenn ich das machen soll."' block "$DE2" "" false
+run_gate de-after-waiting '"WAITING: die andere Session\nDanach rechne ich weiter."' allow "$DE2" "" false
+run_gate de-after-nothing '"Der Lint ist fertig. Danach pushe ich den Branch."' block "$DE2" "" false
 run_gate handoff-without-hand-step '"The fix is ready. Let me know when you want it merged."' block "$CWD" "" false
 # the tool is missing here and the reply says so in its one line
 run_gate ask-no-tool-line '"⚙ no question tool: this run is headless.\nThe fix is ready. Should I proceed with the merge?"' allow "$CWD" "" false

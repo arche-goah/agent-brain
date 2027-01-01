@@ -99,6 +99,7 @@ from merge_ready import merge_ready  # noqa: E402  (one answer for open-items an
 import request_done  # noqa: E402  (a request's `done:` condition, measured)
 from importlib import import_module  # noqa: E402
 _lint = import_module("shared-memory-lint")  # the one frontmatter parser of the shared memory
+_parties = import_module("shared-memory-parties")  # the one reader of an addressee
 OPTIONAL = re.compile(r"^optional: (.+?); unclaimed - (take it if you can and want)\s+—")
 LINE = re.compile(r"^\s*-\s+(\d{4}-\d{2}-\d{2})\s+\[([^\]]+)\]\s+([^:]+):\s+(.*?)\s*"
                   r"\(([^()]+\.md|(?:[\w.-]+/)?LOG@\d{4}-\d{2}-\d{2}#\d+)\)\s*$")
@@ -700,8 +701,6 @@ STANDING_KINDS = ("request", "PR", "ledger")
 QUOTE = re.compile(r'"[^"\n]{3,}"|„[^“”"\n]{3,}[“”"]|“[^”\n]{3,}”')
 DAY = re.compile(r"\b20\d{2}-\d{2}-\d{2}\b")
 AUDIENCE = re.compile(r"^\s+audience:\s*(.+?)\s*$", re.M)
-TOKEN = re.compile(r"(?:(?:os|person):)?[\w-]+")  # shared-memory-parties.py's audience tokens
-ADDRESSEES = re.compile(r"^(?:AN|An|an|TO|To)\s+([^:]+):")
 
 
 def standing_classes(root):
@@ -741,15 +740,15 @@ def standing_classes(root):
 
 def audience(it, repo):
     """Audience tokens of a request: its file's `audience:` field, or the `AN <who>:` of a LOG
-    heading. A PR has none."""
+    heading. A PR has none. One reader for both (shared-memory-parties.py): the copy that stood here
+    knew no `group:`."""
     if it["kind"] != "request":
         return set()
     if it.get("file"):
         m = AUDIENCE.search(front(it, repo))
-        return set(TOKEN.findall(m.group(1).lower())) if m else set()
+        return _parties.tokens(m.group(1)) if m else set()
     text = re.sub(r"^optional: .*?—\s*", "", it["text"])
-    m = ADDRESSEES.match(re.sub(r"\b(os|person):(?=[\w-])", "\\1\x00", text))
-    return set(TOKEN.findall(m.group(1).replace("\x00", ":").lower())) if m else set()
+    return _parties.tokens(_parties.addressees(text) or "")
 
 
 def standing_match(it, classes, repo):
@@ -1171,6 +1170,29 @@ def classify(args, cls_file, chans, seen_file=None):
     return 0
 
 
+def line_of(i):
+    """The printed line of one open item. The state file keeps it too: a project session shows all of its own items, not only
+    those among the N oldest (helpers/project-start.cjs)."""
+    if i["n"] > 1 and i.get("ours", "")[:10] >= i["first"]:
+        age = f"!! reported in {i['n']} sessions since {i['first']}, last own move {i['ours'][:10]} — still ours"
+    elif i["n"] > 1 and "ours" in i:
+        age = f"!! reported in {i['n']} sessions since {i['first']}, nothing done yet"
+    elif i["n"] > 1:
+        # No own move is measured for this source — "nothing done yet" would be a claim.
+        age = f"!! reported in {i['n']} sessions since {i['first']}, still open (own moves not measured here)"
+    else:
+        age = "first report"
+    # A date marker is a claim about the work, the work's record is the measurement: a
+    # passed date says the marker went stale OR the work is missing, never which one.
+    if i["overdue"].startswith("due today"):
+        age = f"!! {i['overdue']} — do it, then move or drop the waiting-until line; " + age
+    elif i["overdue"]:
+        age = (f"!! {i['overdue']} — that date has passed: read the work's own record before calling it "
+               "undone, then move or drop the waiting-until line; " + age)
+    why = f" ({i['why']})" if i["why"] else ""
+    return (f"- [{i['kind']}|{i['cls']}] {i['date']} {i['ref']} — {i['who']}: {i['text']} — {age}{why}{topic_tag(i)}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     # None = not given (a hand run): ask eco_owner.py. "" = given empty: eco_owner.py found none.
@@ -1258,7 +1280,10 @@ def main():
         # One read per session and run, a "no" included: asked per item, 67 unconfirmed transcripts were read again for
         # every item, 50 of the 56 s of this run (2026-12-20, macOS instance).
         if s not in known:
-            known[s] = tdir is not None and reached_a_human(tdir / f"{s}.jsonl")
+            # a report built in the background is not in the SessionStart record: session-bootup-bg.sh marks its delivery,
+            # which comes with or after the first prompt (2026-12-20: 59 of 67 uncounted sessions carried the marker)
+            known[s] = ((root / ".claude-state" / "bootup-bg" / f"{s}.delivered").is_file()
+                        or tdir is not None and reached_a_human(tdir / f"{s}.jsonl"))
             if known[s]:
                 confirmed.add(s)
         return known[s]
@@ -1374,6 +1399,9 @@ def main():
         # once as "tick it", never as open work (audit-audit 2026-11-02, package D).
         if it.get("tick"):
             it["cls"] = "tick"
+        rec.pop("open", None)
+        if not it["wait"] and not it["parked"] and it["cls"] != "tick":
+            rec["open"] = {"kind": it["kind"], "scope": it["scope"], "cls": it["cls"], "text": it["text"], "line": line_of(it)}
     # A source that failed keeps its old counters — a failed read is not "handled". A further
     # channel's ids carry `<label>:`; with the channel file unreadable, every such id is kept.
     labels = tuple(f"{c['label']}:" for c in chans[1:])
@@ -1479,24 +1507,7 @@ def main():
                   "from the second turn, unless the first message orders the work:")
         if i in fold:
             continue
-        if i["n"] > 1 and i.get("ours", "")[:10] >= i["first"]:
-            age = f"!! reported in {i['n']} sessions since {i['first']}, last own move {i['ours'][:10]} — still ours"
-        elif i["n"] > 1 and "ours" in i:
-            age = f"!! reported in {i['n']} sessions since {i['first']}, nothing done yet"
-        elif i["n"] > 1:
-            # No own move is measured for this source — "nothing done yet" would be a claim.
-            age = f"!! reported in {i['n']} sessions since {i['first']}, still open (own moves not measured here)"
-        else:
-            age = "first report"
-        # A date marker is a claim about the work, the work's record is the measurement: a
-        # passed date says the marker went stale OR the work is missing, never which one.
-        if i["overdue"].startswith("due today"):
-            age = f"!! {i['overdue']} — do it, then move or drop the waiting-until line; " + age
-        elif i["overdue"]:
-            age = (f"!! {i['overdue']} — that date has passed: read the work's own record before calling it "
-                   "undone, then move or drop the waiting-until line; " + age)
-        why = f" ({i['why']})" if i["why"] else ""
-        print(f"- [{i['kind']}|{i['cls']}] {i['date']} {i['ref']} — {i['who']}: {i['text']} — {age}{why}{topic_tag(i)}")
+        print(line_of(i))
     if skip:
         print(f"- [more] {len(hidden['ai'])} more own, {len(hidden['human'])} more for the operator and "
               f"{len(hidden['standing'])} more under a standing approval (newer than the ones above) - "

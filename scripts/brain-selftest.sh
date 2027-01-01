@@ -46,7 +46,9 @@ ROOT="${1:-${CLAUDE_PROJECT_DIR:-$DEFAULT_ROOT}}"
 cd "$ROOT" || exit 1
 # The start choice of the session that runs this (topic, kind, tool profile) is no property of the subject: a fixture that
 # inherits it is red in a topic session and green by hand (audit-audit 2026-12-21, AA-13). Taken off once, for all of them.
-for v in $(compgen -e | grep -aE '^(CLAUDE_SESSION_|TOPIC_SESSION_)'); do unset "$v"; done
+# So is BOOTUP_FULL_FINDINGS: a start that wants every line sets it, and the run it starts in the background inherits it -
+# test-open-items-gate was red at every such start and green by hand (measured 2026-12-30, macOS instance).
+for v in $(compgen -e | grep -aE '^(CLAUDE_SESSION_|TOPIC_SESSION_|BOOTUP_FULL_FINDINGS$)'); do unset "$v"; done
 fail=0
 unproven=0
 
@@ -394,24 +396,27 @@ fi
 echo
 
 # --- 4. what has no proof at all --------------------------------------------
-# A fixture may cover SEVERAL mechanisms — one file per gate would mean fifteen files
-# that all set up the same transcript scaffolding. So a fixture declares its subjects in
-# a `# covers:` line, and the filename is only the fallback. Without that declaration,
-# grouping a fixture would silently look like deleting one.
+# Which suite covers which file is read where the mutation probe reads it (`mutation-probe.py --list`: the `covers:`
+# header, else the suite's own name). This part had a reader of its own that knew only `test-*.sh`: of 47 mechanisms it
+# named on 2026-12-23, 26 had a suite in another language or under another name.
 echo "mechanisms without a fixture (presence only, not proven):"
-covered=$(grep -h '^# covers:' scripts/test-*.sh core/scripts/test-*.sh 2>/dev/null | sed 's/^# covers://')
-for f in scripts/hooks/*.cjs scripts/hooks/*.sh core/helpers/*.cjs; do
-  [ -e "$f" ] || continue
-  base=$(basename "$f"); base=${base%.*}
-  if printf '%s' "$covered" | grep -aqw -- "$base"; then continue; fi
-  # each glob on its own: `ls a b` fails as soon as ONE of them is empty, which would
-  # make the second location make the check stricter instead of broader
-  if ! ls scripts/test-*"${base}"*.sh >/dev/null 2>&1 \
-     && ! ls core/scripts/test-*"${base}"*.sh >/dev/null 2>&1; then
-    echo "  ??  $base"
+dirs=""; for d in scripts scripts/hooks core/scripts core/helpers; do [ -d "$d" ] && dirs="${dirs:+$dirs,}$d"; done
+if [ -z "$dirs" ]; then echo "  (no script folder here)"
+elif pairs=$("$PY" "$SELFDIR/mutation-probe.py" --root . --dirs "$dirs" --list 2>&1); then
+  pairs=${pairs//$'\r'/}   # Python on Windows ends its lines with CR LF
+  for f in scripts/hooks/*.cjs scripts/hooks/*.sh core/helpers/*.cjs; do
+    [ -e "$f" ] || continue
+    case "
+$pairs" in *"
+$f <- "*) continue;; esac
+    own=""; grep -q -- '--selftest' "$f" && own=" (has a --selftest of its own)"
+    echo "  ??  $(basename "${f%.*}")$own"
     unproven=$((unproven + 1))
-  fi
-done
+  done
+else
+  echo "  !!  not measured: $(printf '%s\n' "$pairs" | tail -1)"
+  fail=1
+fi
 echo
 
 # --- 5. mechanisms nothing calls --------------------------------------------
@@ -445,7 +450,7 @@ for d in ("core/scripts", "core/helpers", "scripts", "scripts/hooks"):
 # Three naming shapes are in use; all three are the fixture layer, not a mechanism.
 def is_fixture(name):
     return (name.startswith("test-")
-            or name.endswith(("-test.sh", "-test.py")))
+            or name.endswith(("-test.sh", "-test.py", "-test.cjs")))
 
 
 names = {os.path.basename(t): t for t in targets
@@ -512,7 +517,8 @@ found = 0
 for n, t in sorted(names.items(), key=lambda kv: kv[1]):
     # `.mcp.json` launches MCP servers: a script named there IS wired. It counted as "doc"
     # and a server launcher was reported as never invoked (measured 2026-10-09).
-    kinds = {("wired" if r.endswith(("settings.json", ".mcp.json")) or "stop-checks" in r else
+    # A launchd `.plist` starts what it names (2026-12-23: a watcher that runs from one was "never invoked").
+    kinds = {("wired" if r.endswith(("settings.json", ".mcp.json", ".plist")) or "stop-checks" in r else
               "ci" if r.endswith((".yml", ".yaml")) else
               "called" if r.endswith((".sh", ".py", ".cjs", ".js")) else "doc")
              for r in refs[n]}

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# covers: decision-presentation-gate
+# covers: decision-presentation-gate check-scope
 # Fixture for helpers/decision-presentation-gate.cjs - both directions.
 # The must-block case is the incident (2026-10-26, Windows instance): asked "is anything open for
 # me?", the reply listed four operator decisions in prose without a question mark.

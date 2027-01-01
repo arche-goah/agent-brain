@@ -234,6 +234,8 @@ const deepDec = { key: 'deep-check-coherence-scan', question: 'run it?', recomme
 const noDec = idx.filter(i => i.key !== 'c').concat({ key: 'c', severity: 'P1', exit: 'ai-does-it' })
 quiet('exits: a suggested deep check presented without an index entry passes', exd(noDec, 4, [deepDec], ['coherence-scan']))
 quiet('exits: a deep-check decision does not count against the three', exd(many, 4, [...three, deepDec], ['coherence-scan']))
+quiet('exits: a PARTIAL deep check is presented under its plain name', exd(noDec, 4, [deepDec], deepNames(['deep check suggested: coherence-scan PARTIAL (args partial: {since: "2026-12-14"}) — 10 finding(s) came back — price: x'])))
+loud('control: its line names no other check', exd(noDec, 4, [{ ...deepDec, key: 'deep-check-memory-dream' }], deepNames(['deep check suggested: coherence-scan — 6 new rules — price: x'])), 'present min(3, n)')
 loud('exits: a deep-check decision the head did not suggest is caught', exd(noDec, 4, [deepDec], ['memory-dream']), 'present min(3, n)')
 loud('exits: a deep-check decision without a recommendation is caught', exd(noDec, 4, [{ ...deepDec, recommendation: '' }], ['coherence-scan']), 'no recommendation')
 JS

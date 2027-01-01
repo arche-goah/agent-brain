@@ -263,7 +263,8 @@ Carriers: `core/scripts/local-machinery.py` (session start), `core/scripts/fork-
    2026-10-05): measurement and watcher first, then the instruction, saying what will NOT
    move. Before every turn end: "what do I expect from whom, and how will I learn that it
    has arrived?"
-**Proof is the server's own boot stamp, never its reachability** (`core/docs/reload-watcher.md`).
+**Proof is the server's own boot stamp, never its reachability** (`core/docs/reload-watcher.md`); that it is
+connected again, `--server <name>` reads from the client's own log.
 
 ## Order Fidelity (Auftragstreue) (HARD)
 

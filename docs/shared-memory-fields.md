@@ -42,7 +42,7 @@ Lists are written `[a, b]`, `a, b`, or as `- a` block lines under the key.
   (a request is open until a settled status or an answer names it); the vocabulary above is
   one set for both tools.
 
-## The relation fields: `answers`, `claims`, `closes`
+## The relation fields: `answers`, `claims`, `closes`, `declines`
 
 ```yaml
 metadata:
@@ -58,6 +58,11 @@ which no tool can follow). Because the id is a heading's place that day, a LOG i
 for its headings: at commit (`--staged`) the lint names a heading inserted, edited or removed
 within a day that stays. `open-items.py` keys a LOG request by the same id, so its class and
 repeat counter stay with it when its wording changes.
+
+`declines` (`shared-memory-post.py decline --answers <id>`) says "not on this machine": no access, no such
+program. The request leaves the list of the one who wrote it and stays open for everyone else it reaches. It withdraws the
+writer's own `claims:`, so the next one can take it. A decline stands: whoever can after all writes the answer.
+An `answers:` that says the work was not done closes it for all of them.
 
 ## The condition field: `done`
 

@@ -91,6 +91,7 @@ known:     scripts/alpha_catch_up.py=6
 known:     scripts/open-end-check.py=3
 known:     scripts/feedback-change-check.py=1
 known:     scripts/own-writes.py=3
+known:     scripts/test-shell-segments.sh=1
 known:     scripts/own-writes-test.py=18
 known:     scripts/folder-hygiene.py=6
 known:     scripts/always-loaded.py=4
@@ -98,7 +99,7 @@ known:     scripts/autonomy-diagnose.py=24
 known:     scripts/backprop-report.py=5
 known:     scripts/brain-friction.py=1
 known:     scripts/brain-selftest.sh=3
-known:     scripts/brain-update.sh=7
+known:     scripts/brain-update.sh=5
 note-2026-12-12: scripts/carrier-audit-test.py +3 - read: fixture files written into a temp brain and a path handed to the script
            as an argument; none is compared or written as text
 known:     scripts/carrier-audit-test.py=25
@@ -350,6 +351,8 @@ BLOCK stays silent, which the fixture cannot distinguish from a gate working cor
 pattern:   mktemp -d
 paths:     --include=test-*.sh scripts
 known:     scripts/test-start-check.sh=1
+known:     scripts/test-crash-recorder.sh=1
+known:     scripts/test-train-full-run.sh=1
 known:     scripts/test-person-text.sh=1
 known:     scripts/test-alpha-catch-up.sh=1
 known:     scripts/test-pr-form.sh=1
@@ -367,6 +370,8 @@ known:     scripts/test-autonomy-diagnose.sh=1
 known:     scripts/test-basics-hint.sh=1
 known:     scripts/test-core-push-lint-member.sh=1
 known:     scripts/test-bootstrap-brain.sh=1
+known:     scripts/test-bootup-compact.sh=1
+note-2026-12-27: scripts/test-bootup-compact.sh +1 - read: the temp folder reaches bash and its stub script only, no native process
 known:     scripts/test-bootup-deadlines.sh=1
 known:     scripts/test-bootup-auto-update.sh=1
 known:     scripts/test-bootup-declared-alpha.sh=1
@@ -485,6 +490,7 @@ known:     scripts/test-root-files-gate.sh=1
 known:     scripts/test-run-keeper.sh=1
 known:     scripts/test-secret-guard.sh=1
 known:     scripts/test-session-areas.sh=1
+known:     scripts/test-session-bootup-bg.sh=1  # CLAUDE_PROJECT_DIR and the paths python reads go through native(); 2026-12-06
 known:     scripts/test-session-scope.sh=1
 known:     scripts/test-claim-write-gate.sh=1
 known:     scripts/test-session-closing.sh=1
@@ -954,7 +960,7 @@ known:     scripts/lesson-carriers.py=4
 known:     scripts/live-doc-lint.py=2
 known:     scripts/memory-lint-test.py=1
 known:     scripts/memory-lint.py=1
-known:     scripts/open-items.py=11
+known:     scripts/open-items.py=10
 known:     scripts/orphan-check.py=2
 known:     scripts/os-traps-export.py=3
 known:     scripts/pending-clauses.py=3
@@ -1018,6 +1024,7 @@ FAIL lines and summary — so stdout is pinned at import, like lesson-carriers.p
 2026-10-31, open-items.py 8 -> 9 after the same question: the new site is the no-owner note
 (`note: open PRs not looked for — …`); the bootup and open-items-gate.cjs parse this output, and
 the script pins stdout in `main()`, so the em dash leaves as UTF-8 on every platform.
+2026-12-31, open-items.py 11 -> 10: the item line is built in `line_of()` and printed there; same bytes, same pin.
 
 2026-11-12, the stderr half (agent-brain #522, ubuntu CI): the fixture loop runs Python under
 `PYTHONIOENCODING=cp1252`; `scripts/start-findings.py` pinned stdout and stdin but not stderr, an error line
@@ -1316,7 +1323,7 @@ without the file — on macOS and Linux the same path is the native one, so the 
 pattern:   publishedText\(|nativePath\(
 paths:     --include=*.cjs helpers
 known:     helpers/content-review-gate.cjs=2
-known:     helpers/git-target.cjs=1
+known:     helpers/git-target.cjs=2  # abs() and knownDir() make the path native before node reads it; read 2026-12-27
 known:     helpers/instance-key-gate.cjs=2
 known:     helpers/public-text-guard.cjs=3
 known:     helpers/merge-targets.cjs=1  # makes the path native before node opens it; read 2026-12-23
@@ -1396,7 +1403,7 @@ known:     scripts/repo-activity-watch.sh=1
 known:     scripts/shared-memory-watch-lock-test.sh=3
 known:     scripts/test-eco-owner.sh=1
 known:     scripts/test-python-probe.sh=1
-known:     scripts/test-review-post.sh=29  # every hit is the array C or N, each filled once before its first use; read 2026-12-23
+known:     scripts/test-review-post.sh=34  # every hit is the array C, N or DP, each filled once before its first use; read 2026-12-27
 instances: 3
 repeat:    no
 status:    closed

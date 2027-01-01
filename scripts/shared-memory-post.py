@@ -18,6 +18,9 @@ words. The answerer KNOWS what it answers; this tool makes it write that down.
             written BEFORE the work and after a pull: the request leaves everyone else's list
             and stays on yours until you answer or close it. Refused when someone else
             already claimed it.
+  decline   a file `<area>/decline-<slug>-<date>.md` with `declines: <id>` (passed as --answers): this
+            machine cannot do it, the body says why. The request leaves your list only and stays open
+            for everyone else it reaches. A `reply` that says "not done here" would close it for all.
 
 Every message carries `os:` and `core:` — the writing device's system and core version
 (`core: unknown` when no core checkout is found, never left out).
@@ -38,7 +41,7 @@ writes the `done:` field; open-items.py and shared-memory-index.py measure it
 (scripts/request_done.py) and show the request as settled with its evidence once every
 condition reads met - no reply needed. A form request_done.py cannot read is refused here.
 
-Usage: shared-memory-post.py request|reply|note|claim --area AREA --to A[,B] --title TEXT
+Usage: shared-memory-post.py request|reply|note|claim|decline --area AREA --to A[,B] --title TEXT
          [--body TEXT | --body-file PATH] [--answers ID[,ID]] [--status S] [--repo DIR]
          [--date YYYY-MM-DD] [--check-on OS[,OS]] [--done COND[,COND]] [--push [--trailer LINE]...]
 Exit 0 = written (with --push: and pushed), 2 = refused (nothing written), 3 = written, but not pushed.
@@ -63,13 +66,14 @@ _parties = import_module("shared-memory-parties")
 _lint = import_module("shared-memory-lint")
 _device = import_module("device-status")
 
-STATUS = {"request": "open", "reply": "answered", "note": "info", "claim": "info"}
+STATUS = {"request": "open", "reply": "answered", "note": "info", "claim": "info", "decline": "info"}
+RELATION = {"reply": "answers", "claim": "claims", "decline": "declines"}   # the field each kind writes
 HANDOVER_AREAS = ("core", "ops")   # core and AI mechanics, what touches several brains
 
 
 def foreign_claims(repo: Path, target: str, me: set[str]) -> list[str]:
-    """Who else already claimed `target` (a file stem or a LOG id) in the working tree."""
-    out = []
+    """Who else already claimed `target` (a file stem or a LOG id) in the working tree and has not declined it since."""
+    out, declined = [], set()
     for p in repo.rglob("*.md"):
         if ".git" in p.parts:
             continue
@@ -78,10 +82,22 @@ def foreign_claims(repo: Path, target: str, me: set[str]) -> list[str]:
             continue
         head = text.split("\n---", 1)[0]
         von = (re.search(r"^\s+von:\s*(\S+)", head, re.M) or [None, "?"])[1]
-        row = re.search(r"^\s+claims:(.*)$", head, re.M)
-        if row and target in row.group(1) and von.lower() not in me:
-            out.append(f"{von} ({p.relative_to(repo).as_posix()})")
-    return out
+        rows = {f: v for f, v in _parties.relation_rows(head) if f in ("claims", "declines") and target in v}
+        if "declines" in rows:
+            declined.add(von.lower())
+        elif rows and von.lower() not in me:
+            out.append((von, p.relative_to(repo).as_posix()))
+    return [f"{von} ({rel})" for von, rel in out if von.lower() not in declined]
+
+
+def own_decline(repo: Path, target: str, me: set[str]) -> str:
+    """This machine's own decline of `target`: a claim beside it would read as withdrawn (deep read of #1321)."""
+    for p in repo.glob("*/decline-*.md"):
+        head = p.read_text(encoding="utf-8", errors="replace").split("\n---", 1)[0]
+        von = (re.search(r"^\s+von:\s*(\S+)", head, re.M) or [None, "?"])[1]
+        if von.lower() in me and any(f == "declines" and target in v for f, v in _parties.relation_rows(head)):
+            return p.relative_to(repo).as_posix()
+    return ""
 
 
 def refuse(msg: str) -> int:
@@ -653,8 +669,8 @@ def main() -> int:
         if unknown:
             return refuse(f"addressee(s) not in parties.json: {', '.join(unknown)}")
     answers = [x.strip() for x in a.answers.split(",") if x.strip()]
-    if a.kind in ("reply", "claim") and not answers:
-        return refuse(f"a {a.kind} names what it {'answers' if a.kind == 'reply' else 'takes'}: "
+    if a.kind in RELATION and not answers:
+        return refuse(f"a {a.kind} names what it {RELATION[a.kind]}: "
                       "--answers <file stem or LOG id>")
     targets = _lint.known_targets(a.repo) if answers else set()
     for x in answers:
@@ -666,9 +682,23 @@ def main() -> int:
         taken = foreign_claims(a.repo, key, {t.lower() for t in me}) if a.kind == "claim" else []
         if taken:
             return refuse(f"'{x}' is already claimed by {'; '.join(taken)} - the work is theirs")
+        own = own_decline(a.repo, key, {t.lower() for t in me}) if a.kind == "claim" else ""
+        if own:
+            return refuse(f"this machine declined '{x}' in {own}, and the decline stands: do the work and reply, or remove that entry first")
     status = (a.status or STATUS[a.kind]).lower()
     if status not in _lint.VALID_STATUS:
         return refuse(f"status '{status}' is not in {sorted(_lint.VALID_STATUS)}")
+    # `--body <path>` (2026-12-27: three entries went out whose whole text was the path of a temp file on the posting machine)
+    word = a.body.strip()
+    if not a.body_file and word and "\n" not in word and len(word) < 1000 \
+            and (Path(word).is_absolute() or re.fullmatch(r"/[^/\s]+/\S+", word)) \
+            and (Path(word).is_file() or not re.search(r"\s", word)):   # "/mcp is needed" is a text, a folder may hold a space;
+        # `/tmp/x.md` is not absolute for Python on Windows and is a path all the same (review of #1325)
+        if not Path(word).is_file():
+            print(f"shared-memory-post: the body is only a path, and there is no such file: {word} - pass the text, or --body-file <file>", file=sys.stderr)
+            return 2
+        a.body_file = word
+        print(f"--body names a file: its text is the body ({word})")
     body = Path(a.body_file).read_text(encoding="utf-8") if a.body_file else a.body
     # A reply or claim reports on a check (its own, or the one it takes) and goes back to its sender; only a
     # request or note can ASK one (2026-11-06, Windows instance: a reply "I run the Windows hand check at the
@@ -792,7 +822,7 @@ def main() -> int:
                if d != von.lower() and d not in handed]
         meta.append(f"  next: {', '.join(nxt)}")
     if answers:
-        meta.append(f"  {'claims' if a.kind == 'claim' else 'answers'}: {', '.join(answers)}")
+        meta.append(f"  {RELATION.get(a.kind, 'answers')}: {', '.join(answers)}")
     if dropped:
         meta.append(f"  except: {', '.join(dropped)}")
     if a.one_machine:
@@ -874,7 +904,7 @@ def pull_first(repo: Path) -> str:
     fetch, and if behind, fast-forward while the tree is clean; behind with local changes = refuse
     and write nothing. Offline (fetch fails) or no upstream: say so on stderr and go on - the hook
     still guards the commit."""
-    f = _git(repo, "fetch", "-q")
+    f = _git(repo, "fetch", "-q", NO_FETCH_HEAD)
     if f is None or f.returncode != 0:
         print("note: could not fetch the shared memory - posting on the local state", file=sys.stderr)
         return ""
@@ -888,9 +918,9 @@ def pull_first(repo: Path) -> str:
         return (f"the checkout is {behind} commit(s) behind its upstream and has local changes - nothing was written. "
                 "Commit or settle your changes, `git pull --ff-only` (with an own commit: `git pull --rebase`, the "
                 "repo's README form), then post again")
-    p = _git(repo, "pull", "-q", "--ff-only")
+    p = _git(repo, "merge", "-q", "--ff-only", "@{u}")
     if p is None or p.returncode != 0:
-        return (f"the checkout is {behind} commit(s) behind and `git pull --ff-only` failed - nothing was written: "
+        return (f"the checkout is {behind} commit(s) behind and cannot be fast-forwarded - nothing was written: "
                 + ((p.stderr or "").strip().splitlines() or ["(no output)"])[-1]
                 + " - with an own commit: `git pull --rebase`, the repo's README form, then post again")
     print(f"pulled {behind} commit(s) before writing", file=sys.stderr)
@@ -898,6 +928,9 @@ def pull_first(repo: Path) -> str:
 
 
 PUSH_TRIES = 6
+# FETCH_HEAD is one file for the whole checkout: with this fetch beside the `git pull` of a second session both wrote the
+# branch into it, and the pull ended in "Cannot rebase onto multiple branches" (macOS instance, twice on 2027-01-01)
+NO_FETCH_HEAD = "--no-write-fetch-head"
 GENERATED = ("INDEX.md", "OPEN.md")   # written by shared-memory-index.py alone: never merged, always written anew
 
 
@@ -933,11 +966,17 @@ def ahead(repo: Path) -> list[str]:
     return r.stdout.split() if r is not None and r.returncode == 0 else []
 
 
+# The pre-commit hook refuses a commit on a checkout the upstream moved past, so that its push is not refused later. Here the
+# push below answers that by itself; refused at the commit, the entry stayed staged and held the next post too (2 of 6 posts
+# on 2026-12-27, Windows). The hook's own switch, for this commit only: every other check of it still runs.
+COMMIT = ("-c", "brain.preCommitFetch=false", "commit", "-q")
+
+
 def commit_and_push(repo: Path, paths: list[str], subject: str, trailers: list[str]) -> int:
     tail = "\n\n" + "\n".join(t.strip() for t in trailers) if trailers else ""
     r = _git(repo, "add", "--", *paths)
     if r is not None and r.returncode == 0:
-        r = _git(repo, "commit", "-q", "-m", subject + tail, "--", *paths, timeout=300)
+        r = _git(repo, *COMMIT, "-m", subject + tail, "--", *paths, timeout=300)
     if r is None or r.returncode != 0:
         print(f"NOT pushed: the commit failed - {_last(r)}")
         print("the written files are in place: " + " ".join(paths))
@@ -973,7 +1012,7 @@ def rebase_own(repo: Path, own: list[str], tail: str) -> str:
     which would hit whatever HEAD is by then. `own` follows the new shas. '' = done, or worth another try."""
     if ahead(repo) != own:
         return ""                                    # the check before the next push says it
-    f = _git(repo, "fetch", "-q")
+    f = _git(repo, "fetch", "-q", NO_FETCH_HEAD)
     if f is None or f.returncode != 0:
         return "the push was rejected and the fetch failed - " + _last(f)
     r = _git(repo, "-c", "rebase.autoStash=false", "rebase", "-q", "@{u}", timeout=300)
@@ -1000,7 +1039,7 @@ def rebase_own(repo: Path, own: list[str], tail: str) -> str:
     pages = [p for p in changed_paths(repo) if p.rsplit("/", 1)[-1] in GENERATED]
     if pages:
         _git(repo, "add", "--", *pages)
-        c = _git(repo, "commit", "-q", "-m", "index: pages written anew after a rebase" + tail, "--", *pages, timeout=300)
+        c = _git(repo, *COMMIT, "-m", "index: pages written anew after a rebase" + tail, "--", *pages, timeout=300)
         if c is None or c.returncode != 0:           # the same hook: give the pages back, the next try writes them again
             _git(repo, "restore", "--staged", "--worktree", "--", *pages)
         else:

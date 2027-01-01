@@ -88,6 +88,14 @@ def effective_checks(root):
     return (checks, "") if isinstance(checks, list) else (None, "the list is no array")
 
 
+def is_day(s):
+    """A real calendar day written YYYY-MM-DD."""
+    try:
+        return datetime.date.fromisoformat(s).isoformat() == s
+    except ValueError:
+        return False  # CHECK-OK: no date - the caller says so out loud
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
@@ -152,7 +160,15 @@ def main(argv=None):
             continue
         countable = not rows or any("would_block" in e for e in rows)
         dec = c.get("decided") if isinstance(c.get("decided"), dict) else {}
-        decided = bool(dec.get("on") and dec.get("until"))
+        # `until` counts only as YYYY-MM-DD: compared as text, 31.12.2026 or a bare number kept a log quiet for good
+        # (review of #1258). Any other form is no decision, and the line says why.
+        until = str(dec.get("until") or "")
+        on = str(dec.get("on") or "")
+        decided = is_day(on) and is_day(until) and on <= until
+        if until and not decided:
+            why = ("no date as YYYY-MM-DD" if not is_day(until) else "but not when it was taken (`on`)" if not on
+                   else f"but it was taken `on` {on!r}, " + ("a day after that" if is_day(on) else "no day"))
+            print(f"!! {label}: its decision names until {until!r}, {why} - it does not count")
         if not countable and not decided:
             due += 1
             print(f"!! {head}blocks NOT countable - no entry carries a would_block field; "
@@ -166,7 +182,7 @@ def main(argv=None):
         # `until`; past it, the decision is due again, with its date. That holds for a log without would_block too.
         if decided:
             said = f"decided {dec['on']}: {dec.get('state', '?')}"
-            if a.today <= str(dec["until"]):
+            if a.today <= until:
                 print(f"   {line} - {said}, next look {dec['until']}")
                 continue
             due += 1

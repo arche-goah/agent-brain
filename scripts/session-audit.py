@@ -65,6 +65,7 @@ END_MARK = "=== END BOOTUP ==="
 TRUNC = "[... truncated at 32 KiB]"
 ABORT = "session-bootup aborted early"
 BOOTUP = re.compile(r"session-bootup\.sh")
+BG_HANDOFF = "being built in the background"
 CLOSE_SKILL = re.compile(r'"name"\s*:\s*"Skill"\s*,\s*"input"\s*:\s*\{\s*"skill"\s*:\s*"(?:[\w.-]+:)?session-close"')
 CLOSE_STEP = re.compile(r"session-closing\.sh[^\"\n]{0,80}--pre-commit")
 # A large hook output is stored as a preview plus a file; the end marker lives in the file.
@@ -150,8 +151,14 @@ def judge(path):
                         # through (measured 2026-10-14: 77 classify lines filled the cap) — a cut
                         # without the abort note is a long report, not a failed start.
                         done = END_MARK in text or (TRUNC in text and ABORT not in text)
-                        start = {"state": "ok" if done else "incomplete", "ms": a.get("durationMs") or 0,
-                                 "source": src}
+                        # A background start (session-bootup-bg.sh) hands the start off and delivers the report
+                        # with a prompt or a fetch (2026-12-07: every such start was read as "aborted partway").
+                        handed = BG_HANDOFF in text
+                        start = {"state": "ok" if done else ("handed" if handed else "incomplete"),
+                                 "ms": a.get("durationMs") or 0, "source": src}
+                continue
+            if start and start["state"] == "handed" and "session-bootup-bg" in line and END_MARK in line:
+                start["state"] = "ok"
                 continue
             if '"type":"user"' not in line.replace(" ", "") or "tool_result" in line:
                 continue
@@ -171,6 +178,10 @@ def judge(path):
         end = "headless"
     else:
         end = "closed" if closed else ("empty" if prompts == 0 else "unclosed")
+    if start and start["state"] == "handed":  # handed off, never delivered: with a prompt that is a lost report
+        # a one-shot run is not asked to fetch it (session-bootup-bg.sh): nothing was lost there
+        start["state"] = "ok" if prompts == 0 or end == "headless" else "incomplete"
+        start["handed"] = True
     return {"end": end, "prompts": prompts, "first": first_ts, "last": last_ts, "start": start, "entry": entry}
 
 
@@ -213,7 +224,9 @@ def running_sessions():
     return ids
 
 
-def scan(tdir, state, current, window_start, use_cache=True, now=None):
+def scan(tdir, state, current, window_start, use_cache=True, now=None, delivered=None):
+    """`delivered`: the folder where session-bootup-bg.sh marks a report it handed over (<sid>.delivered). A report the
+    AI fetched leaves no readable trace in the transcript (2026-12-20: four delivered starts listed as aborted)."""
     now = now or datetime.datetime.now().timestamp()
     cache = state.setdefault("cache", {}) if use_cache else {}
     out, live = [], 0
@@ -243,6 +256,9 @@ def scan(tdir, state, current, window_start, use_cache=True, now=None):
             except OSError:
                 continue
             cache[sid] = {"key": key, "v": v}
+        # outside the cache: a verdict cached before the marker was read is corrected too
+        if delivered and (v.get("start") or {}).get("state") == "incomplete" and (delivered / f"{sid}.delivered").is_file():
+            v = {**v, "start": {**v["start"], "state": "ok"}}
         out.append((sid, v))
     return out, live
 
@@ -256,6 +272,8 @@ def findings(verdicts):
             # (operator 2026-10-15: "I don't know that either — it has to be cleared up").
             what = (f"its session start was cancelled by the hook timeout after {round((s['ms'] or 0) / 1000)} s — the start report never arrived"
                     if s["state"] == "cancelled" else
+                    "its start report was built in the background and never reached the session - .claude-state/bootup-bg/ holds what was built"
+                    if s.get("handed") else
                     "its session-bootup script aborted partway — checks after the break did not run")
             what += ("; the session itself ended with session-close, so its work was saved" if v["end"] == "closed"
                      else "; the session itself ended without session-close — see its own line")
@@ -323,7 +341,8 @@ def main():
             state["since"] = (now - datetime.timedelta(days=days)).isoformat(timespec="seconds")
         window_start = datetime.datetime.fromisoformat(state["since"]).timestamp()
 
-    verdicts, live = scan(tdir, state, current, window_start, use_cache=not a.dry_run)
+    verdicts, live = scan(tdir, state, current, window_start, use_cache=not a.dry_run,
+                          delivered=root / ".claude-state" / "bootup-bg")
     if verdicts is None:
         print(f"!! session audit: NOT checked — no transcript directory ({tdir.name})")
         return 2

@@ -65,6 +65,16 @@ refuses "a release review without member lines" "needs one --member" -- --kind r
 refuses "a verdict without a full head" "no full head sha" -- "${C[@]}" --head abc1234
 refuses "a --head that is no sha" "is no sha" -- "${C[@]}" --head HEAD
 refuses "a post without an instance key" "no instance key" SHARED_MEMORY_SELF= -- "${C[@]}"
+DP=(--kind deep --verdict approve --model claude-opus-5-5 --fit "$FIT" --design "$DESIGN" --cost "$COST" --gaps "$GAPS" --details-file "$DET")
+out=$(w REVIEW_POST_AUTHOR_KEY=$OWN -- "${DP[@]}")
+[ "$(cat "$T/rc")" = 0 ] && case "$(printf '%s' "$out" | node "$(native "$RB")" parse)" in *'"kind":"deep"'*) true;; *) false;; esac \
+  && ok "the deep read of the poster's own PR is written and reads back" || bad "own deep read: ${out:0:300}"
+refuses "a deep read of another side's PR" "the building side's" -- "${DP[@]}"
+mkdir -p "$T/reg"; OWN2="$(node -e 'console.log(require(process.argv[1]).keyFor("mac"))' "$(native "$ROOT/helpers/instance-key-gate.cjs")")"
+printf '{"people": {"a": {"github": "a-gh", "devices": {"win": {"os": "windows"}, "mac": {"os": "macos"}}}}}\n' > "$T/reg/parties.json"
+w SHARED_MEMORY_REPO="$(native "$T/reg")" REVIEW_POST_AUTHOR_KEY=$OWN2 -- "${DP[@]}" > "$T/two.txt"
+[ "$(cat "$T/rc")" = 0 ] && ok "a deep read from the second device of the same party is written" || bad "second device: $(head -c 300 "$T/two.txt")"
+refuses "a deep read without its content lines" "--gaps is missing" REVIEW_POST_AUTHOR_KEY=$OWN -- "${DP[@]}" --gaps ""
 refuses "a content review of the poster's own PR" "your own instance key" REVIEW_POST_AUTHOR_KEY=$OWN -- "${C[@]}"
 refuses "an OS-only post on another instance's PR" "--kind content+os" -- --kind os --os Windows --verdict approve --model claude-opus-5-5 --details-file "$DET"
 refuses "an OS kind without --os" "needs --os" -- --kind content+os --verdict approve --model claude-opus-5-5 --fit "$FIT" --design "$DESIGN" --cost "$COST" --gaps "$GAPS" --details-file "$DET"
@@ -119,9 +129,17 @@ out=$(env SHARED_MEMORY_SELF=win REVIEW_POST_LIVE_HEAD=$H REVIEW_POST_AUTHOR_KEY
 # --- --answers: a named request is resolved in the shared memory and its closing reply line is printed
 mkdir -p "$T/sm/core"; printf -- '---\nmetadata:\n  von: other-mac\n  status: open\n---\nplease review\n' > "$T/sm/core/request-review-5.md"
 out=$(env SHARED_MEMORY_REPO="$(native "$T/sm")" SHARED_MEMORY_SELF=win REVIEW_POST_LIVE_HEAD=$H REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" "$(native "$WRITER")" o/r 5 --head $H "${C[@]}" --answers request-review-5 2>&1); rc=$?
-case "$out" in *"shared-memory-post.py reply --area core --to other-mac "*"--answers request-review-5 --status answered"*) [ "$rc" = 0 ] && ok "--answers prints the reply that closes the request, to its author in its area" || bad "answers rc=$rc";; *) bad "answers line: ${out:0:400}";; esac
+case "$out" in *"/shared-memory-post.py\" reply --area core --to other-mac "*"--answers request-review-5 --status answered"*) [ "$rc" = 0 ] && ok "--answers prints the reply that closes the request, to its author in its area" || bad "answers rc=$rc";; *) bad "answers line: ${out:0:400}";; esac
 out=$(env SHARED_MEMORY_REPO="$(native "$T/sm")" SHARED_MEMORY_SELF=win REVIEW_POST_LIVE_HEAD=$H REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" "$(native "$WRITER")" o/r 5 --head $H "${C[@]}" 2>&1)
 case "$out" in *"shared-memory-post.py"*) bad "a review without --answers prints a closing line";; *) ok "  ... and without --answers no closing line";; esac
+# a quoted path in front is no call in PowerShell: plain where it can be, else the line says what to add (review of #1321)
+for exe in "C:/py/python.exe" "C:/a b/python.exe"; do
+  out=$(env SHARED_MEMORY_REPO="$(native "$T/sm")" SHARED_MEMORY_SELF=win REVIEW_POST_LIVE_HEAD=$H REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" -c "import sys, runpy; sys.executable = '$exe'; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')" "$(native "$WRITER")" o/r 5 --head $H "${C[@]}" --answers request-review-5 2>&1 | tr -d '\r')   # Python ends its lines with CRLF on Windows
+  case "$exe" in *" "*) want="in PowerShell put \`& \` in front):
+\"$exe\" \"";; *) want="leaves them open):
+$exe \"";; esac
+  case "$out" in *"$want"*) ok "the reply line runs in PowerShell: $exe";; *) bad "reply line for $exe: ${out:0:600}";; esac
+done
 refuses "--answers naming no request in the shared memory" "no such request" SHARED_MEMORY_REPO="$(native "$T/sm")" -- "${C[@]}" --answers request-nowhere
 refuses "--answers with a glob character" "not a file stem" SHARED_MEMORY_REPO="$(native "$T/sm")" -- "${C[@]}" --answers 'request-*'
 refuses "--answers with a path" "not a file stem" SHARED_MEMORY_REPO="$(native "$T/sm")" -- "${C[@]}" --answers ../core/request-review-5

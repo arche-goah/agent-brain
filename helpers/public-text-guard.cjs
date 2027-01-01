@@ -557,6 +557,11 @@ function ownGuardFixture(file, cwd) {
   } catch (e) { return false; }
 }
 
+// A gate's test feeds post commands to it as strings. scriptBodies() leaves a fixture out by the core's convention, its name
+// and a `covers:` line; one that has only the name is told so (2026-12-23: a brain's own gate test, held twice as a post).
+const fixtureHint = (script) => (script && /^(?:test-.+\.sh|test_.+\.py|.+-test\.py)$/.test(String(script).split(/[\\/]/).pop())
+  ? '.\nA test that posts nothing says so in its first six lines, `# covers: <the gate it tests>`, and is then not read as posts' : '');
+
 // `script`: set when `input` carries the text of a local script the command runs (scriptBodies,
 // published-text.cjs) - its command lines are read as the outer command is, one level deep. Text a
 // script composes at run time (`$1`, a variable, `$(printf …)` output) is beyond any reading of its
@@ -652,6 +657,17 @@ function gate(input, script) {
         { stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).toString().replace(/\s+\d+\s+[+-]\d{4}\s*$/, '');
       const who = 'the commit author - set git config --local user.name/user.email to the account and its noreply address';
       scanAuthor(ident, who);
+      // The advice above is already followed when the address is a noreply one: then the login is missing in the list, and
+      // the message says that (2026-12-27: a collaborator's clone was right, its brain's list had no `accounts`).
+      // Only for text that can be a login: a full name with a space in both fields is a person, not an account.
+      const login = (/<(?:\d+\+)?([a-z\d][a-z\d-]*(?:\[bot\])?)@users\.noreply\.github\.com>/i.exec(ident) || [])[1];
+      if (login && ident.startsWith(login + ' <') && !accounts.some((x) => x.toLowerCase() === login.toLowerCase())) {
+        for (const [w, where] of found) {
+          if (where === who) found.set(w, names.includes(login.toLowerCase())
+            ? `the commit author - the login "${login}" is itself a word of the watch list, \`accounts\` does not free it`
+            : `the commit author - the login "${login}" is missing under \`accounts\` in .claude/rules/leak-names.json; that list is this brain's own decision, only a login that is public anyway belongs there`);
+        }
+      }
     } catch (e) { /* no identity: git refuses the commit itself */ }
     // ...and an author the command names itself overrides the clone's: --author, -c user.name/user.email, a
     // GIT_AUTHOR_*/GIT_COMMITTER_* prefix or a PowerShell $env: assignment (review of #1051, Windows instance: each
@@ -673,7 +689,7 @@ function gate(input, script) {
       `BLOCKED (public-text-guard): text for ${target} carries what the core's leak-scan refuses: ` +
       leaks.slice(0, 5).map((l) => `${l.check} "${l.match}"`).join(', ') + '.\n' +
       'A home path, a private address, a MAC or a personal mail address is instance material - write a placeholder\n' +
-      '(<home>, the device role, the noreply address). Same patterns as scripts/leak-scan.py, read through it.');
+      '(<home>, the device role, the noreply address). Same patterns as scripts/leak-scan.py, read through it' + (fixtureHint(script) || '.'));
     return 2;
   }
   if (unreadable.length) {
@@ -682,7 +698,7 @@ function gate(input, script) {
       'Unsure means stricter in public. A shell variable: write the text to a file and pass it (--body-file <file>,\n' +
       '-F body=@<file>) or put it literally into the command. A file: give its native absolute path (on Windows\n' +
       'C:/... not /c/...; cygpath -m <file>) and make sure it exists. Watch list: .claude/rules/leak-names.json +\n' +
-      'parties.json of the shared memory');
+      'parties.json of the shared memory' + fixtureHint(script));
     return 2;
   }
   const words = [...found].map(([w, where]) => `"${w}" (${where})`).join(', ');
@@ -690,7 +706,7 @@ function gate(input, script) {
     `BLOCKED (public-text-guard): text for ${target} names someone from the watch list: ${words}.\n` +
     'Public text names no person and no machine id. Say what the party IS: "the operator", "a collaborator",\n' +
     '"the macOS instance", "the Windows instance". Already posted? Delete and re-post - an EDIT keeps the old\n' +
-    'text in the edit history. Watch list: .claude/rules/leak-names.json + parties.json of the shared memory');
+    'text in the edit history. Watch list: .claude/rules/leak-names.json + parties.json of the shared memory' + fixtureHint(script));
   return 2;
 }
 

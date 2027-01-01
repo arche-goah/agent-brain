@@ -826,6 +826,14 @@ open items. Incident the same evening: closing messages carried "96 / 100 / 99 f
 the operator's dashboard showed 54 changes; the operator could not tell the two objects apart. The count
 demands of open-items-gate and the total in the head line of open-items.py were removed at the source.)
 
+(Operator decision 2026-12-26, translated: "evaluate now and, if nothing speaks against it, bring it into the core as the
+default". Evaluation on one macOS instance, 162 starts 2026-12-06 to 12-26: the report took a median of 49 s, p90 88 s,
+at most 259 s; the first prompt came a median of 2 s after the start, before the report in 160 of 162; first answer a
+median of 8 s after the prompt; 161 reports complete, 156 delivered, none of the other six in a session that went on.
+Counted again the same day for whether a fetched report was READ: 2 of 67 were not - the AI had looked into the fetch's
+output while it was still empty and passed over the completion notice. Hence "after its completion notice", and
+open-items-gate reads a fetched report as arrived. Before: the first reply waited for the report, up to 120 s.)
+
 #### Wording before the 2026-10-20 diet
 
 Rule now: `rules/intelligence.md` § Session Start (mechanical + Claude's part). The full wording it was condensed from, verbatim:
@@ -1305,6 +1313,16 @@ OS said OK — nothing asked for a design verdict; three collaborator PRs were a
 fixtures and an OS run, one of them carrying a second copy of a dispatcher rule in another language.
 Built: `helpers/content-review-gate.cjs`, data `pr-risk.json` (families, not versions), `docs/content-review.md`
 (the questions, the risk criteria, agent vs. session decided by the work, not asked of the operator).
+
+#### The effort is set per task, on purpose (2026-12-31)
+
+The operator, translated: "can you now set model + effort for agents? I would like to use that cleanly and on purpose,
+depending on the task, also for the reviews of PRs etc.: choose the reasoning level by severity". Measured the same day
+on that machine, from the agents' transcripts (every assistant line names its `effort`): of 1124 agents on the current
+models 1123 had run at `medium`, one at `max`; 115 of the medium ones had a brief that named a high risk and a review.
+Nobody had chosen it. The call's `effort` parameter (Claude Code 2.1.292) tells the agent to leave it alone unless the
+operator or a rule asks for it, so the rule has to ask. Built on what is there: the brief's `Model:` line, its record
+and its reader, and one block in `pr-risk.json`; a note, no new hold.
 
 #### A refused file is returned as text (2026-10-26)
 

@@ -77,14 +77,21 @@ const PATHLIKE = /^[^\s$`*?{}]+$/;
 const looksPath = (w) => PATHLIKE.test(w) && (w.includes('/') || /\.[A-Za-z0-9]{1,6}$/.test(w));
 // inline code that writes a file (python -c / node -e): the literal paths in it are its targets
 const CODE_WRITES = /open\s*\([^)]*,\s*["'][wax]b?\+?["']|\.write_text\s*\(|\.write_bytes\s*\(|writeFileSync\s*\(|appendFileSync\s*\(|shutil\.(copy|move)|os\.(remove|rename|replace)\s*\(/;
+// open("x", "r+") and every other mode that writes, for the path written there alone: in CODE_WRITES these modes would make
+// every literal beside them a target (review of #1317)
+const LITERAL_WRITE = /(?<![\w.])open\s*\(\s*[rbu]*["']([^"'\n]+)["']\s*,\s*(?:mode\s*=\s*)?["'][rbt]*[wax+][bt+]*["']/g;
+// open(sys.argv[N], "w"), its path at most lengthened by a literal
+const ARGV_WRITE = /(?<![\w.])open\s*\(\s*(?:(?:sys\.)?argv\s*\[\s*(\d+)\s*\](?:\s*\+\s*["']([^"'\n]*)["'])?|os\.path\.join\s*\(\s*(?:sys\.)?argv\s*\[\s*(\d+)\s*\]\s*,\s*["']([^"'\n]*)["']\s*\))\s*,\s*(?:mode\s*=\s*)?["'][rbt]*[wax+][bt+]*["']/g;
 const CODE_LITERALS = /["']([^"'\n]{2,300})["']/g;
 // interpreter names: python, python3, python3.12, the Windows launcher py, node, perl, ruby (an .exe suffix too)
 const INTERP = /^(?:py|python[\d.]*|node|perl|ruby)(?:\.exe)?$/i;
-// The interpreters reading their script from a heredoc: [{ node, body }]. Line by line, an end line looked up by its first
+// The interpreters reading their script from a heredoc: [{ args, node, body }]. Line by line, an end line looked up by its first
 // word: the one pattern this was took 247 s on 20 kB of a text that repeats `node <<` (review of #1174, 2026-12-22).
 function interpHeredocs(cmd) {
   const lines = String(cmd).split('\n'), ends = new Map(), out = [];
   lines.forEach((l, i) => { const w = (/^[ \t]*(\w+)/.exec(l) || [])[1]; if (w) ends.has(w) ? ends.get(w).push(i) : ends.set(w, [i]); });
+  // `moved`: a folder change in front of the interpreter; one in the body or behind it moves nothing (review of #1317)
+  const CD = /(?:^|[\s;&|(])(?:cd|pushd)\s/, cdLine = lines.findIndex((l) => CD.test(l));
   for (let i = 0; i < lines.length; i++) {
     const at = /(?:^|[\s;&|(\/])(?:py|python[\d.]*|node)(?:\.exe)?\s/.exec(lines[i]);
     if (!at) continue;
@@ -92,7 +99,10 @@ function interpHeredocs(cmd) {
     for (const m of rest.matchAll(/<<-?\s*(['"]?)(\w+)\1/g)) {
       const end = m.index < at[0].length ? undefined : (ends.get(m[2]) || []).find((k) => k > i + 1);
       if (end === undefined) continue;
-      out.push({ node: /(?:^|[\s;&|(\/])node(?:\.exe)?\s/.test(rest.slice(0, m.index)), body: lines.slice(i + 1, end).join('\n') });
+      const ws = words(segments(rest.replace(/^[\s;&|(\/]/, '').replace(m[0], ' '))[0] || ''), args = [];
+      for (let k = 0; k < ws.length; k++) { if (ws[k].redirect) { k++; continue; } args.push(ws[k].w); }
+      const moved = cdLine >= 0 && (cdLine < i || (cdLine === i && CD.test(lines[i].slice(0, at.index + 1))));
+      out.push({ moved, args: args.includes('-') ? args.slice(args.indexOf('-') + 1) : [], node: /(?:^|[\s;&|(\/])node(?:\.exe)?\s/.test(rest.slice(0, m.index)), body: lines.slice(i + 1, end).join('\n') });
       i = end - 1; break;   // the end line may open the next one
     }
   }
@@ -208,13 +218,51 @@ function constantWrites(code) {
   return proven && readsOnly(text) ? targets : null;
 }
 
+// The names one statement binds, word by word: a pattern with an open end here took 29 s on 120 kB of blanks, and a gate that
+// answers late passes the call (deep read of #1317).
+function boundIn(st) {
+  const t = st.match(/\w+|:=|==|[=(),]/g) || [], out = new Set();
+  if (/\b(?:global|nonlocal|def|class|lambda|import)\b/.test(st)) return new Set(t);
+  const left = t.slice(0, Math.max(0, t.indexOf('=')));
+  if (!left.some((w, k) => w === '(' && k && /\w/.test(left[k - 1]))) left.forEach((w) => out.add(w));   // f(x=1) binds nothing
+  for (let k = 0; k < t.length; k++) {
+    if (t[k] === ':=' && k) out.add(t[k - 1]);
+    else if (t[k] === 'for') for (; k < t.length && t[k] !== 'in'; k++) out.add(t[k]);
+    else if (t[k] === 'as') for (k++; k < t.length; k++) { out.add(t[k]); if (t[k] !== '(' && t[k] !== ',' && t[k + 1] !== ',') break; }
+  }
+  return out;
+}
+
+// `p = sys.argv[1]` read as what it stands for, when p is bound once: `s=open(p).read(); open(q,"w")` reads p, writes q.
+// Read up to where a script moves its arguments along (`sys.argv.pop(1)`, `del sys.argv[1]`, `sys.argv = ...`).
+function argvNames(code) {
+  if (!/\bargv\b/.test(code)) return '';
+  const count = new Map(), names = new Map();
+  for (const st of code.split(/[;\n]/)) for (const w of boundIn(st)) count.set(w, (count.get(w) || 0) + 1);
+  for (const st of code.split(/[;\n]/)) {
+    const m = /^\s*(\w+)\s*=\s*(?:sys\.)?argv\s*\[\s*(\d{1,4})\s*\]\s*$/.exec(st);
+    if (m && count.get(m[1]) === 1) names.set(m[1], `argv[${m[2]}]`);
+  }
+  const moved = code.search(/\bargv\s*(?:\.|=(?!=))|\bdel\s+(?:sys\.)?argv\b/), kept = moved < 0 ? code : code.slice(0, moved);
+  return names.size ? kept.replace(/(?<![\w.])\w+/g, (w) => names.get(w) || w) : kept;
+}
+
 // The literal paths inline code writes (python -c / node -e, or an interpreter reading its script from a heredoc).
-function codeTargets(code, add, python) {
-  if (!CODE_WRITES.test(code)) return;
+function codeTargets(code, add, python, args = []) {
+  // `open(sys.argv[1],"w")` writes the argument (2026-12-27: it was in no list). Beside the literals, never in place of them: two
+  // versions of #1317 left a literal out that looked only read, and both let real writes through (a path put together, a
+  // delete, an argument from a shell variable). A read file is still held now and then: 1 of 95822 commands in 30 days.
+  for (const m of python ? argvNames(code).matchAll(ARGV_WRITE) : []) {
+    const a = args[(m[1] || m[3]) - 1];
+    if (a) add(m[3] ? `${a}/${m[4]}` : a + (m[2] || ''));
+  }
   // a path put together from constants names its file: the other literals are read, or are text (2026-12-17: a script that
   // read a claimed file and wrote `S + 'copy.js'` in a scratch folder was held, every literal in it counted as a target)
   const proven = python && constantWrites(code);
   if (proven) { proven.forEach((p) => add(p, true)); return; }
+  // behind the constant reader, which blanks strings and comments: before it, a call only printed was a target
+  if (python) for (const m of code.matchAll(LITERAL_WRITE)) add(m[1]);
+  if (!CODE_WRITES.test(code)) return;
   // a literal written directly (open("x", "w"), writeFileSync("x")) names the target; only when the code writes
   // through a variable are all its path-like literals taken (the replay incident: p="..."; open(p, "w"))
   const direct = [...code.matchAll(/(?:open|writeFileSync|appendFileSync)\s*\(\s*[rbuf]?["\x27]([^"\x27\n]+)["\x27]\s*,\s*["\x27]?[wax]?/g)]
@@ -268,14 +316,15 @@ function writeTargets(cmd, cwd) {
     }
     else if (INTERP.test(prog)) {
       const ci = rest.findIndex((w) => w === '-c' || w === '-e');
-      codeTargets(ci >= 0 ? rest[ci + 1] || '' : '', add, /^py/i.test(prog));
+      codeTargets(ci >= 0 ? rest[ci + 1] || '' : '', add, /^py/i.test(prog), ci >= 0 ? rest.slice(ci + 2) : []);
     }
   }
   // an interpreter reading its script from a heredoc (`python3 - <<X`, allowed since 2026-12-06) writes what that script
   // writes; the body lines above were split into segments of their own and read as nothing (2026-12-15)
   for (const d of interpHeredocs(cmd)) {
     base = cwd || '';
-    codeTargets(d.body, add, !d.node);
+    // the folder of a `cd` in front is not known here: a relative argument then names nothing
+    codeTargets(d.body, add, !d.node, d.moved ? d.args.map((a) => (path.isAbsolute(a) ? a : '')) : d.args);
   }
   return [...out];
 }
@@ -314,4 +363,24 @@ function commandWords(cmd) {
   return out;
 }
 
-module.exports = { segments, words, writeTargets, fromShellPath, commandWords };
+// A wrapper's own switches, with the value some of them take: `env -C <dir> gh pr merge 21` runs `gh`. The rule patterns and
+// commandWords step over the bare word `env` only, so the program behind a switch was read as an argument (measured
+// 2026-12-31 on the macOS instance: a merge an instance rule holds went past it in exactly this form). Per wrapper the short
+// switches that take a value and the long ones; `env -S` (a command as one string) and `command -v` (a lookup) stay as they are.
+// A value may be a substitution (`$(git rev-parse --show-toplevel)`, one bracket deep, or in backticks) and may hold an escaped
+// blank (Windows review of #1354); the branches share no first character, so a long line is read once.
+const VALUE = `(?:"[^"\\n]*"|'[^'\\n]*'|\\\\[^\\n]|\\$\\((?:[^()\\n]|\\([^()\\n]*\\))*\\)|\`[^\`\\n]*\`|[^\\s;&|()"'\`\\\\])+`;
+// blanks only: across line ends `-u -u` could be read two ways per line, and 40 lines took 9 s (deep read of #1354)
+const B = '[ \\t]';
+const switches = (name, short, long) => [
+  ...(short ? [`-(?:(?![${short}])[A-Za-z0])*[${short}]${B}*${VALUE}`] : []), ...(long ? [`--(?:${long})(?:=|${B}+)${VALUE}`] : []),
+  '--', ...(name === 'command' ? ['-p'] : [`-${name === 'env' ? '(?!S)' : ''}[A-Za-z0]*`, `--(?!split-string)[\\w-]+(?:=${VALUE})?`])].join('|');
+const WRAPPER_SWITCHES = [['env', 'CuP', 'chdir|unset'], ['sudo', 'ughpCrtTUDR', 'user|group|host|prompt|close-from|role|type|chdir|chroot'],
+  ['exec', 'a', ''], ['time', 'fo', 'format|output'], ['command', '', '']]
+  .map(([n, s, l]) => new RegExp(`(?<![^\\s;&|(])(?:[^\\s;&|()"']*/)?${n}(?:${B}+(?:${switches(n, s, l)})(?=\\s))*${B}+`, 'g'));
+/** The command line without these wrappers and their switches: `/usr/bin/env -C <dir> gh …` -> `gh …` (a rule whose pattern
+ *  steps over no wrapper holds too). A value that is a substitution goes with its switch, so a caller asks about BOTH lines,
+ *  the one given and this one. For matching only, never to be run. */
+function plainWrappers(cmd) { return WRAPPER_SWITCHES.reduce((s, re) => s.replace(re, ''), String(cmd || '')); }
+
+module.exports = { segments, words, writeTargets, fromShellPath, commandWords, plainWrappers };

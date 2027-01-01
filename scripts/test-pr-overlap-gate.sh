@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# covers: pr-overlap-gate
+# covers: pr-overlap-gate branch-start
 # Fixture for helpers/pr-overlap-gate.cjs - both directions, no network (PR_OVERLAP_FIXTURE).
 # The must-block case is the incident (2026-10-28): a new core PR changed the three files an open PR of
 # the parallel session already changed.

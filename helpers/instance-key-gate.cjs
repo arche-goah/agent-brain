@@ -132,12 +132,22 @@ function levelFindings(cmd, cwd, ps) {
   }
   // the shared reader of where a gh call runs (pr-repo.cjs prCalls: `env -C`, `cd <dir> &&`, `~`, drive form)
   const call = ((require('./pr-repo.cjs').prCalls(cmd, cwd, ps, ['create'])) || [])[0];
-  const repo = checkoutOf(call ? call.dir : cwd);
+  let repo = checkoutOf(call ? call.dir : cwd);
+  const h = seg.findIndex((t) => t === '-H' || t === '--head' || /^--head=/.test(t));
+  const [, user, branch] = /^(?:([^:]*):)?(.*)$/.exec(h < 0 ? '' : (seg[h].startsWith('--head=') ? seg[h].slice(7) : seg[h + 1] || ''));
   const r = seg.findIndex((t) => t === '-R' || t === '--repo' || /^--repo=/.test(t));
   const slug = r < 0 ? '' : (seg[r].startsWith('--repo=') ? seg[r].slice(7) : seg[r + 1] || '');
   let remote = 'origin';
   if (slug) {
     remote = remoteOf(repo || cwd, slug);
+    // The core is a submodule of the brain: with `--head <branch>` its clone holds the branch, whichever work tree built it,
+    // so the fragments are read there. Measured 2026-12-29 on the macOS instance: 101 such creates held since 12-14, 56 of
+    // them a core PR with its branch named. A branch that clone does not know keeps the hold below.
+    const sub = remote || !branch || user ? '' : submodulesOf(repo, slug.split('/').slice(-2).join('/')).find((d) => {
+      const on = remoteOf(d, slug);
+      return on && [`refs/remotes/${on}/${branch}`, `refs/heads/${branch}`].some((ref) => git(d, ['rev-parse', '-q', '--verify', `${ref}^{commit}`]));
+    });
+    if (sub) { repo = sub; remote = remoteOf(sub, slug); }
     if (!remote) {
       return [`gh pr create names --repo ${slug}, but the checkout it runs in (${repo || cwd}) is not that repo - ` +
         `its changelog fragments are out of sight. Run it in the PR's checkout: env -C <that checkout> gh pr create ...`];
@@ -160,8 +170,6 @@ function levelFindings(cmd, cwd, ps) {
   // judged by the older state. What this same command pushes first is read before it (pushedRef). The hold names the ref
   // it read; CI checks what the PR carries.
   // A branch this checkout does not know keeps the reading of the checkout.
-  const h = seg.findIndex((t) => t === '-H' || t === '--head' || /^--head=/.test(t));
-  const [, user, branch] = /^(?:([^:]*):)?(.*)$/.exec(h < 0 ? '' : (seg[h].startsWith('--head=') ? seg[h].slice(7) : seg[h + 1] || ''));
   const on = user && branch ? remoteOf(repo, `${user}/${require('./pr-repo.cjs').slug(git(repo, ['remote', 'get-url', remote])).split('/')[1]}`) : remote;
   const pushed = branch ? pushedRef(cmd, ps, repo, branch, on) : '';
   for (const ref of branch ? [...(pushed ? [pushed] : []), `refs/remotes/${on}/${branch}`, `refs/heads/${branch}`] : []) {

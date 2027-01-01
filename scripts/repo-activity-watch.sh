@@ -173,10 +173,11 @@ since_of() {
 # showed over 3000 of 5000 calls free, so the budget guard below, which reads that counter, never slowed anything.
 RATE_RE='rate limit|abuse detection|HTTP 429|too many requests'   # the words ci-watch.sh reads (RL_RE)
 limited=0
-OUTAGE_RE='HTTP 5[0-9][0-9]|couldn.t respond to your request in time|Service Unavailable|Gateway Time-?out|Bad Gateway|i/o timeout|TLS handshake timeout|connection reset|unexpected EOF|'"$RATE_RE"
+# "error connecting to" is what gh itself says without a connection (2026-12-27, macOS instance: 31 such lines, one per channel).
+OUTAGE_RE='HTTP 5[0-9][0-9]|couldn.t respond to your request in time|Service Unavailable|Gateway Time-?out|Bad Gateway|i/o timeout|TLS handshake timeout|connection reset|forcibly closed|unexpected EOF|error connecting to|dial tcp|operation timed out|'"$RATE_RE"
 OUT_FIRST=""
 call() {
-  local full="$1" kind="$2" since="$3" down rc msg; shift 3
+  local full="$1" kind="$2" since="$3" down rc err msg; shift 3
   down="$KDIR/${full/\//__}.$kind.down"
   GH_OUT=$("$@" 2>"$ERRF"); rc=$?
   if [[ $rc -eq 0 ]]; then
@@ -186,11 +187,14 @@ call() {
     fi
     return 0
   fi
-  msg=$(head -c 400 "$ERRF" | tr '\r\n\t' '   ' | cut -c1-160)
-  grep -qiE "$RATE_RE" <<<"$msg" && limited=1   # every round, not only the first: the refusal goes on
+  # Judged by the whole text, shown short: a call's address alone is up to 150 characters, and cut at 160 the reason
+  # behind it ("TLS handshake timeout") was gone, so the outage was said per channel (2026-12-27).
+  err=$(head -c 4000 "$ERRF" | tr '\r\n\t' '   ')
+  msg=$(sed 's/?[^ "]*//' <<<"$err" | cut -c1-160)
+  grep -qiE "$RATE_RE" <<<"$err" && limited=1   # every round, not only the first: the refusal goes on
   if [[ ! -f "$down" ]]; then
     [[ -n "${msg// /}" ]] || msg="gh exited $rc"
-    if grep -qiE "$OUTAGE_RE" <<<"$msg"; then
+    if grep -qiE "$OUTAGE_RE" <<<"$err"; then
       echo github > "$down"
       [[ -n "$OUT_FIRST" ]] || OUT_FIRST="$full $kind: $msg"
     else

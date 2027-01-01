@@ -12,6 +12,13 @@
     "medium": {"build": "sonnet", "review": "opus"},
     "high":   {"build": "opus",   "review": "opus"}
   },
+  "_effort": "Reasoning effort per risk (operator order 2026-12-31), beside the least model above: what an agent that BUILDS or REVIEWS such a PR is started with (the Agent call's `effort` parameter). Read by helpers/agent-model-gate.cjs, which notes a review brief that names its risk and asks for less; no hold. `max` stands in no row: only on the operator's word.",
+  "efforts": ["low", "medium", "high", "xhigh", "max"],
+  "effort": {
+    "low":    {"build": "medium", "review": "medium"},
+    "medium": {"build": "medium", "review": "high"},
+    "high":   {"build": "high",   "review": "xhigh"}
+  },
   "_review_block_from": "Read by helpers/review-block.cjs (cutoff). null = a review counts through its review block (scripts/review-post.py) or through its prose, as before. A date YYYY-MM-DD = a comment posted on or after it counts as an OK only through its block; its prose still holds (a negative verdict, a finding). Set once every instance posts through the writer (docs/content-review.md, \"One writer\").",
   "review_block_from": null
 }

@@ -42,9 +42,10 @@ interactive?"); due only after a switch from autonomous to interactive, as the l
   question is no end because it is collected.
 - **When the operator asks what is open**, the operator is here for that turn: the question tool and the dialogs
   pass in it, whatever is or is not filed as open. ALL collected points come as question-tool questions, and the
-  other interactive dialogs with them; the mode stays as it is meanwhile. AFTER them comes, as the last call, the mode
+  other interactive dialogs with them; the mode stays as it is meanwhile. AFTER them, at once, comes the mode
   question "continue autonomously?" — asked as the mode-confirm question (below, "Switching") — and only its answer
-  switches (operator 2026-11-25; until then the core's implementation of 2026-11-23 ended the run at the first answered
+  switches. What the answers set off without a dialog (edits, tests, commits, PRs) comes after it, the operator does not
+  wait for it (operator 2027-01-01, `helpers/mode-owed.cjs`). (Operator 2026-11-25; until then the core's implementation of 2026-11-23 ended the run at the first answered
   question). A turn that has nothing to ask says so in one line and the run stays AUTONOMOUS; a later turn the operator
   did not open (a timer, a finished background task) is outside that window again.
 

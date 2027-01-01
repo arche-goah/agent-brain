@@ -66,7 +66,8 @@ try {
   });
   // AA-27 (audit-audit 2026-12-14): a RECORD, not a hold - never a deny decision
   ok('a flawed call is a note, never a deny decision', () => { const o = JSON.parse(run(call('Read.', 'sonnet'))); assert.strictEqual(o.hookSpecificOutput.permissionDecision, undefined); assert.ok(o.hookSpecificOutput.additionalContext.startsWith('AGENT-MODEL (note')); });
-  const good = call('Model: sonnet — reading and tagging, no judgment\nRead.', 'sonnet', 'general-purpose');
+  const eff = (c, effort) => ({ ...c, tool_input: { ...c.tool_input, effort } });
+  const good = eff(call('Model: sonnet, effort low — reading and tagging, no judgment\nRead.', 'sonnet', 'general-purpose'), 'low');
   ok('a passing spawn without a session id writes no record', () => { assert.strictEqual(run(good), ''); assert.ok(!fs.existsSync(path.join(T, '.claude-state', 'agent-spawns.jsonl'))); });
   ok('a passing spawn of a session leaves one record line', () => {
     assert.strictEqual(run({ ...good, session_id: 's1', tool_use_id: 'toolu_1' }), '');
@@ -103,21 +104,70 @@ try {
   });
   ok('a passing spawn records ran equal to its stated class (control)', () => { assert.strictEqual(nth(0).ran, 'sonnet'); });
   // audit-audit 2026-12-21, AA-30: a checking agent is asked for its finding count
-  const review = 'Model: opus \u2014 judging a high-risk diff\nReview it.';
+  const review = 'Model: opus, effort xhigh \u2014 judging a high-risk diff\nReview it.';
   ok('a review brief without the count gets the note, and no flaw is recorded', () => {
-    const o = JSON.parse(run({ ...call(review, 'opus'), session_id: 's1' }));
+    const o = JSON.parse(run({ ...eff(call(review, 'opus'), 'xhigh'), session_id: 's1' }));
     assert.ok(o.hookSpecificOutput.additionalContext.includes('findings: <n>'));
     assert.strictEqual(o.hookSpecificOutput.permissionDecision, undefined);
     assert.strictEqual(nth(5).flaw, undefined);
   });
-  ok('a review brief that asks for the count is quiet', () => { assert.strictEqual(run(call(review + '\nLast line of your report: findings: <n>', 'opus')), ''); });
+  ok('a review brief that asks for the count is quiet', () => { assert.strictEqual(run(eff(call(review + '\nLast line of your report: findings: <n>', 'opus'), 'xhigh')), ''); });
   ok('a brief that only speaks of findings still gets the note', () => {
     assert.ok(run(call(review + '\nList the findings: one per line.', 'opus')).includes('findings: <n>'));
-    assert.strictEqual(run(call(review + '\nEnd with `findings: N`.', 'opus')), '');
+    assert.strictEqual(run(eff(call(review + '\nEnd with `findings: N`.', 'opus'), 'xhigh')), '');
   });
   ok('a reading agent and a writing agent are not asked for a count', () => {
-    assert.strictEqual(run(call('Model: haiku \u2014 reading and copying lines\nGo.', 'haiku')), '');
-    assert.strictEqual(run(call('Model: opus \u2014 writing the new module\nGo.', 'opus')), '');
+    assert.strictEqual(run(eff(call('Model: haiku, effort low \u2014 reading and copying lines\nGo.', 'haiku'), 'low')), '');
+    assert.strictEqual(run(eff(call('Model: opus, effort high \u2014 writing the new module\nGo.', 'opus'), 'high')), '');
+  });
+  // operator order 2026-12-31: the same line names the effort, the call sets it, a review's risk sets the least level
+  const END = '\nEnd with: findings: <n>';
+  const says = (c, needle) => { const o = run(c); assert.ok(o.includes(needle), `"${needle}" not in: ${o}`); assert.ok(!o.includes('permissionDecision')); };
+  ok('a line without an effort gets the note, the spawn is not flawed', () => {
+    says({ ...call('Model: sonnet \u2014 reading and tagging every line\nGo.', 'sonnet'), session_id: 's1' }, 'names no effort');
+    const r = nth(6);
+    assert.ok(r.effort === 'inherit' && r.effort_flaw && !r.flaw && !('effortNote' in r), JSON.stringify(r));
+  });
+  ok('line and call name different levels -> said', () => {
+    says(eff(call('Model: opus, effort high \u2014 writing the new module\nGo.', 'opus'), 'low'), 'sets low');
+    says(call('Model: opus, effort high \u2014 writing the new module\nGo.', 'opus'), 'sets none');
+  });
+  ok('a word that is no level -> said', () => says(eff(call('Model: opus, effort huge \u2014 writing the new module\nGo.', 'opus'), 'high'), 'which is no level'));
+  ok('"effort inherit" with a call that sets none is a choice -> quiet', () => assert.strictEqual(run(call('Model: opus, effort inherit \u2014 writing the new module\nGo.', 'opus')), ''));
+  ok('the effort is no part of the reason: a bare "opus, effort high" still lacks one', () => denied(call('Model: opus, effort high\nGo.', 'opus'), 'no reason'));
+  ok('a high-risk review below xhigh -> said, at xhigh and max quiet', () => {
+    const b = (l) => eff(call(`Model: opus, effort ${l} \u2014 reviewing the diff against the core\nRisk: high${END}`, 'opus'), l);
+    says(b('high'), 'high-risk review runs at effort xhigh');
+    assert.strictEqual(run(b('xhigh')), ''); assert.strictEqual(run(b('max')), '');
+  });
+  ok('a medium-risk review at high is quiet, at medium said; a low-risk one at medium quiet', () => {
+    const b = (r, l) => eff(call(`Model: opus, effort ${l} \u2014 reviewing a ${r}-risk diff${END}`, 'opus'), l);
+    assert.strictEqual(run(b('medium', 'high')), ''); says(b('medium', 'medium'), 'medium-risk review'); assert.strictEqual(run(b('low', 'medium')), '');
+  });
+  ok('an explicit Risk line wins over the words high-risk; it is read behind a sentence too (Windows review of #1344)', () => {
+    const b = (t, l) => eff(call(`Model: opus, effort ${l} \u2014 reviewing the diff against the core\n${t}${END}`, 'opus'), l);
+    assert.strictEqual(run(b('Risk: low\nIt touches no high-risk file.', 'medium')), '');
+    assert.strictEqual(run(b('Risk: medium - not high risk because it holds nothing', 'high')), '');
+    for (const t of ['Review PR 5. Risk: high', '(Risk = high)', 'Risk level: high', '**Risk:** high']) says(b(t, 'high'), 'high-risk review runs at effort xhigh');
+  });
+  ok('deep read of #1344: common ways to write the risk, the reason before a quoted lower line, a deep read is a check', () => {
+    const b = (w, l, t = '') => eff(call(`Model: opus, effort ${l} \u2014 ${w}\n${t}${END}`, 'opus'), l);
+    for (const t of ['Risk high (release chain)', 'risk-high', '`Risk: high`', 'Risk: **high**', '["Risk: high"]']) says(b('reviewing the diff against the core', 'high', t), 'high-risk review runs at effort xhigh');
+    says(b('adversarial review of a high-risk change', 'high', 'Risk: medium - one gate'), 'high-risk review runs at effort xhigh');
+    for (const w of ['deep read of a high-risk core PR', 'second read of a high-risk core PR']) says(b(w, 'high'), 'high-risk review runs at effort xhigh');
+  });
+  ok('the higher of the reason and a stated Risk line counts', () => {
+    says(eff(call(`Model: opus, effort medium \u2014 reviewing the low-risk half of the change\nRisk: high${END}`, 'opus'), 'medium'), 'high-risk review runs at effort xhigh');
+  });
+  ok('an effort behind a bracket or a version number is read', () => {
+    assert.strictEqual(run(eff(call(`Model: opus (effort high), judging the diff against the core${END}`, 'opus'), 'high')), '');
+    assert.strictEqual(run(eff(call('Model: inherit (Opus), effort high \u2014 writing the new module\nGo.'), 'high')), '');
+    assert.strictEqual(run(eff(call('Model: opus 5.6, effort high \u2014 writing the new module\nGo.', 'opus'), 'high')), '');
+    assert.strictEqual(run(eff(call('Model: opus (effort high) \u2014 writing the new module\nGo.', 'opus'), 'high')), '');
+  });
+  ok('no review, or a review that names no risk -> no level is demanded (control)', () => {
+    assert.strictEqual(run(eff(call('Model: opus, effort low \u2014 writing the text\nRisk: high', 'opus'), 'low')), '');
+    assert.strictEqual(run(eff(call(`Model: opus, effort low \u2014 reviewing the text\nRisk: low|medium|high${END}`, 'opus'), 'low')), '');
   });
   console.log(`test-agent-model-gate: ${pass} passed`);
 } finally {

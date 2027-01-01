@@ -504,6 +504,15 @@ mkdir -p "$T/b/docs/research/run-x/scripts"; printf 'planted\n' > "$T/b/docs/res
 case "$(run --list)" in *"docs/research/run-x/scripts/measure.py"*) bad "a research measurement script was listed as machinery";;
   *) ok "research-scripts-are-no-machinery";; esac
 rm -rf "$T/b/docs"
+# 2026-12-26: a folder the brain's .gitignore names is working material; one that is only untracked is still read.
+[ -d "$T/b/.git" ] || git -C "$T/b" init -q
+cp "$T/b/.gitignore" "$T/gitignore.was" 2>/dev/null || : > "$T/gitignore.was"
+printf '/renders/\n' >> "$T/b/.gitignore"; mkdir -p "$T/b/renders/day 1" "$T/b/newtools"
+printf 'planted\n' > "$T/b/renders/day 1/shot.py"; printf 'planted\n' > "$T/b/newtools/tool.py"
+got="$(run --list)"
+case "$got" in *"renders/day 1/shot.py"*) bad "a script in an ignored folder was listed as machinery";; *) ok "ignored-folder-is-no-machinery";; esac
+case "$got" in *"newtools/tool.py"*) ok "untracked-folder-is-still-read";; *) bad "an untracked script is no longer listed";; esac
+rm -rf "$T/b/renders" "$T/b/newtools"; mv "$T/gitignore.was" "$T/b/.gitignore"
 carriers=$(LM --carriers)
 for c in $(printf '%s\n' "$PLANTED" | cut -d= -f1); do   # the other direction: no planted case orphaned
   grep -qx -- "$c" <<< "$carriers" || bad "coverage: planted carrier '$c' is not in the scanner"

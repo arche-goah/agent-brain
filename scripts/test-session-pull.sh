@@ -8,6 +8,7 @@
 #
 # Usage: bash scripts/test-session-pull.sh   (exit 0 = all cases pass)
 set -u
+unset SHARED_MEMORY_REPO SHARED_MEMORY_SELF   # the session's own shared memory is not this suite's (test-fixture-own-home.sh)
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PULL="$HERE/../helpers/session-pull.sh"
 PROFILE="$HERE/machine-profile.sh"

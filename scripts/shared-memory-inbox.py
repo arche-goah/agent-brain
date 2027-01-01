@@ -310,7 +310,6 @@ def log_section_senders(text: str) -> list[tuple[str, str]]:
 # saw them — two questions to another party's AI were never shown there.
 REQUEST_PREFIXES = ("request", "question", "anfrage", "rueckfrage", "frage", "pruefbitte",
                     "bitte", "abstimmung")
-REL_ROW = re.compile(r"^\s+(answers|claims|closes):(.*)$", re.M)
 
 
 def claimed_note(claimers: list[str], me: set[str]) -> str:
@@ -392,6 +391,7 @@ def open_items(repo: Path, ref: str, me: set[str], days: int,
         stem = p.stem
         answered = False
         claimers: list[str] = []
+        declined: set[str] = set()   # whoever declines withdraws the own claim
         for hrel, htext in texts.items():
             if stem not in htext or hrel == rel or hrel.endswith("INDEX.md"):
                 continue
@@ -409,13 +409,19 @@ def open_items(repo: Path, ref: str, me: set[str], days: int,
                 # TOOK it: settled for everyone else, still open for the one who took it until
                 # an answer or a close (counter-check on #33 — a claim never followed by an answer
                 # used to vanish from every list, the claimer's included).
-                fields = {f for f, v in REL_ROW.findall(hhead) if stem in v}
+                fields = {f for f, v in _parties.relation_rows(hhead) if stem in v}
                 if fields == {"claims"}:
                     claimers.append(von or "?")
+                    continue
+                # `declines:` = "not here": off the list of the one who cannot, still open for the others (2026-12-27, a
+                # check on "any Windows machine" was closed for all by the one without access to the repository)
+                if fields == {"declines"} and not tokens(von) & me:
+                    declined |= tokens(von)
                     continue
                 answered = bool(tokens(von) & me) or bool(fields)
             if answered:
                 break
+        claimers = [c for c in claimers if not tokens(c) & declined]
         mine = [c for c in claimers if tokens(c) & me]
         if not answered and claimers and not mine:
             continue
@@ -532,21 +538,26 @@ def log_only_items(texts: dict[str, str], me: set[str], floor: str,
     # was not asked and only mentions the id ("waits on core/LOG@…#1") settles nothing, and
     # neither does the asker repeating its own id (counter-check on #33, 2026-10-19).
     settled = set()
+    declines: dict[str, set[str]] = {}
     claims: dict[str, list[str]] = {}  # a claim settles for everyone but the claimer (see open_items)
     for rel, text in texts.items():
         if rel.endswith("LOG.md") or not text.startswith("---"):
             continue
         head = text.split("\n---", 1)[0]
         von = (re.search(r"^\s+von:\s*(\S+)", head, re.M) or [None, "?"])[1]
-        for field, line in REL_ROW.findall(head):
+        for field, line in _parties.relation_rows(head):
             for r in _parties.LOG_ID.findall(line):
                 if field == "claims":
                     claims.setdefault(r, []).append(von)
+                elif field == "declines" and not tokens(von) & me:
+                    declines.setdefault(r, set()).update(tokens(von))
                 else:
                     settled.add(r)
     by_id = {h[7]: h for h in heads}
     for h in heads:
         closing = LOG_SETTLED.search(h[5]) or LOG_CLOSE.search(h[5])
+        if re.search(r"/decline-[\w.-]+\.md\b", h[6]):
+            continue   # the LOG line of a decline names the request in its title at times
         for r in _parties.LOG_ID.findall(h[6]):
             req = by_id.get(r)
             if r == h[7] or req is None:
@@ -562,7 +573,7 @@ def log_only_items(texts: dict[str, str], me: set[str], floor: str,
             continue
         if rid in settled:
             continue
-        cl = claims.get(rid, [])
+        cl = [c for c in claims.get(rid, []) if not tokens(c) & declines.get(rid, set())]
         mine = [c for c in cl if tokens(c) & me]
         if cl and not mine:
             continue

@@ -37,6 +37,10 @@ row's `call` id, or for rows without one by agent type plus the reason standing 
 every agent that matches ran on the same class. What stays unresolved is counted as `inherit` and said. A spawn asked
 for one class that ran on another is fitted on the one that ran, and the difference is counted (`differs`).
 
+The effort that RAN (operator order 2026-12-31): every assistant line of an agent's transcript names its `effort`. It
+is counted per agent type (`efforts`), and against the level the call asked for (`effort` of the row; `inherit` asks
+for none): `effort_differs`. An agent whose transcript names none (an older harness) is counted nowhere.
+
 Findings per checking agent (AA-30): an agent that reviews, verifies or audits ends its report with one line
 `findings: <n>` (docs/content-review.md; the gate says so when the brief does not ask for it); the sum, the price per finding and the agents without the line are printed.
 The report is the agent's last text, plus the input of the tool call it ended on: on a harness with a hand-back tool the
@@ -75,7 +79,7 @@ JUDGE = re.compile(r"\b(judge|judging|judgment|verify|verifying|verification|rev
 # a spawn whose result is findings (writing, designing and synthesizing judge too, but find nothing to count);
 # agent-model-gate asks for the line with the same words
 CHECKING = re.compile(r"\b(judge|judging|verify|verifying|verification|review|reviewing|audit|auditing|adversarial|"
-                      r"refut\w+|fresh[- ]eyes)\b", re.I)
+                      r"refut\w+|fresh[- ]eyes|(?:deep|second)[- ]read)\b", re.I)
 BIG = ("opus", "fable")
 LOW_RISK = re.compile(r"\blow[- ]risk\b", re.I)
 FINDINGS = re.compile(r"^[ \t>*`-]*findings[*`]*:[*`]*[ \t]*(\d+)\b", re.I | re.M)
@@ -83,7 +87,8 @@ FINDINGS = re.compile(r"^[ \t>*`-]*findings[*`]*:[*`]*[ \t]*(\d+)\b", re.I | re.
 
 def fit(model, why):
     """over | under | ok | unclear for one spawn: class chosen against the task kind its reason names."""
-    light, judge = bool(LIGHT.search(why or "")), bool(JUDGE.search(why or ""))
+    why = re.sub(r"\b(?:deep|second)[- ]read\b", "review", why or "", flags=re.I)   # judging, though LIGHT knows "read"
+    light, judge = bool(LIGHT.search(why)), bool(JUDGE.search(why))
     if light == judge:
         return "unclear"  # no kind word, or both: no verdict from a formula
     if judge:
@@ -142,7 +147,7 @@ def session_agents(project_dir, session, classes):
             lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
         except (OSError, ValueError, json_file.Unreadable):  # CHECK-OK: an agent without a readable record leaves its row unresolved, counted
             continue
-        prompt, last, call, models = "", "", "", {}
+        prompt, last, call, models, efforts = "", "", "", {}, {}
         for ln in lines:
             try:
                 r = json.loads(ln)
@@ -162,8 +167,11 @@ def session_agents(project_dir, session, classes):
                 c = class_of(msg.get("model"), classes)
                 if c in classes:  # "<synthetic>" is a harness message, no model
                     models[c] = models.get(c, 0) + 1
+                    if isinstance(r.get("effort"), str):
+                        efforts[r["effort"]] = efforts.get(r["effort"], 0) + 1
         out.append({"call": m.get("toolUseId"), "type": m.get("agentType"), "prompt": prompt, "last": f"{last}\n{call}",
-                    "cls": max(models, key=models.get) if models else None, "path": path})
+                    "cls": max(models, key=models.get) if models else None,
+                    "effort": max(efforts, key=efforts.get) if efforts else None, "path": path})
     return out
 
 
@@ -193,7 +201,7 @@ def spawn_fit(repo, days=14, now=None, project_dir=None):
             continue
         t = out.setdefault(str(r.get("type") or "?"),
                            {"n": 0, "over": 0, "under": 0, "ok": 0, "unclear": 0, "flaw": 0, "classes": {},
-                            "differs": 0, "checking": 0, "counted": 0, "findings": 0, "tokens": 0})
+                            "differs": 0, "efforts": {}, "effort_differs": 0, "checking": 0, "counted": 0, "findings": 0, "tokens": 0})
         c, s = run_class(r, classes), str(r.get("session") or "")
         if project_dir and s and s not in seen:
             seen[s] = session_agents(project_dir, s, classes)
@@ -202,6 +210,11 @@ def spawn_fit(repo, days=14, now=None, project_dir=None):
         if len(ran) == 1:
             asked, c = c, ran.pop()
             t["differs"] += 1 if asked not in ("inherit", c) else 0
+        levels = {a["effort"] for a in mine if a["effort"]}
+        if len(levels) == 1:
+            level = levels.pop()
+            t["efforts"][level] = t["efforts"].get(level, 0) + 1
+            t["effort_differs"] += 1 if r.get("effort") not in (None, "inherit", level) else 0
         if CHECKING.search(r.get("why") or ""):
             for a in mine:
                 if a["path"] in counted:
@@ -233,6 +246,9 @@ def fit_lines(fits):
             rows.append(f"    {v['classes']['inherit']} inherit: the model that ran is not known (no transcript names it)")
         if v["differs"]:
             rows.append(f"    {v['differs']} spawn(s) ran on another class than the call asked for")
+        if v["efforts"]:
+            other = f"; {v['effort_differs']} at another level than the call asked for" if v["effort_differs"] else ""
+            rows.append("    effort that ran: " + ", ".join(f"{k} {n}" for k, n in sorted(v["efforts"].items())) + other)
         if v["checking"]:
             price = f", {v['findings'] / v['tokens'] * 1e5:.1f} per 100k tokens" if v["tokens"] else ""
             rows.append(f"    findings: {v['findings']} from {v['counted']} checking agent(s){price}; "

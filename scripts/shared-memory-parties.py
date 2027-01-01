@@ -54,6 +54,15 @@ EVERYONE = {"alle", "all", "everyone", "alle-collaborator"}
 TOKEN = re.compile(r"(?:(?:os|person|group):)?[\w-]+")
 
 
+RELATIONS = re.compile(r"^[^\S\n]+(answers|claims|closes|declines):(.*(?:\n[^\S\n]*- .*)*)$", re.M)
+
+
+def relation_rows(head: str) -> list[tuple[str, str]]:
+    """(field, value) of every relation field in a front matter, a block list (`- a` lines under the key) as one value. The
+    one reader: the lint and the index took a block list, four patterns elsewhere saw an empty field (review of #1321)."""
+    return [(f, re.sub(r"\n\s*- ", ", ", v)) for f, v in RELATIONS.findall(head)]
+
+
 def tokens(s: str) -> set[str]:
     return {t for t in TOKEN.findall((s or "").lower()) if t}
 
@@ -305,7 +314,7 @@ def log_ids_in(text: str, area: str) -> list[str]:
 def addressees(title: str) -> str | None:
     """`AN x + y: title` -> `x + y`; None when the heading names nobody. The colon of an
     audience category (`AN os:windows: title`) is not the end of the addressees."""
-    safe = re.sub(r"\b(os|person):(?=[\w-])", "\\1\x00", title or "")
+    safe = re.sub(r"\b(os|person|group):(?=[\w-])", "\\1\x00", title or "")
     # A reason in parentheses ("(one-machine: why)") carries a colon of its own and is no addressee
     # (measured 2026-10-19: the heading was cut inside it and "<device> (one-machine" was read).
     safe = re.sub(r"\s*\([^()]*\)", "", safe)

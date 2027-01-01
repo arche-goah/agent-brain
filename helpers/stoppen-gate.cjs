@@ -181,6 +181,53 @@ const BUILTIN_CONDITION = [
   '\\b(once|when|after|as soon as|until|if)\\b',
 ];
 
+// A step in an ORDER ("after that I read the counters") names what it comes after. Beside a live waiter the condition
+// words already said so; without one it was held although it stood behind a step that is not the agent's: the operator's
+// hand step, another party's word. Measured 2026-12-29 (macOS instance, 67 holds since 2026-12-23): about 12, each passed
+// by a reworded re-issue of the whole reply. It is released only where the reply NAMES that step right before it (`stepBefore`): the
+// same words behind nothing are the class this shape was built for ("after that I push" at the end of a turn, 33 minutes
+// idle). Data key: `announce_after_patterns`.
+const BUILTIN_AFTER = ['\\b(after that|after which|afterwards|then)\\b'];
+// A handoff bound to an event ("let me know when it is plugged in", "if not, tell me which") waits for that event; it
+// hands no decision back. One that asks for a yes or a choice does, condition or not ("let me know if I should merge").
+// Measured the same day: of 34 handoffs held since 2026-11-19 about 13 were bound to an event. Data keys: `handoff_event_patterns`,
+// `handoff_decision_patterns`; a language that names no event words keeps every hold. Two grounds make it a decision: a word
+// of wish or consent, or the agent's own next step in the same sentence ("before I merge it") - that step waits for a yes
+// (Windows review of #1339: six such sentences had passed on a list of wishes alone).
+const BUILTIN_DECISION = ['\\b(i|we) (should|shall|may|can)\\b', "\\byou(?:'d|’d| would)? (want|like|prefer|rather|decide|choose|approve|agree|confirm|accept)\\b",
+  '\\byou(?:\\x27ve|’ve| have)? (decided|chosen|approved|agreed|confirmed)\\b', '\\bwhich (one|option|version|way)\\b', '\\byour (call|ok|okay|go|approval|decision|choice)\\b',
+  '\\bsay the word\\b', '\\bme to\\b', '\\b(ok|okay|happy|fine|go-ahead|green light|good to go|works for you|suits you|approved|wanted|all ?right|blessing|made up your mind)\\b', "\\b(?:i|we)(?:\\b|(?='|’))", '\\bwhich\\b', '\\b(when|whether) to\\b', '\\b(should|can|may) (be|go)\\b', '\\blooks? (good|right)\\b', '\\bbefore the (merge|push|tag|release)\\b',
+  // a verdict of the operator, in the "if ... not" form
+  "\\bshould(?:n['’]t)?\\b", '\\bbetter\\b', '\\bfor you\\b', '\\b(?:want|desired|wish|decision|wording|verdict)\\b'];
+// The event is a STATE of a thing. A bare "once / when / after" stands in nearly every hand-over, and each word of reading,
+// choosing or consenting the list above lacks let one pass (two second looks at #1339: 10 of 14 and 14 of 16).
+const BUILTIN_EVENT = ['\\b(?:once|when|after|as soon as)\\b[^.!?\\n]{0,60}?\\b(?:(?:un)?plugged|connected|attached|powered|(?:switched|turned) (?:(?:it|them) )?(?:on|off)|online|restarted|(?:re)?booted|installed|logged in|arrived(?! at)|in place|back (?:up|on)|up again)\\b',
+  "\\bif\\b[^.!?\\n]{0,60}?(?:\\bnot\\b|n['’]t\\b|\\b(?:wrong|fails?|stays?|breaks?|broken|missing)\\b)"];
+// Only a request for a NOTICE can wait for an event; "yours to decide when you are back" hands over, event or not. What passes
+// is named, never what is held (deep read of #1339). Data key: `handoff_notice_patterns`; a language without it keeps every hold.
+const BUILTIN_NOTICE = ['\\blet me know\\b', '\\btell me (if|whether)\\b'];
+// A label whose text is none, or a hand step that is over or the agent's own, names no step to wait for; a line for the
+// agent's own run needs the live waiter (second look at #1339, nine probes).
+const NO_STEP = /^\(?(?:(?:none|nothing|n\/a)\b|not (?:needed|necessary|required|blocked)\b|(?:no|(?:already )?(?:done|over))\W*$|[-–—.]*\s*$)/i;
+const OWN_RUN = /\bmyself\b|\b(?:my|our) (?:own )?(?:CI|runs?|tests?|build|push|lint)\b|^(?:(?:the )?CI|the (?:test|run|build))\b(?!.*\b(?:your|other|others?'?|instance|party|partner|side|operator|windows)\b)/i;
+const STEP_OVER = /^[^.\n]{0,24}\b(?:done|over|not needed|not necessary|myself)\b/i;
+const STILL_AHEAD = /\b(?:once|when|as soon as|after|until|cannot|can['’]t)\b[^.\n]*$/i;   // "once your hand step is done"
+const NO_STEP_BEFORE = /\b(?:nothing|no|none|not)\b[^.\n]{0,24}$/i;
+/** Does the line or sentence right before the announcement, or its own sentence, name a step of someone else? That is what an
+ *  ordered step waits for; a step named for another item releases nothing (delta read of #1339). A code block alone is not
+ *  one - a report quotes its test output in the same form (Windows review of #1339). */
+function stepBefore(body, index, cwd) {
+  const upto = body.slice(0, index);
+  const start = Math.max(upto.lastIndexOf('. '), upto.lastIndexOf('\n'), -1) + 1;
+  const before = upto.slice(0, start).trimEnd();
+  const line = before.slice(before.lastIndexOf('\n') + 1);
+  const label = /^[ \t>*_`-]*(?:\*\*)?(?:BLOCKED|HAND STEP|WAITING)(?:\*\*)?:[ \t*]*(.*)$/i.exec(line);
+  if (label) return !NO_STEP.test(label[1]) && !OWN_RUN.test(label[1]);   // the label line decides
+  const t = before.slice(Math.max(before.lastIndexOf('. '), before.lastIndexOf('\n'), -1) + 1) + ' ' + upto.slice(start);
+  return [...t.matchAll(loadPatterns(cwd, 'hand_step_patterns', BUILTIN_HAND_STEP))]
+    .some((m) => !NO_STEP_BEFORE.test(t.slice(0, m.index)) && (STILL_AHEAD.test(t.slice(0, m.index)) || !STEP_OVER.test(t.slice(m.index + m[0].length))));
+}
+
 /** The sentence of `text` around the match at `index`. */
 function sentenceAt(text, index) {
   const start = Math.max(text.lastIndexOf('. ', index), text.lastIndexOf('\n', index), -1) + 1;
@@ -393,7 +440,14 @@ process.stdin.on('end', () => {
     // The autonomous line counts only while the mode really holds — outside it, it is no way out.
     const filed = AUTONOMOUS_LINE.test(seen.finalText) && autonomousMode(input.transcript_path, cwd);
     if (!afterOther && !seen.asked && !NO_TOOL_LINE.test(seen.finalText) && !filed) {
-      uniq(tail.match(loadPatterns(cwd)), hits);
+      const event = loadPatterns(cwd, 'handoff_event_patterns', BUILTIN_EVENT);
+      const decision = loadPatterns(cwd, 'handoff_decision_patterns', BUILTIN_DECISION);
+      const notice = loadPatterns(cwd, 'handoff_notice_patterns', BUILTIN_NOTICE);
+      const says = (rx, t) => { rx.lastIndex = 0; return rx.test(t); };
+      uniq([...tail.matchAll(loadPatterns(cwd))].filter((m) => {
+        const sentence = sentenceAt(tail, m.index);
+        return m[0].includes('?') || !says(notice, m[0]) || !says(event, sentence) || says(decision, sentence);
+      }).map((m) => m[0]), hits);
       // A named hand step is a named turn end (core ASK OR ACT: "a hand step for the operator — end with
       // the command block"): a reply that carries one (a hand-step line or a command block) may hand
       // over ("let me know when it is plugged in"). A closing QUESTION still blocks — only hits without
@@ -421,7 +475,11 @@ process.stdin.on('end', () => {
       // running watcher, passed only by a reworded re-issue - each re-issue repeats the whole reply on the full
       // context. Without a live waiter the line excuses nothing.
       const runningNamed = seen.waiting && /^[ \t>*_`-]*(?:\*\*)?RUNNING(?:\*\*)?:\s*\S/m.test(seen.finalText);
+      const after = loadPatterns(cwd, 'announce_after_patterns', BUILTIN_AFTER);
       for (const m of runningNamed ? [] : body.matchAll(rx)) {
+        after.lastIndex = 0;
+        // only an order word before or in the announcement: "I continue with #7 and then push" orders the agent's own steps
+        if (after.test(sentenceAt(body.slice(0, m.index) + /^\S+(?: \S+)?/.exec(m[0])[0], m.index)) && stepBefore(body, m.index, cwd)) continue;
         // A running waiter excuses only the announcement whose sentence names what it waits for.
         cond.lastIndex = 0;
         if (seen.waiting && cond.test(sentenceAt(body, m.index))) continue;

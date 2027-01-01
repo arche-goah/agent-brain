@@ -15,31 +15,45 @@
  * Three entries:
  *   post   PostToolUse on the question tool: the answered call asked the mode question -> nothing owed; otherwise, when
  *          the operator's newest prompt asked what is open in a run that was autonomous before it, the mode question is
- *          owed from this answer round on (state .claude-state/mode-owed.json, per session).
- *   pre    called by autonomous-gate.cjs on every tool call (no extra process): while owed, the question tool and
- *          reading tools pass uncounted; after BUDGET other calls (recording the answers, the steps they set off)
- *          the next one is held ONCE per answer round: ask the remaining collected questions now, all at once, the
- *          mode question last, in a call of its own.
+ *          owed from this answer round on (state .claude-state/mode-owed/<session>.json, the ids of counted calls beside it).
+ *   pre    called by autonomous-gate.cjs on every tool call (no extra process): while owed, the question tool, reading
+ *          tools and a call that opens a dialog of its own (an ask rule, hook or permission data) pass uncounted; after
+ *          BUDGET other calls every further one is held: the remaining questions or the mode question NOW, the work after it.
+ *          Only while the operator's asking turn runs (askWindow): a finished background task that wakes the run has nobody
+ *          there to answer, and the debt waits for the next prompt (Windows review of #1360: 6 of 6 held).
  *   stop   Stop check (stop-dispatcher row MODE-OWED): a turn end with the mode question owed is held once; a newer
  *          operator prompt that did not ask what is open ends the debt instead.
- * Frequency design: one hold per answer round in `pre`, one per round at the turn end; a re-issued call or turn end
- * passes. BUDGET = 3: the incident needed 3 calls after an answer round (recording the answers and the dialog
- * steps) before work started. Fails open on every read error. Replay: node mode-owed.cjs --replay <transcript>
+ * AT ONCE (2027-01-01, macOS instance; the operator, translated: "no continue-autonomously question came. Further dialogs must
+ * come at once, if needed, otherwise the autonomous question"). Two decisions were answered, the mode question came 3 min 20 s
+ * later: the hold said "carry out what their answers set off, then ask", was held once, and a re-issue opened the rest of
+ * the round - so the agent built, tested, committed and opened a PR first. Only a step that opens a dialog needs the
+ * operator who is here; building does not. So the text says so, and the hold stands for every new call, not for one.
+ * Frequency design: `pre` holds until the mode question is asked, one question call away; the identical call re-issued
+ * passes, several of them too (a merge the classifier holds, which no rule names; the description does not count), a newer
+ * operator prompt ends the debt, a sub-agent is never
+ * held (it has no question tool). One hold per round at the turn end. BUDGET = 1: recording the answers. Fails open on
+ * every read error. Replay: node mode-owed.cjs --replay <transcript>
  * Fixture: scripts/test-mode-owed.sh
  */
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
-const BUDGET = 3;
-const READS = new Set(['Read', 'Grep', 'Glob', 'LS', 'NotebookRead', 'ToolSearch', 'ListAgents', 'TaskOutput', 'TaskGet', 'TaskList']);
+const BUDGET = 1;
+// beside the reads: Skill (a skill gate can ask for one before the question), ExitPlanMode (a dialog of its own)
+const READS = new Set(['Read', 'Grep', 'Glob', 'LS', 'NotebookRead', 'ToolSearch', 'ListAgents', 'Skill', 'ExitPlanMode', 'TaskOutput', 'TaskGet', 'TaskList']);
 
 function root(input) { return process.env.CLAUDE_PROJECT_DIR || (input && input.cwd) || process.cwd(); }
-function stateFile(r) { return path.join(r, '.claude-state', 'mode-owed.json'); }
-function load(r) { try { return JSON.parse(fs.readFileSync(stateFile(r), 'utf8')) || {}; } catch (e) { return {}; } }
-function save(r, st) {
-  try { fs.mkdirSync(path.dirname(stateFile(r)), { recursive: true }); fs.writeFileSync(stateFile(r), JSON.stringify(st) + '\n'); } catch (e) { /* fail open */ }
+// One file per session, and the counted calls appended line by line: eight calls of one message run their hooks at the same
+// time, and one file written back whole kept 3 of the 8 ids and brought back a debt another session had paid (same review).
+const sid = (input) => String((input && input.session_id) || 'no-session').replace(/[^\w-]/g, '_');
+const stateFile = (r, input, ext = 'json') => path.join(r, '.claude-state', 'mode-owed', `${sid(input)}.${ext}`);
+function load(r, input) { try { return JSON.parse(fs.readFileSync(stateFile(r, input), 'utf8')); } catch (e) { return null; } }
+function save(r, input, s) {
+  try { fs.mkdirSync(path.dirname(stateFile(r, input)), { recursive: true }); fs.writeFileSync(stateFile(r, input), JSON.stringify(s) + '\n'); } catch (e) { /* fail open */ }
 }
-const sid = (input) => String((input && input.session_id) || 'no-session');
+function clear(r, input) { for (const ext of ['json', 'calls']) fs.rmSync(stateFile(r, input, ext), { force: true }); }
+function counted(r, input) { try { return fs.readFileSync(stateFile(r, input, 'calls'), 'utf8').split('\n').filter(Boolean); } catch (e) { return []; } }   // CHECK-OK: no file yet = no call counted
 
 function asksModeQ(r, qs) {
   try {
@@ -49,68 +63,90 @@ function asksModeQ(r, qs) {
   } catch (e) { return false; }
 }
 
-/** Did the operator's newest prompt ask what is open, in a run that was autonomous before it? */
+/** Did the operator's newest prompt ask what is open, in a run that was autonomous before it, and is the mode question not
+ *  answered since? "Stay interactive" ends it: no second mode question after it (operator 2026-11-28, decision-presentation-gate). */
 function dialogOpened(transcript, r) {
   let rows = [];
   try { rows = require('./autonomous-mode.cjs').promptModes(transcript, r); } catch (e) { return null; }
   let i = rows.length - 1;
   while (i >= 0 && rows[i].answer) i -= 1;
   if (i < 0 || !rows[i].asks) return false;
-  for (let j = i - 1; j >= 0; j -= 1) if (!rows[j].answer || rows[j].autonomous) return Boolean(rows[j].autonomous);
-  return false;
+  if (rows.slice(i + 1).some((x) => x.confirmed || !x.autonomous)) return false;
+  return i > 0 && Boolean(rows[i - 1].autonomous);
 }
 
 function post(input) {
   const r = root(input);
-  const st = load(r);
   const qs = (input.tool_input && input.tool_input.questions) || [];
-  if (asksModeQ(r, qs)) { delete st[sid(input)]; save(r, st); return; }
-  const prev = st[sid(input)];
-  if (!prev && !dialogOpened(input.transcript_path || '', r)) return;
-  st[sid(input)] = { owed: true, round: String(input.tool_use_id || Date.now()), calls: 0, held: false, stopHeld: false,
-    at: new Date().toISOString() };
-  save(r, st);
+  const prev = load(r, input);
+  clear(r, input);
+  if (asksModeQ(r, qs)) return;
+  // a debt left from an earlier prompt is not renewed by an ordinary question of a newer one (deep read of #1360)
+  if (!(prev && !released(input, r, prev)) && !dialogOpened(input.transcript_path || '', r)) return;
+  save(r, input, { owed: true, round: String(input.tool_use_id || Date.now()), stopHeld: false, at: new Date().toISOString() });
 }
 
 const HOLD = 'MODE-OWED: the operator opened a question dialog and a question round is answered - the mode question ("continue '
-  + 'autonomously?") is owed, and work has started past it. Not issued, once per answer round. Ask the REMAINING collected '
-  + 'questions now, all of them in one question-tool call (every operator-only item you know of, not one more round later), '
-  + 'carry out what their answers set off, then ask the mode question alone, last, as the mode-confirm question (header mode-confirm, interactive option last, with the short explanation of the modes). Re-issue this call only if nothing is '
-  + 'left to ask - it passes. (Measured 2026-11-23: three question rounds, about 40 work calls between them, no mode question.)';
+  + 'autonomously?") is owed NOW, and work has started in front of it. Not issued. The next call is one of three: the REMAINING collected '
+  + 'questions, all of them in one question-tool call; a step of the answers that opens a dialog of its own (a permission prompt, '
+  + 'a merge the classifier holds) or a call the next question needs (its recheck, the ledger list): re-issue that call unchanged, it passes; else the mode question, alone, as the mode-confirm '
+  + 'question (header mode-confirm, interactive option last, with the short explanation of the modes). Everything else the answers '
+  + 'set off - edits, tests, commits, PRs - comes after its answer. (Measured 2027-01-01: the operator waited 3 min 20 s for it.)';
 
-function pre(input, r) {
+/** Any newer operator prompt frees the calls. The debt itself ends with it only when that prompt does not ask again what is
+ *  open: "anything else open?" with nothing more open still closes with the mode question (settle; deep read of #1360). */
+function released(input, r, s) {
+  let rows = []; try { rows = require('./autonomous-mode.cjs').promptModes(input.transcript_path || '', r); } catch (e) { rows = []; }
+  const last = rows.filter((x) => !x.answer).pop();
+  return Boolean(last && last.at && Date.parse(s.at) < last.at);
+}
+
+function settle(input, r) {
+  if (dialogOpened(input.transcript_path || '', r) !== false) return false;
+  clear(r, input);
+  return true;
+}
+/** Does the turn of the operator's asking prompt still run? An event inside it leaves it open, a turn of its own closes it. */
+function asking(input, r) {
+  try { return require('./autonomous-mode.cjs').askWindow(input.transcript_path || '', r) === 'turn'; } catch (e) { return false; }   // CHECK-OK: fails open, the turn end still holds
+}
+
+/** @param {() => boolean} [opensDialog] does this call open a permission dialog? (autonomous-gate.cjs knows the rules) */
+function pre(input, r, opensDialog) {
   const tool = (input && input.tool_name) || '';
-  if (tool === 'AskUserQuestion' || READS.has(tool)) return null;
+  if (tool === 'AskUserQuestion' || READS.has(tool) || (input && input.agent_id)) return null;
   const rt = r || root(input);
-  const st = load(rt);
-  const s = st[sid(input)];
+  const s = load(rt, input);
   if (!s || !s.owed) return null;
-  s.calls += 1;
-  if (s.calls <= BUDGET || s.held) { save(rt, st); return null; }
-  s.held = true;
-  save(rt, st);
+  if (opensDialog && opensDialog()) return null;
+  const id = crypto.createHash('sha1').update(`${tool}\n${JSON.stringify({ ...(input.tool_input || {}), description: undefined })}`).digest('hex');
+  const before = counted(rt, input);
+  if (before.includes(id)) return null;
+  if (before.length >= BUDGET) {
+    if (released(input, rt, s)) { settle(input, rt); return null; }
+    if (!asking(input, rt)) return null;
+  }
+  try { fs.appendFileSync(stateFile(rt, input, 'calls'), id + '\n'); } catch (e) { return null; }   // CHECK-OK: an id that cannot be kept would be held for ever
+  if (before.length < BUDGET) return null;
   return HOLD;
 }
 
 function stop(input) {
   const r = root(input);
-  const st = load(r);
-  const s = st[sid(input)];
-  if (!s || !s.owed || input.stop_hook_active || s.stopHeld) return null;
-  // a newer operator prompt that did not ask what is open ends the dialog the debt belonged to
-  if (dialogOpened(input.transcript_path || '', r) === false && s.calls > 0) {
-    let rows = []; try { rows = require('./autonomous-mode.cjs').promptModes(input.transcript_path || '', r); } catch (e) { rows = []; }
-    const last = rows.filter((x) => !x.answer).pop();
-    if (last && last.at && Date.parse(s.at) < last.at) { delete st[sid(input)]; save(r, st); return null; }
-  }
-  s.stopHeld = true;
-  save(r, st);
+  const s = load(r, input);
+  if (!s || !s.owed || input.stop_hook_active) return null;
+  const newer = released(input, r, s);
+  if (newer && settle(input, r)) return null;
+  if (s.stopHeld && !newer) return null;   // once per prompt that asked; asked again, its turn end owes the question again
+  // answered in other words ("go on autonomously"), or a turn a background task opened: as in pre (third read of #1360)
+  if (!asking(input, r)) return null;
+  save(r, input, { ...s, stopHeld: true, at: new Date().toISOString() });
   return 'MODE-OWED: this turn ends with the mode question owed - the operator opened a question dialog and answered a round, '
     + 'and "continue autonomously?" was never asked. Ask the remaining collected questions (all at once), then the mode '
     + 'question alone, last, as the mode-confirm question (header mode-confirm, interactive option last). Re-issue to pass.';
 }
 
-/** Replay over a transcript: where would `pre` have held? Prints one line per answer round and hold. It assumes every
+/** Replay over a transcript: where would `pre` have held first? Prints one line per answer round and first hold. It assumes every
  *  answered round belongs to a dialog the operator opened (the live `post` checks that with promptModes). */
 function replay(tp) {
   const lines = fs.readFileSync(tp, 'utf8').split('\n');

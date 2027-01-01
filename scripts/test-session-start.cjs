@@ -65,8 +65,14 @@ const context = (id) => spawnSync('node', [kindHook, 'context', '--transcript', 
 
   console.log('- screens');
   r = await go(['-'], ['']); ok('Enter = default kind, general, everything loaded', r.rec.kind === 'technical' && !r.rec.topic && !r.set && r.rec.name === 'technical-general', r);
-  ok('id, name and record belong together', r.args.join(' ') === `--session-id ${r.env.CLAUDE_SESSION_RECORD} --name technical-general` && recs()[0].id === r.env.CLAUDE_SESSION_RECORD, r.args);
+  ok('id, name and record belong together', r.args.join(' ') === `--session-id ${r.env.CLAUDE_SESSION_RECORD} --name technical-general Session start` && recs()[0].id === r.env.CLAUDE_SESSION_RECORD, r.args);
   r = await go(['-'], ['2', '']); ok('2, Enter = general creative', r.rec.kind === 'creative' && !r.rec.topic, r);
+  const tag = (id) => spawnSync('node', [kindHook, 'tag', '--transcript', path.join(T, `${id}.jsonl`)], { encoding: 'utf8', env: process.env }).stdout.trim();
+  ok('the status line says general where that was chosen, not the kind alone', tag(r.env.CLAUDE_SESSION_RECORD) === 'General creative', tag(r.env.CLAUDE_SESSION_RECORD));
+  write(rules, { ...DATA, kinds: { creative: { label: 'Kreativ', general: { label: 'Allgemein' } } } }); ok('a general label without the kind in it stands behind the kind', tag(r.env.CLAUDE_SESSION_RECORD) === 'Kreativ: Allgemein', tag(r.env.CLAUDE_SESSION_RECORD)); write(rules, DATA);
+  r = await go(['-'], ['2 website']); ok('the status line names the project', tag(r.env.CLAUDE_SESSION_RECORD) === 'Creative: Website', tag(r.env.CLAUDE_SESSION_RECORD));
+  r = await go(['-', '2', 'website'], []); ok('the same line typed behind the command: nothing left to ask', r.rec && r.rec.kind === 'creative' && r.rec.topic === 'website', r);
+  write(rules, { ...DATA, opening_prompt: '' }); r = await go(['-'], ['']); ok('without an opening prompt the session waits for the person', r.args.slice(-2).join(' ') === `--name ${r.rec.name}`, r.args); write(rules, DATA);
   r = await go(['-'], ['2 website']); ok('kind and project in one line', r.rec.kind === 'creative' && r.rec.topic === 'website' && r.left === 0, r);
   r = await go(['-'], ['please homepage technical']); ok('kind word last, filler, a project word', r.rec.kind === 'technical' && r.rec.topic === 'website', r);
   r = await go(['-'], ['creative coding', '1']); ok("a project's name wins over a kind word, only the kind is asked", r.rec.topic === 'creative-coding' && r.rec.kind === 'technical', r);
@@ -92,6 +98,10 @@ const context = (id) => spawnSync('node', [kindHook, 'context', '--transcript', 
   r = await go(['technical', 'webshop'], null); ok('nobody to ask: marked unconfirmed', r.rec.isNew === true && !r.rec.inbox, r);
   const nu = r.env.CLAUDE_SESSION_RECORD; let c = context(nu);
   ok('the session must ask first, with the related names', c.includes('UNKNOWN PROJECT "webshop"') && c.includes('Website') && c.includes(`yes --session ${nu}`), c);
+  { const L = path.join(B, '.claude', 'rules', 'ledgers.json'), old = fs.existsSync(L) ? fs.readFileSync(L, 'utf8') : null;
+    fs.writeFileSync(L, JSON.stringify({ ledgers: ['docs/projects/orchard/open.md', 'docs/projects/pond/open.md', 'docs/meadow/open.md', 'docs/projects/open.md'] }));
+    const P = S.projects(B, K.load(B)); if (old === null) fs.rmSync(L); else fs.writeFileSync(L, old);
+    ok('ledgers under docs/projects/<name>/ name their project', ['orchard', 'pond', 'meadow'].every((n) => P.has(n)), [...P.keys()]); }
   ok('an unconfirmed name is no known project', !S.projects(B, K.load(B)).has('webshop'));
   S.confirmNew(nu, B); ok('after the yes it is', S.projects(B, K.load(B)).has('webshop'));
 
@@ -233,13 +243,14 @@ const context = (id) => spawnSync('node', [kindHook, 'context', '--transcript', 
 
   if (process.platform !== 'win32') {
     console.log('- the shell function of docs/session-start.md, cut out of the document');
-    const doc = fs.readFileSync(path.join(CORE, 'docs', 'session-start.md'), 'utf8').split('```bash')[1].split('```')[0];
-    const H = path.join(fs.realpathSync(T), 'home'); fs.mkdirSync(path.join(H, 'brain', 'sub'), { recursive: true }); fs.mkdirSync(path.join(H, 'brainstorm'), { recursive: true });
+    const doc = fs.readFileSync(path.join(CORE, 'docs', 'session-start.md'), 'utf8').split('```bash')[1].split('```')[0].replaceAll('/path/to/brain', path.join(fs.realpathSync(T), 'home', 'brain'));
+    const H = path.join(fs.realpathSync(T), 'home'); fs.mkdirSync(path.join(H, 'brain', 'sub'), { recursive: true }); fs.mkdirSync(path.join(H, 'brainstorm'), { recursive: true }); write(path.join(H, 'brain', 'core', 'helpers', 'session-start.cjs'), 'x');
     for (const n of ['node', 'claude']) { write(path.join(T, 'fn', n), `#!/bin/sh\necho "${n} $*"\n`); fs.chmodSync(path.join(T, 'fn', n), 0o755); }
     const L = `node ${H}/brain/core/helpers/session-start.cjs start -`;
     for (const sh of ['bash', 'zsh']) {
       if (spawnSync(sh, ['-c', ':']).error) { console.log(`  SKIP no ${sh} here`); continue; }
-      const call = (d, line) => spawnSync(sh, ['-c', `${doc}\n${line}`], { cwd: path.join(H, d), encoding: 'utf8', env: { HOME: H, PATH: `${path.join(T, 'fn')}:${process.env.PATH}` } }).stdout.trim();
+      const run = path.join(T, 'fn', 'run.sh');
+      const call = (d, line) => { write(run, `${doc}\n${line}\n`); return spawnSync(sh, [run], { cwd: path.join(H, d), encoding: 'utf8', env: { HOME: H, PATH: `${path.join(T, 'fn')}:${process.env.PATH}` } }).stdout.trim(); };
       const got = [call('brain', 'claude'), call('brain/sub', 'claude -r x'), call('brain', 'claude --resume'), call('brain', 'claude "reset it to 0"'), call('brain', 'claude "the option -r"'), call('brainstorm', 'claude')];
       ok(`${sh}: a bare start and a resume in the brain go to the launcher, prompts and other folders do not`,
         got.join('|') === [L, `${L} -r x`, `${L} --resume`, 'claude reset it to 0', 'claude the option -r', 'claude '].map((x) => x.trim()).join('|'), got);

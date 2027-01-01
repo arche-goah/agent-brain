@@ -260,6 +260,18 @@ function gate(input) {
   // by id or by its sentence — passes; it stays open in the state and reaches the next start.
   const ends = closeOpenEnds(r, { sessionId: input.session_id, since, calls });
   if (ends) pending = pending.filter((id) => !(listed(ends, [id]) || listed(ends, [squash(state[id].q)])));
+  // An autonomous run may not ask: its question goes into this ledger and stands word for word in the closing message,
+  // where the operator reads it. That is all the run can do, so it holds no turn end (2026-12-27, macOS instance: five
+  // holds in one evening over such a question, the operator read the same message twice). It stays open here.
+  if (pending.length) {
+    // bold, code and quote marks are the message's dress; whole words with their question mark, or `Ok?` stands in "Token" (review of #1332)
+    const plain = (t) => ` ${squash(String(t || '').replace(/^[ \t]*>+/gm, ' ').replace(/[*`]/g, '')).replace(/[^\p{L}\p{N}?]+/gu, ' ').replace(/[ ?]*\?/g, '?').trim()} `;
+    const fin = plain((replies[replies.length - 1] || {}).fin);
+    const told = (id) => { const q = plain(state[id].q.length < 240 ? state[id].q : state[id].q.replace(/\S+$/, '')); return (q.includes('?') || q.trim().split(' ').length > 2) && fin.includes(q); };   // the record keeps 240 characters: its last word may be half of one; one or two words without a question mark are no quote
+    let auto = false;
+    try { auto = pending.some(told) && require('./autonomous-mode.cjs').autonomousMode(input.transcript_path, r); } catch (e) { /* holds as before */ }  // CHECK-OK: no mode reader = the hold stands
+    if (auto) pending = pending.filter((id) => !told(id));
+  }
   if (!pending.length) return;
   const list = pending.slice(0, 5).map((id) => `${id} "${state[id].q}"`).join(' · ');
   process.stdout.write(JSON.stringify(declare({
@@ -589,8 +601,8 @@ function preTool(input) {
           permissionDecisionReason:
             `QUESTION-GATE: the mode question ("${String(mode.question || '').slice(0, 80)}") is asked together with ${others} other question(s)`
             + (siblings.length ? ` (${siblings.length + 1} question calls in one message)` : '') + '. '
-            + 'Ask the decisions first, carry out every step their answers need (an edit behind an ask rule, a merge the classifier holds, a hand step), '
-            + 'and only then ask the mode question ALONE, as the last call - otherwise those steps open their dialogs in the run that is autonomous again. '
+            + 'Ask the decisions first, then only the steps of their answers that open a dialog (an edit behind an ask rule, a merge the classifier holds, a hand step), '
+            + 'then AT ONCE the mode question ALONE - those dialogs would else open in the run that is autonomous again. Work without a dialog (edits, tests, commits) comes after it. '
             + '(Measured 2026-10-26.)',
         },
       }));
@@ -609,8 +621,8 @@ function preTool(input) {
         permissionDecision: 'deny',
         permissionDecisionReason:
           'QUESTION-GATE: the mode question comes right after answered decisions, with no step run since. '
-          + 'Carry out what the answers set off first (an edit behind an ask rule, a merge the classifier holds, a hand step), '
-          + 'then ask the mode question. If no answer needs a step, ask it again unchanged - it passes. (Measured 2026-11-18.)',
+          + 'If an answer needs a step that opens a dialog (an edit behind an ask rule, a merge the classifier holds, a hand step), do that one first. '
+          + 'If none does, ask it again unchanged now - it passes; work without a dialog comes after it. (Measured 2026-11-18.)',
       },
     }));
     return;

@@ -22,6 +22,11 @@
 #     1 -> 34, hook-exit.cjs 2 -> 57 - a library many helpers require now runs the fixtures of those helpers.
 # Limits, named: a reader that builds the file name at run time, and a reader two hops away (a fixture of a caller of a
 # caller) are not found; a base name several files share (hooks.json, settings.json) over-selects.
+
+# Every suite the runner starts puts its stand-ins in front of PATH; a temp folder in drive form (C:/...) splits that entry
+# at its colon and the real tool answers (Windows review of #1288). Same line as in fixture-lib.sh, for the suites without it.
+case "${TMPDIR:-}" in [A-Za-z]:*) command -v cygpath >/dev/null 2>&1 && TMPDIR="$(cygpath -u "$TMPDIR")" && export TMPDIR;; esac
+
 reader_fixtures() {
   local dir="$1"; shift
   local fx='^scripts/(test-[^/]*\.(sh|py|cjs)|[^/]*-test\.(sh|py|cjs))$' a b f base stem covers
@@ -103,6 +108,37 @@ lint_tail() {
   printf '%s\n' "$1" | grep -av '^ *$' | grep -avE '^ *(FAIL|NOT CHECKED|OK|SKIP) |ci-lint-local:' | tail -n 5 | sed 's/^/      | /'
 }
 
+# fixture_one <log> <command...>: runs ONE suite, its output in <log>, and returns its exit code - or 1 when a gate out of
+# helpers/ crashed meanwhile (crash-recorder.cjs says why and what is left out). The CI step and fixtures_run below run
+# every suite through it. Not through it: a suite started by hand, brain-selftest.sh, the os-trap checks of the push lint. A
+# Python check that crashes is not seen.
+# The tree under test is the one the suite's file lies in (the first word behind the interpreter that is a file, not the
+# last: a suite can take a file of another tree as its argument): a brain's lint runs the suites of a worktree with its own
+# copy of this runner (review of #1285: every crash there counted as outside the tree).
+FX_RECORDER="$(CDPATH= cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/crash-recorder.cjs"
+fixture_one() {
+  local log="$1" rc=0 crash rec tree="" a note="" blind=""; shift
+  crash="$log.crash"; rec="$FX_RECORDER"; { : > "$crash"; } 2>/dev/null || blind=1
+  case "$crash" in /*|?:[/\\]*) ;; *) crash="$PWD/$crash" ;; esac   # a suite changes its folder
+  for a in "${@:2}" "$1"; do [ -f "$a" ] && { tree="$(CDPATH= cd "$(dirname "$a")/.." && pwd)"; break; }; done
+  if [ ! -d "$tree/helpers" ]; then
+    note="  note: no helpers/ in the tree of this suite (${tree:-no file in the call}); only a crash in the runner's own tree is seen"
+    tree="$(dirname "$(dirname "$rec")")"
+  fi
+  if command -v cygpath >/dev/null 2>&1; then crash="$(cygpath -m "$crash")"; rec="$(cygpath -m "$rec")"; tree="$(cygpath -m "$tree")"; fi   # node reads them
+  NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--require \"$rec\"" GATE_CRASH_LOG="$crash" GATE_CRASH_TREE="$tree" "$@" > "$log" 2>&1 </dev/null || rc=$?
+  [ -z "$note" ] || printf '%s\n' "$note" >> "$log"
+  if [ -n "$blind" ]; then
+    echo "  FAIL the crash file $crash cannot be written: a gate that crashed in this suite would not be seen" >> "$log"
+    [ "$rc" != 0 ] || rc=1
+  elif [ -s "$crash" ]; then
+    { echo "  FAIL a gate crashed while this suite ran; a crash gives no answer, and a suite can read that as 'allow':"; sort -u "$crash" | sed 's/^/       /'; } >> "$log"
+    [ "$rc" != 0 ] || rc=1
+  fi
+  rm -f "$crash"
+  return "$rc"
+}
+
 # fixtures_run <cwd> <logdir>: runs every fixture path read from stdin (one per line) in <cwd>, fixture_jobs() at a
 # time; each output goes to <logdir>/<base name>.log (fixture-counts.py reads them), each failed path is appended to
 # <logdir>/.failed. xargs -P, not `wait -n`: macOS ships bash 3.2. A fixture reads no stdin (the serial loop handed it
@@ -111,10 +147,12 @@ fixtures_run() {
   : > "$2/.failed"
   local py="${PY:-python3}"
   "$py" -c 'import sys' >/dev/null 2>&1 || py=python   # OS-17: python3 can be the Windows Store stub
+  export FX_RECORDER; export -f fixture_one
   grep -av '^$' | tr '\n' '\0' | FX_CWD="$1" FX_LOGS="$2" FX_PY="$py" xargs -0 -P "$(fixture_jobs)" -n 1 bash -c '
     f="$1"; [ -n "$f" ] || exit 0
     cd "$FX_CWD" || { echo "$f" >> "$FX_LOGS/.failed"; exit 0; }
-    case "$f" in *.py) "$FX_PY" "$f" ;; *.cjs) node "$f" ;; *) bash "$f" ;; esac > "$FX_LOGS/$(basename "$f").log" 2>&1 </dev/null \
+    case "$f" in *.py) set -- "$FX_PY" "$f" ;; *.cjs) set -- node "$f" ;; *) set -- bash "$f" ;; esac
+    fixture_one "$FX_LOGS/$(basename "$f").log" "$@" \
       || echo "$f" >> "$FX_LOGS/.failed"
     exit 0' _
 }

@@ -61,6 +61,20 @@ hand — six newly passed what main had held. The fixtures had been added in one
 - Feed it the inputs its fixtures do not hold: the other direction (a rule that now lets reads pass — do the
   writes still block?), edge cases (empty, zero, a still file, a path with a space, the other OS's form), and
   the bypasses a reader of the pattern would try.
+- List first every place where the change makes the checked thing answer LESS strictly than the base — each
+  release path, read from the diff, not from the PR text — and feed each one on its own. In a delta review the
+  list is that of the whole PR, not of the delta: a fix of one release leaves the others as they were. (Measured
+  2026-12-23 on #1283 and #1287: two approvals of the Windows instance were overturned by the builder's second
+  read within the hour — control words, an inline-script boundary, a `-c` text. Each lay on a release path the
+  review's rows had not aimed at: they had followed the seam the builder named.)
+- A reader that now CAN read what it could not read before is a release path of its own: "cannot read" usually
+  sends the text to a wider second path (the whole command scanned, a pattern over the raw line, a plain hold),
+  and that path is gone for every text the reader now takes. Name what the cannot-read answer triggered, and feed
+  the inputs only that path catches — not the ones the reader holds by itself. (Measured 2026-12-25 on #1291: the
+  Windows instance approved a head where two signs inside a word no longer ended the reading; its rows for that
+  place were all forms the word reader held, and the builder's deep read found four pushes that only the pattern
+  for an unreadable text had seen: two inside a substitution, one between two here-strings, one behind a star
+  with a sign.)
 - Run the same probes against `main`: what the change newly lets through is a regression, what passed before
   too is an old gap — say both apart.
 - A claim in the body marked "not verified" is the first thing to verify where your machine can.
@@ -86,7 +100,7 @@ finding count, "our two findings" read as open, a Cost line under 25 characters)
 (#970, #979). So the form is checked once, when the review is WRITTEN:
 
 ```
-python3 scripts/review-post.py <owner/repo> <pr> --head <the head sha you read> --kind content|os|content+os|release \
+python3 scripts/review-post.py <owner/repo> <pr> --head <the head sha you read> --kind content|os|content+os|release|deep \
   --verdict approve|changes-requested --model <the model it ran on> --details-file <what you read and ran> \
   [--os macOS|Windows|Linux] [--fit … --design … --cost … --gaps …] \
   [--finding <builder> blocking|non-blocking <what>]… [--member <n> approve|changes-requested <reason>]…
@@ -133,6 +147,14 @@ its prose still HOLDS (a negative verdict, a finding), it no longer passes.
 
 ## Merge trains — one review at the train head
 
+**In a suite, by risk** (operator 2026-12-27, translated: "no unnecessary extra rounds, ever" - "the only exception are risky
+features, as in the core: they get one extra review"). Low and medium: one side builds, the other reviews, then in. The
+builder's test IS the check of its system: `scripts/pr-form.cjs body --ran "<what ran, its result>"` writes it as the line
+the merge gate counts, so nobody asks for it after the review; after a new head `scripts/review-post.py --kind os`. High:
+after the other side's review and its fixes, a fresh agent of the building side reads the change in depth and posts it with
+`--kind deep`; `helpers/merge-request-gate.cjs` holds the merge until it stands at the head. Text, data and release-only
+changes owe none.
+
 **The release path `train/next` (operator, translated - 2026-12-08: "a review of the whole train by the second side"; 2026-12-10:
 "no loose features, the review traceable").** A PR into `train/next` goes in by its risk. The gates let every one through on its automatic
 PR CI — no local lint (a member owes no stamp), no content review of its own, no merge lint (the merged tree is the head the PR CI judged), no hand OS check at its head (`merge-request-gate.cjs`).
@@ -143,8 +165,8 @@ rules point here:
 - **`Risk: high`:** the other side's content review comes FIRST, at the member's head, and its findings are fixed; then
   the builder's side has a fresh agent read it in depth, in this order and never the other way round (operator
   2026-12-13, 2026-12-15: "only high risk in the core needs a renewed review, also by the builder"). Then in. The deep read leaves a trace: a
-  plain comment on the PR that names the head sha, the model and what it found (`scripts/review-post.py` refuses a
-  content review of one's own PR, and this comment does not count as one). The risk is the higher of the `Risk:` line and
+  comment on the PR written with `scripts/review-post.py --kind deep` (head sha, model, what it found; it never counts as the
+  other side's content review). The risk is the higher of the `Risk:` line and
   the files' floor (`pr-risk.json`); `scripts/release-scope.py queue` prints no merge command for a high one.
 - No merge over an open finding, at any risk.
 
@@ -254,6 +276,14 @@ the review ran on. Models are matched by family (`tiers`: haiku < sonnet < opus 
 so a newer version of a family counts at once; a new family is one entry in `tiers` — until it is there, that
 model counts as not measured (said on stderr, nothing checked), never as the smallest. Synthetic transcript
 entries (`"model":"<synthetic>"`) are skipped; the last model of a known family counts.
+
+**The effort follows the risk too** (operator order 2026-12-31): `pr-risk.json` `effort` names per risk the reasoning
+effort for the build and for the review - a low-risk review at `medium`, a medium one at `high`, a high one and its deep
+read at `xhigh`. An agent is started with it (the Agent call's `effort` parameter, the same level on the brief's
+`Model:` line, and the brief names the PR's `Risk:`); `helpers/agent-model-gate.cjs` notes a review brief that asks for
+less. A session cannot raise its own effort: where the table asks for more than the session runs at, an agent reads
+and the session posts. Nothing holds on it; `scripts/run-price.py` prints the effort that ran. Before that day nobody
+had chosen: of 1124 agents on one machine, 1123 had run at `medium`, high-risk reviews included.
 
 **When the session's model is below the minimum,** the session says so and hands the work on — it does not
 ask the operator which way, it decides by the work:

@@ -70,6 +70,8 @@ echo a > "$WORKC/a.md"; g -C "$WORKC" add -A; g -C "$WORKC" commit -qm one; g -C
 mkdir -p "$BRAIN/.claude-state"
 SHA=$(g -C "$WORKC" rev-parse HEAD)
 printf '{\n  "lastSeenSha": "%s"\n}\n' "$SHA" > "$BRAIN/.claude-state/shared-memory-state.json"
+# a commit after the cursor: the brain's cursor moves to it only when the watcher ran AND took that cursor
+echo b > "$WORKC/b.md"; g -C "$WORKC" add -A; g -C "$WORKC" commit -qm two; g -C "$WORKC" push -q origin HEAD:main 2>/dev/null
 # A deadline without `timeout` (stock macOS has none; measured 2026-10-14 on the macOS
 # instance, exit 127): the command runs in the background, a sleeper kills it.
 deadline() { # $1 = seconds, rest = command
@@ -82,9 +84,9 @@ deadline() { # $1 = seconds, rest = command
 }
 OUT=$( cd "$TMP" && unset CLAUDE_PROJECT_DIR; SHARED_MEMORY_REPO="$WORKC" WATCH_CLAIM_GRACE=1 \
        deadline 4 bash "$BRAIN/core/scripts/shared-memory-watch.sh" watch 1 2>&1 )
-# The check below means something only if the watcher RAN: a missing command printed no
-# "no cursor found" either, and passed silently.
-grep -q 'command not found' <<<"$OUT" && fail "watcher did not run: $OUT"
+# "no cursor found" missing proves nothing by itself: a watcher that never ran prints nothing either (the mutation
+# probe, 2026-12-23: this suite stayed green with the watcher stubbed or deleted)
+grep -q "$(g -C "$WORKC" rev-parse HEAD)" "$BRAIN/.claude-state/shared-memory-state.json" && pass "the watcher ran and moved the brain's cursor on" || fail "the brain's cursor did not move, the watcher did not run: $OUT"
 grep -q 'no cursor found' <<<"$OUT" && fail "watcher from a foreign cwd lost the brain's cursor: $OUT" \
   || pass "watcher from a foreign cwd keeps the brain's cursor"
 [[ -d "$TMP/.claude-state" || -d "$BRAIN/core/.claude-state" ]] \

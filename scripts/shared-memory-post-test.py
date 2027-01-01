@@ -13,6 +13,7 @@ from __future__ import annotations
 import atexit
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -102,6 +103,21 @@ def main() -> int:
         r = post(repo, "request", "--area", "core", "--to", "os:windows", "--title", "Check core #42 on Windows",
                  "--body", "Run the fixture at the head.")
         req = repo / "core" / f"request-check-core-42-on-windows-{STATE}.md"
+        # `--body <path>` posted the path as the whole text, three times on 2026-12-27
+        said = Path(tempfile.mkdtemp(prefix="my dir ")) / "said.md"   # a folder with a space, common on Windows
+        said.write_text("Text from the file.\n", encoding="utf-8")
+        r2 = post(repo, "note", "--area", "core", "--to", "alex-mac", "--title", "A body that is a file", "--body", str(said))
+        got2 = (repo / "core" / f"note-a-body-that-is-a-file-{STATE}.md")
+        body2 = got2.read_text(encoding="utf-8") if got2.is_file() else ""
+        check("--body with the path of a file posts its text", r2.returncode == 0 and "Text from the file." in body2
+              and str(said) not in body2, r2.stdout + r2.stderr + body2)
+        r2 = post(repo, "note", "--area", "core", "--to", "alex-mac", "--title", "A path without a file", "--body", str(repo / "gone.md"))
+        check("... and an absolute path without a file is refused", r2.returncode != 0 and "--body-file" in r2.stderr
+              and not (repo / "core" / f"note-a-path-without-a-file-{STATE}.md").exists(), r2.stdout + r2.stderr)
+        r2 = post(repo, "note", "--area", "core", "--to", "alex-mac", "--title", "A POSIX path", "--body", "/tmp/gone-0/x.md")
+        check("... a POSIX path without a file too, on Windows as well", r2.returncode != 0 and "--body-file" in r2.stderr, r2.stdout + r2.stderr)
+        said.unlink()
+        said.parent.rmdir()
         check("a request is written as a file", r.returncode == 0 and req.is_file(), r.stdout + r.stderr)
         text = req.read_text(encoding="utf-8") if req.is_file() else ""
         check("its state is written: status open, next = the Windows devices but the sender",
@@ -159,6 +175,87 @@ def main() -> int:
             f"  audience: kim-pc\n  topic: core\n  date: {STATE}\n  claims: {req2}\n---\n\nx\n", encoding="utf-8")
         check("two crossed claims show on the claimer's list", "ALSO claimed by alex-mac" in inbox(repo, "alex-win"))
         (repo / "core" / "claim-crossed.md").unlink()
+        # A decline: off the list of the one who cannot, open for the others and for the asker.
+        r = post(repo, "request", "--area", "core", "--to", "alex-mac,alex-win", "--title", "Open the print file")
+        req3 = f"request-open-the-print-file-{STATE}"
+        r = post(repo, "decline", "--area", "core", "--to", "kim-pc", "--title", "no access from here",
+                 "--answers", req3, me="alex-win")
+        check("a decline is written", r.returncode == 0, r.stdout + r.stderr)
+        check("the decliner no longer sees it", req3 not in inbox(repo, "alex-win"))
+        check("it stays open for the other addressee", req3 in inbox(repo, "alex-mac"))
+        said = next((repo / "core").glob("decline-*.md")).read_text(encoding="utf-8")
+        answers = import_module("shared_answers").answers
+        check("a decline is no answer for the asker, a reply is",
+              not answers(req3, Path("d.md"), said, "kim-pc")
+              and answers(req3, Path("d.md"), said.replace("declines:", "answers:"), "kim-pc"))
+        # The same decline with a block list, as a hand may write it (review of #1321).
+        df = next((repo / "core").glob("decline-*.md"))
+        block = said.replace(f"  declines: {req3}\n", f"  declines:\n    - request-of-another-day\n    - {req3}\n")
+        df.write_text(block, encoding="utf-8")
+        check("a decline as a block list: gone for the decliner, open for the other", block != said
+              and req3 not in inbox(repo, "alex-win") and req3 in inbox(repo, "alex-mac"))
+        check("... and no answer for the asker", not answers(req3, Path("d.md"), block, "kim-pc")
+              and answers(req3, Path("d.md"), block.replace("declines:", "answers:"), "kim-pc"))
+        r = post(repo, "claim", "--area", "core", "--to", "kim-pc", "--title", "after a block list", "--answers", req3, me="alex-win")
+        check("... and a claim beside it is refused", r.returncode == 2 and "decline-" in r.stdout, r.stdout + r.stderr)
+        df.write_text(said, encoding="utf-8")
+        rows = import_module("shared-memory-parties").relation_rows
+        check("control: a block list ends at the next field", rows("---\n  claims:\n    - a\n  topics:\n    - b\n  answers: c, d")
+              == [("claims", ", a"), ("answers", " c, d")], str(rows("---\n  claims:\n    - a\n  topics:\n    - b\n  answers: c, d")))
+        # Claimed first, as the tool asks, then declined: the claim is gone for everyone (review of #1321).
+        r = post(repo, "request", "--area", "core", "--to", "alex-mac,alex-win", "--title", "Open the second file")
+        req4 = f"request-open-the-second-file-{STATE}"
+        post(repo, "claim", "--area", "core", "--to", "kim-pc", "--title", "taking the second file", "--answers", req4, me="alex-win")
+        check("control: claimed, the other addressee does not see it", req4 not in inbox(repo, "alex-mac"))
+        r = post(repo, "decline", "--area", "core", "--to", "kim-pc", "--title", "second file: no access at " + "ab12cd34" * 5,
+                 "--answers", req4, me="alex-win")
+        check("claim, then decline: written", r.returncode == 0, r.stdout + r.stderr)
+        check("claim, then decline: the decliner is rid of it", req4 not in inbox(repo, "alex-win"))
+        check("claim, then decline: the other addressee sees it again", req4 in inbox(repo, "alex-mac"))
+        os.environ["SHARED_MEMORY_SELF"] = "alex-win"
+        check("a decline is no look at the head it names", "ab12cd34" * 5 not in import_module("shared_answers").own_shared_shas(repo))
+        os.environ.pop("SHARED_MEMORY_SELF")
+        r = post(repo, "claim", "--area", "core", "--to", "kim-pc", "--title", "then I take it", "--answers", req4, me="alex-mac")
+        check("claim, then decline: the next one can take it", r.returncode == 0, r.stdout + r.stderr)
+        r = post(repo, "claim", "--area", "core", "--to", "kim-pc", "--title", "access came after all", "--answers", req3, me="alex-win")
+        check("a claim beside the own decline is refused and names it", r.returncode == 2 and "decline-" in r.stdout, r.stdout + r.stderr)
+        # A LOG request: the field settles it for the decliner only, and an id in the decline's title settles nothing.
+        with (repo / "core" / "LOG.md").open("a", encoding="utf-8") as fh:
+            fh.write(f"\n## {STATE} \u00b7 kim-pc \u2014 AN alex-mac, alex-win: can one of you open the slicer?\nPlease look.\n")
+        lids = [i for i in re.findall(rf"core/LOG@{STATE}#\d+", inbox(repo, "alex-mac")) if i in inbox(repo, "alex-win")]
+        check("control: the LOG question is open for both", len(lids) == 1, str(lids))
+        r = post(repo, "decline", "--area", "core", "--to", "kim-pc", "--title", f"cannot do {lids[0]}", "--answers", lids[0], me="alex-win")
+        check("a LOG id can be declined", r.returncode == 0, r.stdout + r.stderr)
+        check("LOG id declined: gone for the decliner", lids[0] not in inbox(repo, "alex-win"))
+        check("LOG id declined: open for the other addressee", lids[0] in inbox(repo, "alex-mac"))
+        # The asker's side: once everyone who was to move declined, the PR is the asker's move again.
+        r = post(repo, "request", "--area", "core", "--to", "alex-mac", "--title", "Look at agent-brain #77")
+        req5 = f"request-look-at-agent-brain-77-{STATE}"
+        os.environ["SHARED_MEMORY_SELF"] = "kim-pc"
+        waits = lambda: "agent-brain#77" in import_module("shared_answers").own_open_requests(repo)
+        check("control: the asked PR waits on the addressee", waits(), r.stdout + r.stderr)
+        post(repo, "decline", "--area", "core", "--to", "kim-pc", "--title", "no such program", "--answers", req5, me="alex-mac")
+        check("all who were asked declined: the PR waits on nobody else", not waits())
+        r = post(repo, "request", "--area", "core", "--to", "alex-mac", "--title", "Look at agent-brain #78")
+        f6 = repo / "core" / f"request-look-at-agent-brain-78-{STATE}.md"
+        f6.write_text(f6.read_text(encoding="utf-8").replace("  next: alex-mac\n", "  next: alex-mac, old-box\n"), encoding="utf-8")
+        waits78 = lambda: "agent-brain#78" in import_module("shared_answers").own_open_requests(repo)
+        check("control: a retired id beside the addressee, the PR waits", waits78() and "old-box" in f6.read_text(encoding="utf-8"))
+        post(repo, "decline", "--area", "core", "--to", "kim-pc", "--title", "not here either", "--answers", f6.stem, me="alex-mac")
+        pj = repo / "parties.json"
+        kept = pj.read_text(encoding="utf-8")
+        check("control: a name parties.json does not know keeps the request waiting", waits78())
+        parties = json.loads(kept)
+        parties["people"]["kim"]["legacy_ids"] = ["old-box"]
+        parties["people"]["odd"] = None   # an entry of another shape breaks no reader
+        pj.write_text(json.dumps(parties), encoding="utf-8")
+        check("a retired id in `next` keeps nobody waiting", not waits78())
+        pj.write_text(kept, encoding="utf-8")
+        os.environ.pop("SHARED_MEMORY_SELF")
+        gone = repo / "core" / "decline-gone.md"
+        gone.write_text(said.replace(req3, "request-that-never-was"), encoding="utf-8")
+        check("the lint names a decline of nothing", "request-that-never-was" in json.dumps(sml.lint(repo)["findings"]["relations"]))
+        gone.unlink()
         r = post(repo, "reply", "--area", "core", "--to", "kim-pc", "--title", "pin list measured",
                  "--answers", req2, me="alex-win")
         check("the claimer's answer settles it for the claimer too", req2 not in inbox(repo, "alex-win"))
@@ -876,7 +973,10 @@ def main() -> int:
             g(b_dir, *c)
         (b_dir / "core" / "other.md").write_text("another instance's entry\n", encoding="utf-8")
         g(b_dir, "add", "-A"); g(b_dir, "commit", "-qm", "other"); g(b_dir, "push", "-q")
+        head = a_dir / ".git" / "FETCH_HEAD"; head.write_text("a second session's pull\n", encoding="utf-8")
         r = post(a_dir, "request", "--area", "core", "--to", "alex-mac", "--title", "Behind and clean", "--body", "x")
+        check("the script leaves FETCH_HEAD to a pull that runs beside it", head.read_text(encoding="utf-8") == "a second session's pull\n",
+              head.read_text(encoding="utf-8"))
         check("behind with a clean tree: the script pulls first, then writes",
               r.returncode == 0 and (a_dir / "core" / "other.md").is_file()
               and (a_dir / "core" / f"request-behind-and-clean-{STATE}.md").is_file(), r.stdout + r.stderr)
@@ -927,8 +1027,8 @@ def main() -> int:
               and (a_dir / "core" / "draft.md").is_file(), g(a_dir, "status", "--short").stdout)
 
         # the race: a hook of a's checkout lets b push first, right before a's push leaves
-        def race(times: int, script: str) -> None:
-            hook = a_dir / ".git" / "hooks" / "pre-push"
+        def race(times: int, script: str, name: str = "pre-push") -> None:
+            hook = a_dir / ".git" / "hooks" / name
             hook.parent.mkdir(exist_ok=True)
             hook.write_bytes(("#!/bin/sh\n" + f'n=$(cat "{Path(tmp).as_posix()}/n" 2>/dev/null || echo 0)\n[ "$n" -ge {times} ] && exit 0\n'
                             + f'echo $((n+1)) > "{Path(tmp).as_posix()}/n"\nunset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX\n'
@@ -948,6 +1048,23 @@ def main() -> int:
         subprocess.run([sys.executable, str(HERE / "shared-memory-index.py"), "--repo", str(a_dir), "--write"], capture_output=True)
         check("--push: the pushed pages are the ones the generator writes",
               not g(a_dir, "status", "--short", "--untracked-files=no").stdout, g(a_dir, "diff").stdout)
+
+        # the other entry lands before the COMMIT, under the real pre-commit hook, which refuses a checkout that is behind
+        race(0, "")                                  # the pre-push hook lets everything through
+        real = f'\nexec bash "{(HERE.parent / "helpers" / "git-hooks" / "pre-commit").as_posix()}"'
+        race(1, other.replace("Other $n", "Early $n") + real, "pre-commit")
+        r = req(a_dir, "Push early", "--push")
+        idx = remote("core/INDEX.md").stdout
+        check("--push: an entry that lands before the commit is a race too, both arrive",
+              r.returncode == 0 and "after 1 rebase(s)" in r.stdout and "Push early" in idx and "Early 0" in idx
+              and not g(a_dir, "status", "--short", "--untracked-files=no").stdout, r.stdout + r.stderr)
+        # control: the hook itself still refuses a hand-made commit in that state
+        race(1, other.replace("Other $n", "Hand $n") + real, "pre-commit")
+        c = g(a_dir, "commit", "-q", "--allow-empty", "-m", "by hand")
+        check("--push: the hook still refuses a commit by hand on a checkout that is behind (control)",
+              c.returncode != 0 and "is behind" in c.stdout + c.stderr, c.stdout + c.stderr)
+        (a_dir / ".git" / "hooks" / "pre-commit").unlink()
+        g(a_dir, "pull", "-q")
 
         # the ref moves while the push is received: git names that race with another reason than "fetch first"
         g(b_dir, "pull", "-q")

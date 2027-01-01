@@ -187,6 +187,9 @@ const assertReport = (expected, claimedPath, bytes, what) => {
 // written, because the report asked the deep-check question the head had raised).
 const EXITS = ['done-already', 'ai-does-it', 'other-side', 'parked', 'later-at-system', 'drop', 'operator-decision']
 const SETTLES = /^(close-source|accept): \S.{14,}/
+// The check's name is the first word: a partial run stands there as `coherence-scan PARTIAL (args ...)`, and the whole
+// of it as a name made the right key `deep-check-coherence-scan` a stray decision (2026-12-27, the run threw at its end).
+const deepNames = lines => lines.map(l => l.replace('deep check suggested: ', '').split(' ')[0])
 const assertExits = (index, nonOk, decisionDue, decisions, what, deepChecks) => {
   const items = index || []
   const bad = items.filter(i => !EXITS.includes(i.exit))
@@ -247,7 +250,7 @@ const MACHINE_FILE = `${FINDINGS_DIR}/scan-machine.json`
 const RETURN_FILE = `${FINDINGS_DIR}/return-channel.json`
 const REPORT_HEAD = `${FINDINGS_DIR}/report-machine.md`
 const LAST_SCAN = prep.last_scan_date || null
-const DEEP_NAMES = prep.deep_check.map(l => l.split(' — ')[0].replace('deep check suggested: ', ''))
+const DEEP_NAMES = deepNames(prep.deep_check)
 log(`return channel: ${prep.earlier || 0} earlier finding(s) (${Object.entries(prep.states || {}).map(([k, v]) => `${k} ${v}`).join(', ')}), decision-due ${prep.decision_due.length}; machine checks ${prep.machine_findings} finding(s); deep check: ${DEEP_NAMES.length ? DEEP_NAMES.join(', ') : 'none'}`)
 
 // ── Phase 2: Scan (repo + SOTA in parallel) ───────────────────────────────

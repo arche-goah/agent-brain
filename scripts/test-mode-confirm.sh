@@ -547,5 +547,11 @@ wait
 tuser "$NOW" "$P1" > "$T/aw7.jsonl"; rm -f "$AW/.claude-state/mode-confirm.json"
 [ "$(MODE_CONFIRM_RECORD_WAIT_MS=600 apre "$T/aw7.jsonl" s-aw7)" = held-unread ] && ok "pre: no record within the wait - held, and the hold says the record is not read yet" || bad "pre: no record: not held with the unread note"
 
+# a sub-agent's call carries the parent's transcript plus agent_id: it cannot ask, so it is not held; the parent still is
+asub() { printf '{"tool_name":"%s","agent_id":"a1b2","transcript_path":%s,"session_id":"s-aw7","cwd":%s,"tool_input":{}}' "$1" "$(js "$(native "$T/aw7.jsonl")")" "$(js "$(native "$AW")")" \
+  | CLAUDE_PROJECT_DIR="$(native "$AW")" node -e 'let r="";process.stdin.on("data",c=>r+=c).on("end",()=>process.stdout.write(require(process.argv[1]).pre(JSON.parse(r))?"held":"pass"))' "$(native "$C")"; }
+[ "$(asub Bash)$(asub SubagentHandback)" = passpass ] && ok "pre: a sub-agent is not held on the parent's mode word" || bad "pre: a sub-agent was held"
+[ "$(MODE_CONFIRM_RECORD_WAIT_MS=1 apre "$T/aw7.jsonl" s-aw7)" != pass ] && ok "pre: the parent itself still is" || bad "pre: the parent passed"
+
 echo
 [ "$fail" -eq 0 ] && echo "mode-confirm fixtures: ALL passed" || { echo "mode-confirm fixtures: FAILURE"; exit 1; }

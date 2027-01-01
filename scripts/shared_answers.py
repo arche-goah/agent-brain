@@ -18,13 +18,24 @@ reading holds). Stdlib only.
 import json
 import os
 import re
+import sys
+from importlib import import_module
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
+
+relation_rows = import_module("shared-memory-parties").relation_rows
 
 SHA = re.compile(r"\b[0-9a-f]{7,40}\b")
 
 
 def default_repo():
     return os.environ.get("SHARED_MEMORY_REPO", str(Path.home() / "Projects" / "brain-shared-memory"))
+
+
+DECLINES = re.compile(r"^\s+declines:", re.M)      # "not on this machine" names a head nobody looked at
+DECLINE_FILE = re.compile(r"/decline-[\w.-]+\.md\b")
 
 
 def own_shared_shas(repo=None):
@@ -44,13 +55,10 @@ def own_shared_shas(repo=None):
         except OSError:
             continue
         if f.name == "LOG.md":
-            mine = False
-            for line in text.splitlines():
-                if line.startswith("## "):
-                    mine = bool(head.match(line))
-                if mine:
-                    found.update(SHA.findall(line))
-        elif text.startswith("---") and von.search(text.split("\n---", 2)[0]):
+            for part in re.split(r"(?m)^(?=## )", text):
+                if head.match(part) and not DECLINE_FILE.search(part):
+                    found.update(SHA.findall(part))
+        elif text.startswith("---") and von.search(text.split("\n---", 2)[0]) and not DECLINES.search(text.split("\n---", 2)[0]):
             found.update(SHA.findall(text))
     return found
 
@@ -64,10 +72,13 @@ def answers(stem, path, text, me):
     if path.name == "LOG.md":
         for sec in re.split(r"(?m)^(?=## )", text):
             m = re.match(r"## \S+ · (\S+)", sec)
-            if m and m.group(1) != me and stem in sec:
+            if m and m.group(1) != me and stem in sec and not DECLINE_FILE.search(sec):
                 return True
         return False
-    von = re.search(r"^\s*von:\s*(\S+)", text.split("\n---", 2)[0] if text.startswith("---") else "", re.M)
+    front = text.split("\n---", 2)[0] if text.startswith("---") else ""
+    if any(f == "declines" and stem in v for f, v in relation_rows(front)):
+        return False   # "not here" is no answer: the request still waits on the others
+    von = re.search(r"^\s*von:\s*(\S+)", front, re.M)
     return bool(von) and von.group(1) != me
 
 
@@ -89,6 +100,11 @@ def own_open_requests(repo=None):
             texts[f] = f.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
+    # The ids nobody posts with any more. `next` of a group request names them too, and none of those ever declines (review of #1321).
+    parties = json_file.load(root / "parties.json", missing={}, notes=[])   # unreadable: every name counts, the stricter reading
+    people = parties.get("people") if isinstance(parties, dict) else None
+    retired = {i for p in (people.values() if isinstance(people, dict) else []) if isinstance(p, dict)
+               for i in (p.get("legacy_ids") or [])}
     out = {}
     for f, text in texts.items():
         if not text.startswith("---"):
@@ -102,6 +118,14 @@ def own_open_requests(repo=None):
         # (measured 2026-11-03: ~180 own requests on `open`, most answered or merged long ago).
         # Wrong only in the safe direction: a mention that is no answer hands the PR back to us.
         if any(answers(f.stem, g, t, me) for g, t in texts.items() if g != f and g.name != "INDEX.md"):
+            continue
+        # Everyone who was to move said "not here": the request is the asker's move again.
+        asked = {x.strip() for x in field("next").strip("[]").split(",") if x.strip()}
+        asked = asked - retired or asked
+        said_no = {m.group(1) for g, t in texts.items() if t.startswith("---") for fr in [t.split("\n---", 2)[0]]
+                   if any(k == "declines" and f.stem in v for k, v in relation_rows(fr))
+                   for m in [re.search(r"^\s*von:\s*(\S+)", fr, re.M)] if m}
+        if asked and asked <= said_no:
             continue
         for name, first, more in REQ_PR.findall(field("description")):
             for n in [first] + re.findall(r"\d+", more):

@@ -115,8 +115,8 @@ function committedFiles(root, resp) {
  *  end (a heredoc, an open quote) falls back to a plain split — a hook here only records, never blocks. */
 function commitCalls(cmd, ps) {
   const segs = shellSegments(cmd, ps) || cmd.split(/&&|\|\||;|\n/).map((s) => s.trim().split(/\s+/).map(unquote));
-  return segs.filter((w) => { const g = w.indexOf('git'); return g >= 0 && w.indexOf('commit', g) > g; })
-    .map((w) => w.slice(w.indexOf('git')));
+  const at = (w) => w.findIndex((x) => /^[({]*git$/.test(x));   // `{git commit …}` of a PowerShell block, as gitCalls counts it
+  return segs.filter((w) => { const g = at(w); return g >= 0 && w.indexOf('commit', g) > g; }).map((w) => w.slice(at(w)));
 }
 
 /** The areas one tool call writes to. */
@@ -237,16 +237,22 @@ function reachesInto(outer, vo, inner) {
   return !files.length || files.some((f) => inside(f, inner));
 }
 
+function isTurnEndLine(line) {
+  if (!line.includes('"turn_duration"')) return false;
+  try { return require('./turn-kind.cjs').isTurnEnd(JSON.parse(line)); } catch (e) { return false; }  // CHECK-OK: a torn line is no turn end; the turn then reads longer and a message counts, never the other way
+}
+
 /** The ListAgents names (and reply addresses) this session sent a SendMessage to, read from its transcript.
  *  The WHOLE transcript: a talk early in a long session counts (measured 2026-11-09 on the macOS instance: a 4 MB
  *  tail window missed the peer's messages at 2.9-3.2 MB of a 9.3 MB transcript). Only lines naming SendMessage
- *  are parsed. */
-function talkedTo(transcript) {
+ *  are parsed. `thisTurn`: only since the harness's last turn-end record (turn-kind.cjs isTurnEnd). */
+function talkedTo(transcript, thisTurn) {
   const out = new Set();
   if (!transcript) return out;
   let raw = '';
   try { raw = fs.readFileSync(transcript, 'utf8'); } catch (e) { return out; }
   for (const line of raw.split('\n')) {
+    if (thisTurn && isTurnEndLine(line)) out.clear();
     if (!line.includes('"SendMessage"')) continue;
     let d; try { d = JSON.parse(line); } catch (e) { continue; }
     const c = d && d.message && Array.isArray(d.message.content) ? d.message.content : [];
@@ -498,7 +504,17 @@ function cli(argv, now) {
       // A path a live peer already claimed is refused (2026-12-15, macOS instance: two sessions claimed the same
       // ledger and claim-write-gate held EACH write for the other's claim - neither could write). Equal paths only:
       // a deeper claim inside a peer's is a handed-over sub-area and wins there; a wider one loses inside the peer's.
-      const want = norm(path.resolve(pos[0]));
+      const want = norm(pos[0]);
+      // The root of a disk is a slip (a lone `/`, an empty variable in front of one): such a claim holds every write of
+      // every other session (Windows review of #1277). `C:` alone would be that drive's working folder.
+      // Asked of the place a link leads to: its own spelling names the disk it stands on, not another one (review of #1279).
+      // A volume mounted into the one tree of macOS and Linux is a folder like any other: a work tree can be one.
+      const place = real(want);
+      if (same(place, path.parse(place).root) || /^[a-z]:$/i.test(pos[0])) {
+        console.error(`session-areas: ${pos[0]} is the root of a disk - not claimed, it would hold every write of every other session. `
+          + 'Name the folder or the file you work on.');
+        return 2;
+      }
       for (const s of sessions(root, now)) {
         if (s.id === id) continue;
         const c = (s.claims || []).find((x) => same(x.path, want));
@@ -513,7 +529,7 @@ function cli(argv, now) {
     const rec = loadOwn(root, id);
     rec.claims = rec.claims || [];
     if (cmd === 'claim') {
-      const p = norm(path.resolve(pos[0]));
+      const p = norm(pos[0]);
       // A claim on a file is compared against written files, a claim on a folder against areas. A path that does
       // not exist yet counts as a file when it has an extension.
       let file; try { file = fs.statSync(p).isFile(); } catch (e) { file = path.extname(p) !== ''; }
@@ -592,4 +608,4 @@ function presenceIn(top, selfId, now, projectRoot) {
   return { peers, ownClaim, livePeers };
 }
 
-module.exports = { registry, alive, areasFromCall, overlaps, record, prompt, map, sessions, talkedTo, talkedWith, claimCmd, presenceIn };
+module.exports = { registry, alive, areasFromCall, overlaps, record, prompt, map, sessions, talkedTo, talkedWith, isTurnEndLine, claimCmd, presenceIn };

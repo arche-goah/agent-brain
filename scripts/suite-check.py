@@ -505,6 +505,140 @@ def server_version_findings(repo: Path, files, plugin_version) -> list:
     return out
 
 
+# The context index (contract 1.7.0, CONVENTIONS §2): one file per suite that names every mandatory reading with
+# its trigger, and two registers - ways that work, ways that are missing - with one cell per OS. Measured 2026-12-21
+# on the macOS instance: a session handed the operator hand steps that had a headless way, because no page said which
+# list to search first. WARN while the suites catch up.
+CONTEXT_INDEX = "references/context-index.md"
+REGISTERS = ("Ways that work", "Ways that are missing")
+OS_COLUMNS = ("macOS", "Windows", "Linux")
+OS_STATE = re.compile(r"\b(measured|derived|not tried)\b", re.I)
+OS_NO_STATE = re.compile(r"\b(not|never)\s+(yet\s+)?measured\b", re.I)
+OS_ELSEWHERE = re.compile(r"^(n/a\b|see\s+\S)", re.I)     # does not apply on this system / measured there, pointed at
+OS_UNTRIED = re.compile(r"^(not tried\b.*|n/a\b.*)?$", re.I | re.S)
+OS_DATE = re.compile(r"\b20\d\d-\d\d-\d\d\b")
+# an empty cell, a stand-in for one, or a cell that is one whole <placeholder>; `At Gel <book>.<n>` is a way, `< 5 ms` a value
+UNFILLED = re.compile(r"^\s*(-+|[—–?]|\.\.\.|…|tbd\.?|todo\.?|n/a|`?<[a-z].*>`?)?\s*$", re.I)
+CELL_SPLIT = re.compile(r"(?<!\\)\|")                    # a way is often a shell command: `a \| b`
+TICK_PATH = re.compile(r"`([^`\s<>*$~:{}]+\.(?:md|json|py|ps1|sh|cjs|mjs|js|ts|txt|ya?ml|toml|lua|xml)|(?!/)[^`\s<>*$~:{}]*/)`")   # a file, or a folder written with its slash
+MD_LINK = re.compile(r"\]\(([^)\s]{1,500})\)")
+
+
+def md_tables(text: str, wanted: tuple = ()):
+    """(heading, header cells, rows) for every pipe table; heading = the last `##` line above it, or a deeper one that
+    carries a `wanted` name (a register under `###` was counted to the table above it, #1151). A code fence shows a table."""
+    heading, table, fence = "", [], ""
+    for line in text.splitlines() + [""]:
+        mark = re.match(r"\s*(```+|~~~+)", line)
+        if mark and (not fence or mark.group(1).startswith(fence)):
+            fence = "" if fence else mark.group(1)
+        if fence:
+            line = ""
+        if line.lstrip().startswith("|"):
+            table.append([c.strip() for c in CELL_SPLIT.split(line.strip().removeprefix("|").removesuffix("|"))])
+            continue
+        if len(table) >= 2:
+            yield heading, table[0], table[2:]
+        table = []
+        deeper = re.match(r"#{3,6}\s+(.*)", line)
+        if line.startswith("## "):
+            heading = line[3:].strip()
+        elif deeper and deeper.group(1).strip().lower().startswith(wanted):
+            heading = deeper.group(1).strip()
+
+
+def _there(path: Path) -> bool:
+    try:
+        return path.exists()
+    except (OSError, ValueError):  # CHECK-OK: a name no system can hold is no file; Python before 3.12 throws here
+        return False
+
+
+def _os_cell_ok(cell: str) -> bool:
+    if OS_ELSEWHERE.search(cell):
+        return True
+    if UNFILLED.search(cell) or OS_NO_STATE.search(cell) or not OS_STATE.search(cell):
+        return False
+    return bool(OS_DATE.search(cell)) or not re.search(r"\bmeasured\b", cell, re.I)
+
+
+def _unfilled(rows, col) -> list:
+    return [i + 1 for i, r in enumerate(rows) if col >= len(r) or UNFILLED.search(r[col])]
+
+
+def context_index_findings(repo: Path, rel: str = CONTEXT_INDEX) -> list:
+    if (repo / "templates" / "suite").is_dir():
+        return []  # the core carries the template, it is no suite
+    doc = repo / rel
+    if not doc.is_file():
+        return [("WARN", f"{rel}: missing - the suite's one context file (mandatory readings with their trigger, "
+                         "ways that work and ways that are missing, one cell per OS; CONVENTIONS §2, skeleton "
+                         "templates/suite/" + CONTEXT_INDEX + ")")]
+    text = doc.read_text(encoding="utf-8", errors="replace")
+    out = []
+    tables = list(md_tables(text, ("mandatory reading", *(r.lower() for r in REGISTERS))))
+    reading = [t for t in tables if t[0].lower().startswith("mandatory reading")]
+    if not reading:
+        out.append(("WARN", f"{rel}: no `## Mandatory reading` table"))
+    for _, head, rows in reading:
+        col = next((i for i, h in enumerate(head) if h.lower().startswith("when")), None)
+        if col is None:
+            out.append(("WARN", f"{rel}: the Mandatory reading table has no When column"))
+            continue
+        bad = _unfilled(rows, col)
+        if not rows or bad:
+            out.append(("WARN", f"{rel}: mandatory reading without a when (row {', '.join(map(str, bad)) or 'none'})"))
+        col = next((i for i, h in enumerate(head) if h.lower().startswith("read")), None)
+        if col is None:
+            out.append(("WARN", f"{rel}: the Mandatory reading table has no Read column"))
+        elif _unfilled(rows, col):
+            out.append(("WARN", f"{rel}: mandatory reading names nothing to read (row {', '.join(map(str, _unfilled(rows, col)))})"))
+    # Two registers, one cell per OS (operator 2026-12-21): an empty cell = not tried; a row with no cell filled
+    # stands on assumption.
+    for name in REGISTERS:
+        regs = [t for t in tables if t[0].lower().startswith(name.lower())]
+        if not regs:
+            out.append(("WARN", f"{rel}: no `## {name}` register"))
+        for _, head, rows in regs:
+            low = [h.lower() for h in head]
+            cols = [low.index(o.lower()) for o in OS_COLUMNS if o.lower() in low]
+            if len(cols) < len(OS_COLUMNS):
+                out.append(("WARN", f"{rel}: `{name}` lacks a column per OS ({', '.join(OS_COLUMNS)})"))
+                continue
+            if name == REGISTERS[0] and not rows:
+                out.append(("WARN", f"{rel}: `{name}` has no row"))
+            cells = lambda r: [r[c] if c < len(r) else "" for c in cols]
+            for c in [i for i in range(min(2, len(head))) if i not in cols]:   # the task, and the way or the missing access
+                if _unfilled(rows, c):
+                    out.append(("WARN", f"{rel}: `{name}` row {', '.join(map(str, _unfilled(rows, c)))}: `{head[c]}` is not filled"))
+            empty = [i + 1 for i, r in enumerate(rows) if all(OS_UNTRIED.match(c) for c in cells(r))]
+            bad = [i + 1 for i, r in enumerate(rows) if i + 1 not in empty and any(c and not _os_cell_ok(c) for c in cells(r))]
+            if empty:
+                out.append(("WARN", f"{rel}: `{name}` row {', '.join(map(str, empty))} has no OS cell with a result - nothing tried"))
+            if bad:
+                out.append(("WARN", f"{rel}: `{name}` row {', '.join(map(str, bad))}: an OS cell names no state "
+                                    "(date · version · measured / measured once, or derived, not tried, n/a, see <where>)"))
+    dead = []
+    to_read = " ".join(c for _, _, rows in reading for r in rows for c in r)   # there `rules/` is a folder to open, never a branch
+    for m in TICK_PATH.finditer(text):
+        # one word with a slash behind it may be a branch prefix (`feat/`): only a folder inside a folder is surely a path
+        if (not re.fullmatch(r"[^/]+/", m.group(1)) or m.group(0) in to_read) and not (_there(repo / m.group(1)) or _there(doc.parent / m.group(1))):
+            dead.append(m.group(1))
+    for m in MD_LINK.finditer(text):
+        target = m.group(1).split("#", 1)[0]
+        if target and not re.match(r"[a-z]+:", target) and "<" not in target and not _there(doc.parent / target):
+            dead.append(target)
+    if dead:
+        out.append(("WARN", f"{rel}: does not resolve: {', '.join(sorted(set(dead))[:5])}"))
+    marks = re.findall(r"GENERATED:(BEGIN|END)", text)
+    if marks != ["BEGIN", "END"] * (len(marks) // 2):
+        out.append(("WARN", f"{rel}: GENERATED:BEGIN and GENERATED:END do not pair"))
+    readers = list(repo.glob("skills/*/SKILL.md")) + [repo / n for n in ("AGENTS.md", "CLAUDE.md", "README.md")]
+    if not any(p.is_file() and rel in p.read_text(encoding="utf-8", errors="replace") for p in readers):
+        out.append(("WARN", f"{rel}: no skill, AGENTS.md, CLAUDE.md or README.md points at it - nothing leads a session there"))
+    return out
+
+
 def check(repo: Path, contract: dict):
     """Return a list of (level, message)."""
     out = []
@@ -530,6 +664,7 @@ def check(repo: Path, contract: dict):
             add("ERROR", f".claude-plugin/plugin.json does not parse: {e}")
     out.extend(marketplace_findings(repo))
     out.extend(hook_template_findings(repo))
+    out.extend(context_index_findings(repo))
 
     # dependency manifest + the core declaration
     dj = repo / "dependencies.json"

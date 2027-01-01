@@ -23,6 +23,9 @@ of it** (operator order 2026-10-12); the paragraphs below define each slot:
    start HELD (it runs by itself otherwise — operator decision 2026-11-25, `CONVENTIONS.md` sync beat):
    each a direct question with its price, through the question tool ("Presenting to the Operator").
 
+**The report is built in the background and often arrives after the first answer** (operator decision
+2026-12-26): slot 2 is answered at once, the report fetched by the AI as its start line says; slots 1 and
+3-5 stand in the next reply after its completion notice. The operator is never asked for a message to carry it.
 Whatever came back clean stays silent; empty slots are left out. A later reply repeats none of slots
 3-5 unless the state changed or an unanswered question blocks the next step (then asked again,
 verbatim).
@@ -206,9 +209,12 @@ an operator asks what the modes mean (operator order 2026-10-29).
 **Before EVERY agent spawn (Agent tool or workflow stage), evaluate the model class: does THIS task
 need the session model, or is the small one enough?** (operator decision 2026-08-13 — inheriting
 counts as a choice.) The choice is written into the spawn (2026-11-23): one prompt line
-`Model: <class|inherit> — <why this class for this task>`, the same class the call sets; carrier
-`core/helpers/agent-model-gate.cjs` (a record and a note, no hold; `core/scripts/run-price.py` reads it: model fit per agent type). Read/search/collect/copy → small model; judge/verify/synthesize/write → session
-model, hard verify stages → higher effort; audit workflows per stage via `args.models`. No model
+`Model: <class|inherit>, effort <level|inherit> — <why this class for this task>`, the same class and level the call sets; carrier
+`core/helpers/agent-model-gate.cjs` (a record and a note, no hold; `core/scripts/run-price.py` reads it: model fit and effort per agent type). Read/search/collect/copy → small model; judge/verify/synthesize/write → session
+model. **The effort is set per task, on purpose** (operator order 2026-12-31; this rule is the instruction the call's
+`effort` parameter waits for; `effort inherit` = unset: the model's default, not the session's level): `low` fetch, copy, list · `medium` build to
+a clear brief, everyday research · `high` judge, verify, review, hunt a bug · `xhigh` a high-risk review, refuting, a
+cause not found at `high` · `max` only on the operator's word. PRs: per risk, `pr-risk.json` `effort`. Audit workflows per stage via `args.models`. No model
 version names in docs. Multi-agent costs ~15x chat tokens — only for broad independent work, as
 separate phase workflows; resumable scripts and salvage after a limit-kill: `core/docs/multi-agent-relay.md`.
 

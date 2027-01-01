@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# covers: autonomous-idle-gate
+# covers: autonomous-idle-gate ledger-exit
 # Fixture for helpers/autonomous-idle-gate.cjs - both directions.
 # The must-block case is the incident (2026-10-28, macOS instance): in an autonomous run a turn woken by
 # a CI notification ended on a status report while own items stayed open, a watcher still running.
@@ -62,6 +62,12 @@ f="$T/3r.jsonl"; { user "work through the open points autonomously"; bash_cmd "$
 check "the same quote the operator never wrote is held (control)" "$f" block
 f="$T/3y.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; asst "BLOCKED: run-gate check — the PR is merged, the check turns green with the beta tag"; } > "$f"
 check "work already merged, only the release waits: passes" "$f" allow
+# 2027-01-01: the wait word is looked for in the REASON, never in the item's handle (an id with "windows" in it held a
+# line whose work was built and committed and waited on the operator's yes).
+f="$T/3n.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; asst "BLOCKED: path-form-windows-not-seen — the upload waits for a lint tool this machine lacks, the owner of the machine installs it"; } > "$f"
+check "a wait word inside the item's id is no merge wait" "$f" allow
+f="$T/3o.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; asst "BLOCKED: path-form-windows-not-seen — the rest comes after the next beta tag"; } > "$f"
+check "the same id with a merge wait in its reason is held (control)" "$f" block
 # 2026-10-31: a measurement of an EARLIER turn stands while nothing was done since and it is fresh (31 of 86 idle
 # blocks over 80 sessions were answered by re-running the same measurement after a watcher notification).
 ago() { node -e 'process.stdout.write(new Date(Date.now()-Number(process.argv[1])*60000).toISOString())' "$1"; }
@@ -78,9 +84,13 @@ f="$T/3w.jsonl"; { user "work through the open points autonomously"; bash_at 6 "
 check "a merge and a push after the measurement keep it" "$f" allow
 ledger_edit_at() { printf '{"type":"assistant","timestamp":"%s","message":{"role":"assistant","content":[{"type":"tool_use","id":"l%s","name":"Edit","input":{"file_path":"docs/x/offene-punkte.md"}}]}}\n' "$(ago "$1")" "$1"; }
 f="$T/3x.jsonl"; { user "work through the open points autonomously"; bash_at 6 "$MEAS"; asst "$BL"; user "<task-notification>CI green</task-notification>"; ledger_edit_at 2; asst "$BL"; } > "$f"
-check "an edit of a ledger file after the measurement voids it (control)" "$f" block
+check "a BLOCKED line keeps the reading after an own ledger edit (it names a blocker, not an empty list)" "$f" allow
+f="$T/3xe.jsonl"; { user "work through the open points autonomously"; bash_at 6 "$MEAS"; asst "$BL"; user "<task-notification>CI green</task-notification>"; ledger_edit_at 2; asst "LIST EMPTY: the ordered items are merged"; } > "$f"
+check "a LIST EMPTY line after an own ledger edit needs a new reading (control)" "$f" block
 f="$T/3z.jsonl"; { user "work through the open points autonomously"; bash_at 6 "$MEAS"; asst "$BL"; user "<task-notification>CI green</task-notification>"; bash_at 2 "gh pr create --title x --body-file b.md"; asst "$BL"; } > "$f"
-check "a new PR after the measurement voids it (control)" "$f" block
+check "a BLOCKED line keeps the reading after an own new PR" "$f" allow
+f="$T/3ze.jsonl"; { user "work through the open points autonomously"; bash_at 6 "$MEAS"; asst "$BL"; user "<task-notification>CI green</task-notification>"; bash_at 2 "gh pr create --title x --body-file b.md"; asst "POOL EMPTY: nothing left"; } > "$f"
+check "a POOL EMPTY line after an own new PR needs a new reading (control)" "$f" block
 f="$T/3v.jsonl"; { user "work through the open points autonomously"; bash_at 45 "$MEAS"; asst "$BL"; user "<task-notification>CI green</task-notification>"; asst "$BL"; } > "$f"
 check "a measurement older than 30 minutes does not stand (control)" "$f" block
 IX="$T/instx"; mkdir -p "$IX/.claude/rules"
@@ -561,6 +571,8 @@ wdcase "a RUNNING line over the collaboration watch ends the armed guard (the in
 wdcase "the same with nothing armed" "$f" allow none
 f="$T/wd8.jsonl"; { user "$AUTO"; bash_cmd "$MEAS"; start toolu_w2 Bash "bash core/scripts/ci-watch.sh pr o/r 7" "$BG"; asst "$RW"; } > "$f"
 wdcase "a RUNNING line over a CI watch in the background" "$f" allow none
+f="$T/wd8b.jsonl"; { user "$AUTO"; bash_cmd "$MEAS"; start toolu_w2 Bash "env -C /w bash core/scripts/ci-watch.sh pr o/r 7" "$BG"; asst "$RW"; } > "$f"
+wdcase "  ... behind env -C <dir>: the folder is no program" "$f" allow none
 f="$T/wd9.jsonl"; { user "$AUTO"; bash_cmd "$MEAS"; start toolu_w3 Monitor "tail -f log" ',"persistent":true'; asst "$RW"; } > "$f"
 wdcase "a RUNNING line over a persistent Monitor" "$f" allow none
 f="$T/wd10.jsonl"; { user "$AUTO"; start toolu_b1 Bash "bash suite.sh" "$BG"; res toolu_b1 "Command running in background with ID: bxy12z."; asst "Go."; user "go on"; bash_cmd "$MEAS"; start toolu_w1 Monitor "bash scripts/collab-watch.sh" ""; asst "$RW"; } > "$f"

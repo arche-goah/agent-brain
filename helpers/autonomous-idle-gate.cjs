@@ -77,7 +77,7 @@ const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 const { isShell } = require('./shell-tools.cjs');   // Bash AND PowerShell, one list
-const { segments, commandWords } = require('./shell-segments.cjs');
+const { segments, commandWords, plainWrappers } = require('./shell-segments.cjs');
 const { autonomousMode, answers, promptText, HOOK_ECHO: PROMPT_ECHO } = require('./autonomous-mode.cjs');
 const { transcriptLines, isTranscriptRecord, isNotification, isSkillExpansion, isTypedSkill, typedCommand, isAgentOrigin, queuedHumanPrompt, operatorWords, FRAMES, LOCAL } = require('./turn-kind.cjs');
 const { closeOpenEnds } = require('./close-stamp.cjs');
@@ -107,7 +107,7 @@ const LIMITS = /\b(?:nice(?:\s+-n)?\s+-?\d+|timeout\s+(?:-\S+\s+)*\d\S*)\s+/g;  
 const runsWork = (cmd) => {
   const seps = [];
   return segments(cmd.replace(/\\(?=\w)/g, '/').replace(LIMITS, ''), seps).some((seg, i) => seps[i - 1] !== '|'
-    && commandWords(seg).some((w) => !NO_WORK.test(w.replace(/^.*\//, '')) && !WATCHER_SCRIPT.test(w)));
+    && commandWords(plainWrappers(seg)).some((w) => !NO_WORK.test(w.replace(/^.*\//, '')) && !WATCHER_SCRIPT.test(w)));
 };
 const observes = (b) => {
   const cmd = (b.input && b.input.command) || '';
@@ -484,7 +484,9 @@ function workThroughOrders(root, tp) {
   return out;
 }
 
-function releasedOpen(root, tp) {
+/** `own.has(ledger)`: in a session of one project the operator's "go ahead" means that project's list (project-start.cjs mine).
+ *  An entry elsewhere still counts when it quotes words the operator said in this session. */
+function releasedOpen(root, tp, own = { has: () => true }) {
   let cfg;
   try { cfg = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'ledgers.json'), 'utf8')); } catch (e) { return []; }
   const out = []; let said = null; let cont = null; let orders = null;
@@ -505,7 +507,7 @@ function releasedOpen(root, tp) {
       const quotes = [...body.matchAll(RELEASED)].map((q) => squash(q[1]));
       let found = quotes.filter((q) => said.some((m) => m.s.includes(q)));
       // No written release: an operator's work-through order of this session releases an ai-does-it entry in its scope.
-      if (!found.length && exit === 'ai-does-it') {
+      if (!found.length && exit === 'ai-does-it' && own.has(rel)) {
         if (orders === null) orders = workThroughOrders(root, tp);
         const low = body.toLowerCase();
         found = orders.filter((o) => !o.scope.length || o.scope.some((w) => low.includes(w))).map((o) => o.words);
@@ -611,13 +613,19 @@ const STANDING_MIN = 30;
 const CHANGES = /\bgh\s+(pr|issue)\s+create\b|shared-memory-post/;
 const CHANGE_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit', 'MultiEdit']);
 const LEDGER_FILE = /offene-punkte|ledger|wip-liste|auftraege|open-items|\.claude[\\/]rules[\\/]ledgers\.json/i;
-function standingMeasurement(all, measurers, now) {
+// Even then only for a line that says NOTHING is left: what this session itself opened, posted or wrote it knows, and a
+// RUNNING or BLOCKED line names one thing and claims no empty list (2026-12-29, macOS instance: 38 of 94 holds for this
+// reading since 2026-12-14 came minutes after one, voided by the session's own PR, post or ledger line; 2 of the 94
+// replies said the list was empty).
+const EMPTY_LINE = /^[ \t>*_`-]*(POOL EMPTY|LIST EMPTY):\s*\S/m;
+function standingMeasurement(all, measurers, now, text = '') {
   if (!Array.isArray(all)) return false;
   let at = -1;
   all.forEach((c, i) => { if (c.cmd && measurers.some((r) => r.test(c.cmd))) at = i; });
   if (at < 0) return false;
   const ts = all[at].ts;
   if (!ts || (now || Date.now()) - ts > STANDING_MIN * 60000) return false;
+  if (text && !EMPTY_LINE.test(text)) return true;
   return !all.slice(at + 1).some((c) => (CHANGE_TOOLS.has(c.name) && LEDGER_FILE.test(c.file || '')) || (c.cmd && CHANGES.test(c.cmd)));
 }
 
@@ -718,8 +726,12 @@ function judgeTurn(input, now, root, autonomous, seen) {
   // A HELPER session works only the orders of the session it helps (session-scope.cjs, set by the operator's typed message):
   // the brain's ledger releases and start findings are that session's, and the orders in this transcript are the list.
   const scope = require('./session-scope.cjs').scopeOf(root, input.transcript_path, operatorMessages(input.transcript_path));
-  const rel = scope ? [] : releasedOpen(root, input.transcript_path);
-  const own = !scope && (autonomous || startReleased(root, input.transcript_path)) ? ownStartFindings(root) : [];
+  // A PROJECT session (start screens) owes the list of its project; the start findings are about the brain itself and belong
+  // to a general session. Measured on the macOS instance, 2026-12-05: a light-installation session was asked for 109 own
+  // items, one of them its project's; the operator, translated: "those are not all points of our project, are they?"
+  const list = require('./project-start.cjs').mine(input.session_id || path.basename(input.transcript_path, '.jsonl'), root);
+  const rel = scope ? [] : releasedOpen(root, input.transcript_path, list);
+  const own = !scope && !list.project && (autonomous || startReleased(root, input.transcript_path)) ? ownStartFindings(root) : [];
   if (!autonomous && !rel.length && !own.length) return null; // no own work open: nothing to hold
   const t = seen.t = turnOf(input.transcript_path);
   if (!t || !t.text) return null;
@@ -761,7 +773,7 @@ function judgeTurn(input, now, root, autonomous, seen) {
   void t.wake;
   const m = measurers(root);
   // A helper's list is its orders, read here from the transcript - no own-items command measures it.
-  const measured = Boolean(scope) || t.cmds.some((c) => m.some((r) => r.test(c))) || standingMeasurement(t.all, m, now);
+  const measured = Boolean(scope) || t.cmds.some((c) => m.some((r) => r.test(c))) || standingMeasurement(t.all, m, now, t.text);
   // RUNNING stands only on a background run - started in this turn, or still alive from an earlier one.
   const ends = (s) => END_LINE.test(s) || (autonomous && HAND_STEP_LINE.test(s));
   if (ends(t.text) && !ends(effective(t.text, running))) {
@@ -801,7 +813,15 @@ function judgeTurn(input, now, root, autonomous, seen) {
         + 'file, a PR or issue number, a version). A reason alone or a bucket ("the rest", "remaining items") blocks '
         + 'nothing: work on the items now, or name each. Missing: the blocked object';
     }
-    const mergeOnly = blockedLines.filter((l) => /(beta-tag|beta tag|\bpin\b|windows)/i.test(l)
+    // The wait word is looked for in the line's REASON, never in its item: an id or a path may hold "windows" or "pin"
+    // (2027-01-01: a line named its item by an id with "windows" in it and was held, its work built and committed, the
+    // upload waiting on the operator's yes). No bare line reaches this point, so the separator is there.
+    const reasonOf = (l) => {
+      const body = l.replace(/^[ \t>*_`-]*BLOCKED:\s*(?:\*\*)?\s*/, '');
+      const sep = body.match(BLOCKED_SEP);
+      return sep ? body.slice(sep.index + sep[0].length) : body;
+    };
+    const mergeOnly = blockedLines.filter((l) => /(beta-tag|beta tag|\bpin\b|windows)/i.test(reasonOf(l))
       && !exempt.test(l) && !quotesOperator(l));
     if (mergeOnly.length) {
       return 'IDLE: a BLOCKED line waits on a merge, pin, beta tag or Windows check — that blocks the merge, '

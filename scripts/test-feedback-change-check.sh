@@ -44,6 +44,13 @@ case_ "a declared protocol that IS feedback.md: an added rule line with date and
 g2 reset -q --hard
 printf -- '- **New rule** (2026-12-06): y, paraphrased\n' >> "$T2/.claude/rules/feedback.md"; g2 add .claude/rules/feedback.md
 case_ "the same brain, an added rule line without the operator's quotation is held (control)" 1 "$(run2)"
+# 2026-12-31: bootstrap-brain.sh could not make the first commit of any new brain since v2.1.13 - feedback.md is staged for
+# the first time there, and this check asked for the operator's word on it.
+T2="$T/third"; mkdir -p "$T2/.claude/rules"; g2 init -q
+printf '# Feedback\n- **A rule** (2026-12-01): x\n' > "$T2/.claude/rules/feedback.md"; g2 add -A
+case_ "the first commit of a new brain passes" 0 "$(run2)"
+g2 commit -q -m base; printf -- '- **Another** (2026-12-31): y\n' >> "$T2/.claude/rules/feedback.md"; g2 add -A
+case_ "its next change is held as everywhere (control)" 1 "$(run2)"
 out=$("$py" "$(native "$chk")" --selftest 2>&1); rc=$?
 case_ "the logic selftest is green" 0 "$rc"
 echo "RESULT $p/$n"
