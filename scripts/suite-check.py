@@ -619,9 +619,10 @@ def context_index_findings(repo: Path, rel: str = CONTEXT_INDEX) -> list:
                 out.append(("WARN", f"{rel}: `{name}` row {', '.join(map(str, bad))}: an OS cell names no state "
                                     "(date · version · measured / measured once, or derived, not tried, n/a, see <where>)"))
     dead = []
+    to_read = " ".join(c for _, _, rows in reading for r in rows for c in r)   # there `rules/` is a folder to open, never a branch
     for m in TICK_PATH.finditer(text):
         # one word with a slash behind it may be a branch prefix (`feat/`): only a folder inside a folder is surely a path
-        if not re.fullmatch(r"[^/]+/", m.group(1)) and not (_there(repo / m.group(1)) or _there(doc.parent / m.group(1))):
+        if (not re.fullmatch(r"[^/]+/", m.group(1)) or m.group(0) in to_read) and not (_there(repo / m.group(1)) or _there(doc.parent / m.group(1))):
             dead.append(m.group(1))
     for m in MD_LINK.finditer(text):
         target = m.group(1).split("#", 1)[0]

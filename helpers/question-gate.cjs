@@ -267,7 +267,7 @@ function gate(input) {
     // bold, code and quote marks are the message's dress; whole words with their question mark, or `Ok?` stands in "Token" (review of #1332)
     const plain = (t) => ` ${squash(String(t || '').replace(/^[ \t]*>+/gm, ' ').replace(/[*`]/g, '')).replace(/[^\p{L}\p{N}?]+/gu, ' ').replace(/[ ?]*\?/g, '?').trim()} `;
     const fin = plain((replies[replies.length - 1] || {}).fin);
-    const told = (id) => { const q = plain(state[id].q); return (q.includes('?') || q.trim().split(' ').length > 2) && fin.includes(q); };   // one or two words without a question mark are no quote
+    const told = (id) => { const q = plain(state[id].q.length < 240 ? state[id].q : state[id].q.replace(/\S+$/, '')); return (q.includes('?') || q.trim().split(' ').length > 2) && fin.includes(q); };   // the record keeps 240 characters: its last word may be half of one; one or two words without a question mark are no quote
     let auto = false;
     try { auto = pending.some(told) && require('./autonomous-mode.cjs').autonomousMode(input.transcript_path, r); } catch (e) { /* holds as before */ }  // CHECK-OK: no mode reader = the hold stands
     if (auto) pending = pending.filter((id) => !told(id));
