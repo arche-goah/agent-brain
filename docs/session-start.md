@@ -38,6 +38,9 @@ CI or in a helper session.
 - The function goes into the profile the shell really reads (zsh, bash, Windows PowerShell and PowerShell 7, Git Bash where a
   `.bashrc` exists), between two marks, with a dated copy of the file beside it. Then a new shell is asked whether it has it.
 - A `claude` function or alias of your own stays as it is; `setup` prints the block for you to merge.
+  What stands between our two marks counts as ours, also where somebody typed it in by hand: `setup` replaces it.
+- `setup --off` takes the block out. A profile that had no last line break keeps the one `setup` added, and a profile that did not
+  exist before stays as an empty file.
 - After a core update that changes the function the AI is told once to run `setup` again.
 
 What it writes, for zsh and bash:

@@ -218,6 +218,7 @@ function translate(root, file) {
 
 /** -> {code, text} */
 function setup(root, argv, platform, env) {
+  root = path.resolve(root);  // `D:/x` from the environment: the PowerShell function compares with backslashes
   if (argv[0] === '--texts' && argv.length <= 2) return translate(root, argv[1]);
   const kinds = Object.keys(object(fs.readFileSync(TEMPLATE, 'utf8')).kinds); const labels = {}; let mode = 'setup';
   for (let i = 0; i < argv.length; i++) {
