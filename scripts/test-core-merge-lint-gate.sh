@@ -404,7 +404,7 @@ ${e##*:}" allow; done
 for w in "[string] \$o = $P origin HEAD:main" "\${o} = $P origin HEAD:main" "\$a, \$b = $P origin HEAD:main" "\$a,\$b=$P origin HEAD:main" "[string]\$a, [int] \$b = $P origin HEAD:main" "\$h['a'] = $P origin HEAD:main" \
   "<# c #> $P origin HEAD:main" "<# c #> \$o = \$($P origin HEAD:main)" "Write-Host 'a' <# x #>; \$o = \$($P origin HEAD:main)" "<# a #><# b #> \$o = \$($P origin HEAD:main)" "<#
 it's a note #> $P origin HEAD:main" "git <# x #> -C $RN push origin HEAD:main" \
-  "if (\$x) { \$o = $P origin HEAD:main }" "if (\$x) {\$o = $P origin HEAD:main}"; do
+  "if (\$x) { \$o = $P origin HEAD:main }" "if (\$x) {\$o = $P origin HEAD:main}" "if (\$x) {$P origin HEAD:main}" "\$o = \$p = $P origin HEAD:main" "\$a = \$b = \$c = $P origin HEAD:main" "\$a=\$b=$P origin HEAD:main" "[string] \$o = [string] \$p = $P origin HEAD:main" "\$o = \$p += $P origin HEAD:main" "if (\$x) {\$a = 1; $P origin HEAD:main}"; do
   pverdict "an assignment or a block comment in front: $w" "$w" block
 done
 for w in "[string] \$o = $P origin HEAD:fix/m" "\$a, \$b = $P origin HEAD:fix/m" "<# c #> $P origin HEAD:fix/m" "<# \$($P origin HEAD:main) #> ls" "<#

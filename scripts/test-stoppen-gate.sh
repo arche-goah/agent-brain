@@ -333,8 +333,12 @@ run_gate handoff-can-be '"The branch is ready. Let me know if this can be merged
 run_gate handoff-yours-on-event '"Both ways work. Yours to decide when you are back."' block "$CWD" "" false
 run_gate handoff-waiting-on-event '"All is pushed. Waiting for your word before the merge."' block "$CWD" "" false
 run_gate handoff-i-once '"All is pushed. Once you let me know, I merge it."' block "$CWD" "" false
-n=0; for s in "Let me know once you have had a look at the two drafts." "Let me know when you have made a choice." "Let me know as soon as you picked a colour." "Let me know after you read the plan." "Let me know when there is a go." "Let me know once the wording is settled." "Let me know if the merge shouldn't wait." "Tell me if the wall shouldn't be white." "Let me know if the second version isn't better." "Let me know if the price is wrong for you."; do
+n=0; for s in "Let me know once you have had a look at the two drafts." "Let me know when you have made a choice." "Let me know as soon as you picked a colour." "Let me know after you read the plan." "Let me know when there is a go." "Let me know once the wording is settled." "Let me know if the merge shouldn't wait." "Tell me if the wall shouldn't be white." "Let me know if the second version isn't better." "Let me know if the price is wrong for you." \
+  "Let me know after you have picked one." "Let me know when you are ready for the merge." "Let me know when you sign off." "Let me know when you have reviewed it." "Let me know when the merge may happen." "Let me know when it is time to merge." "Let me know when you give the go." "Let me know as soon as you say yes." "Let me know once the merge is cleared." "Let me know if you don't want the merge." "Tell me if the merge is not desired."; do
   n=$((n+1)); run_gate "handoff-reading-or-verdict-$n" "\"Both are built. $s\"" block "$CWD" "" false
+done
+n=0; for s in "HAND STEP: not needed" "HAND STEP: done" "BLOCKED: n/a" "WAITING: -" "BLOCKED: not blocked any more" "WAITING: the CI run of my push" "Thanks, your hand step is done." "No hand step is needed from you." "Your hand was not needed for this." "I did the hand step myself."; do
+  n=$((n+1)); run_gate "order-behind-no-step-$n" "\"$s\nAfter that I will continue with the push.\"" block "$CWD" "" false
 done
 run_gate handoff-plugged-in '"The reader is ready. Let me know when it is plugged in."' allow "$CWD" "" false
 run_gate handoff-if-it-fails '"The reader is ready. Let me know if the light stays red."' allow "$CWD" "" false

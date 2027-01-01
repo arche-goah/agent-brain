@@ -88,21 +88,34 @@ const ASSIGN = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s;
 // The blank, the braces and the comma are measured on Windows PowerShell 5.1 (review of #1304), member and index are not.
 const PS_TARGET = /^(?:\[[^\]=]+\]+|\$(?:[\w:]+|\{[^}]+\})(?:\.\w+|\[[^\]]*\])*|,)+/;
 const PS_ASSIGNS = /^(?:[-+*/%]|\?\?)?=/;
+/** The words of a PowerShell segment without the brackets of the block around it: `{ $o = git push }`, `{git push origin main}`.
+ *  Glued ones hid the program and turned `main}` into another branch (Windows review of #1333). `stash@{0}` stays whole. */
+function unblocked(seg) {
+  const w = Object.assign([...seg], { redirects: [...(seg.redirects || [])] });   // one redirect entry per word, moved with it
+  while (w.length && /^[({]/.test(w[0])) { w[0] = w[0].replace(/^[({]+/, ''); if (!w[0]) { w.shift(); w.redirects.shift(); } }
+  const count = (t, rx) => (t.match(rx) || []).length;
+  for (let k = w.length - 1; k >= 0; k = w.length - 1) {
+    if (w.redirects[k] || !/[)}]$/.test(w[k]) || count(w[k], /[)}]/g) <= count(w[k], /[({]/g)) break;
+    w[k] = w[k].slice(0, -1);
+    if (!w[k]) { w.pop(); w.redirects.pop(); }
+  }
+  return w;
+}
 /** The index of the first word behind a PowerShell assignment, 0 without one; a call glued to the `=` is cut free in place. */
 function behindAssignment(w) {
   let named = false;
-  let from = 0;
-  while (/^[({]+$/.test(w[from] || '')) from++;   // `if ($x) { $o = git push }`: the block's bracket stands in front (Windows review of #1333)
-  for (let k = from; k < w.length; k++) {
+  for (let k = 0; k < w.length; k++) {
     const t = (PS_TARGET.exec(w[k]) || [''])[0];
     const rest = w[k].slice(t.length);
     named = named || t.includes('$');
     if (!rest) continue;
     if (!named || !PS_ASSIGNS.test(rest)) return 0;
     const call = rest.replace(PS_ASSIGNS, '');
-    if (!call) return k + 1;
-    w[k] = call;
-    return k;
+    const next = call || w[k + 1] || '';
+    if (call) w[k] = call;
+    if (!/^[[$]/.test(next)) return call ? k : k + 1;
+    if (call) k -= 1;   // `$o = $p = git push`: one more target behind the sign (Windows review of #1333)
+    named = false;
   }
   return 0;
 }
@@ -153,7 +166,8 @@ function gitCalls(cmd, cwd, ps, glued) {
   vars.PWD = dir;
   const out = [];
   const unknown = (d) => /\$/.test(expand(d, vars));
-  for (const w of segs) {
+  for (const seg of segs) {
+    const w = ps ? unblocked(seg) : seg;
     if (!w.length) continue;
     // a sourced file or `eval` may set any name: from here on no value counts that was known before - env seeds,
     // assignments of the command and PowerShell `$R = ..` alike, only the folder stays (delta review of #1043 at a679a0b3:
