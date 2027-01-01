@@ -101,6 +101,26 @@ function unblocked(seg) {
   }
   return w;
 }
+// A block word with its bracket glued on: `try{git`, `push}finally{git`. A word with a blank in it is a text, never one.
+const PS_BLOCK = /^([^\s]*\})?(try|catch|finally|else|do|begin|process|end)\{(\S*)$/i;
+/** One PowerShell segment as the blocks it holds: the splitter ends a segment at `;`, `(` and a line end, not at a bracket,
+ *  so `try { .. } finally { git push }` and `if (..) { a } else { git push }` were read as the one call in front (Windows
+ *  review of #1333). The opening bracket stays in front of its block: a `cd` behind one may not run or goes back. */
+function psBlocks(seg) {
+  const out = []; let cur = [], red = [];
+  const put = (w, r) => { cur.push(w); red.push(r); };
+  const end = () => { if (cur.length) out.push(Object.assign(cur, { redirects: red })); cur = []; red = []; };
+  seg.forEach((w, k) => {
+    const r = (seg.redirects || [])[k];
+    const m = r ? null : PS_BLOCK.exec(w);
+    if (m) { if (m[1]) put(m[1]); end(); put(m[2]); end(); put(`{${m[3]}`); return; }
+    if (!r && w === '{') end();
+    put(w, r);
+    if (!r && w === '}') end();
+  });
+  end();
+  return out;
+}
 /** The index of the first word behind a PowerShell assignment, 0 without one; a call glued to the `=` is cut free in place. */
 function behindAssignment(w) {
   let named = false;
@@ -166,7 +186,7 @@ function gitCalls(cmd, cwd, ps, glued) {
   vars.PWD = dir;
   const out = [];
   const unknown = (d) => /\$/.test(expand(d, vars));
-  for (const seg of segs) {
+  for (const seg of ps ? segs.flatMap(psBlocks) : segs) {
     const w = ps ? unblocked(seg) : seg;
     if (!w.length) continue;
     // a sourced file or `eval` may set any name: from here on no value counts that was known before - env seeds,

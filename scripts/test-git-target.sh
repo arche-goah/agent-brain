@@ -108,6 +108,26 @@ psdir() { local want="$2"; case "${OSTYPE:-}:$2" in *:/cwd) ;; msys*|cygwin*) wa
 psdir 'if (Test-Path /other) { cd /other }; git push origin main' "/cwd"
 psdir 'if (Test-Path /other) { Push-Location /other; git status; Pop-Location }; git push origin main' "/cwd"
 psdir 'cd /other; git push origin main' "/other"
+# PowerShell: each block of a line is read on its own (Windows review of #1333: a push in `finally` was not seen; the same held
+# for `else`, `catch`, a pipeline block and a function). The program words of every call, in order.
+pscalls() { out=$(node -e 'const {gitCalls}=require(process.argv[1]);process.stdout.write((gitCalls(process.argv[2],"/cwd",true)||[]).map((c)=>[c.sub,...c.args].join(" ")).join("; "))' "$GT" "$1"); [ "$out" = "$2" ] && ok "PowerShell blocks: $1" || bad "PowerShell blocks: $1 - got '$out', want '$2'"; }
+pscalls 'try { cd a } finally { git push }' 'push'
+pscalls 'try{git push}finally{git push origin b}' 'push; push origin b'
+pscalls 'try { a } catch [System.Exception] { git push }' 'push'
+pscalls 'if ($x) { a } else { git push origin main }' 'push origin main'
+pscalls 'do { git push } while ($x)' 'push'
+pscalls '1..3 | % { git push }' 'push'
+pscalls 'git stash pop stash@{0}' 'stash pop stash@{0}'
+pscalls 'git commit -m "a { b } c" -- f.txt' 'commit -m a { b } c -- f.txt'
+pscalls 'git show HEAD@{1}:a.txt' 'show HEAD@{1}:a.txt'
+pscalls 'Write-Output "try { git push }"' ''
+# a block comment glued behind a token that has ended is a comment, in a bare argument it is letters (PowerShell 5.1, #1333)
+for t in "'a'" '"a"' '$x' '5' '@{}' '$arr[0]' '{ 1 }' '1,2' '$true' "Write-Host 'x'" "\$o = 'a'"; do pscalls "$t<# x #>; git push origin b" 'push origin b'; done
+pscalls '$o=<# x #>git push origin b' 'push origin b'
+for t in 'echo a' 'Write-Host $x' '& $tool $x' '{ echo $x'; do pscalls "$t<#b; git push origin b #>" 'push origin b'; done
+pscalls 'echo a<# x #>; git push origin b' ''
+pscalls "'a'<# git push origin b #>; git status" 'status'
+psdir 'cd /other; try { git push } finally { cd /work }' "/other"
 # Control: the old regex reader (watch-gate, content-review-gate, public-text-guard before 2026-11-23)
 old=$(node -e 'const m=/\bgit\s+-C\s+("[^"]+"|'"'"'[^'"'"']+'"'"'|\S+)/.exec(process.argv[1]);process.stdout.write(m?m[1]:"")' 'git commit -m "ledger: git -C reader in train" -- docs/x.md')
 [ "$old" = "reader" ] && ok "control: the old regex reader took 'reader' inside the message for the repo" || bad "control: old reader gave '$old'"

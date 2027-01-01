@@ -621,6 +621,9 @@ if CR=$(resolve mechanism-rules.json); then
   tr_probe "mechanism-guard/core rule: the ci-lint-local fixture itself" Bash command "bash scripts/test-ci-lint-local.sh" allow
   tr_probe "mechanism-guard/core rule: core-push-lint in the foreground" Bash command "bash core/scripts/core-push-lint.sh --fast /tmp/wt" block
   tr_probe "mechanism-guard/core rule: core-merge-lint in the foreground, env prefix" Bash command "CORE_MERGE_LINT_CLONE=/tmp/c bash scripts/core-merge-lint.sh 217" block
+  tr_probe "mechanism-guard/core rule: bash -n reads the merge lint and runs nothing" Bash command "bash -n scripts/core-merge-lint.sh && echo ok" allow
+  tr_probe "mechanism-guard/core rule: the push lint behind a bash -n still blocks" Bash command "bash -n a.sh && bash core/scripts/core-push-lint.sh --fast /tmp/wt" block
+  tr_probe "mechanism-guard/core rule: -n taken back by +n still blocks" Bash command "bash -n +n core/scripts/core-push-lint.sh --fast /tmp/wt" block
   tr_probe "mechanism-guard/core rule: grep in core-push-lint.sh (control)" Bash command "grep -n fast scripts/core-push-lint.sh" allow
   tr_probe "mechanism-guard/core rule: the queue fixture of core-push-lint (control)" Bash command "bash scripts/test-core-push-lint-queue.sh" allow
   # 2026-12-12 (macOS instance): the name stood only in a quoted value after "(" - three holds, none ran a lint
