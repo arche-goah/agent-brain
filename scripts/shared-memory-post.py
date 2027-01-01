@@ -904,7 +904,7 @@ def pull_first(repo: Path) -> str:
     fetch, and if behind, fast-forward while the tree is clean; behind with local changes = refuse
     and write nothing. Offline (fetch fails) or no upstream: say so on stderr and go on - the hook
     still guards the commit."""
-    f = _git(repo, "fetch", "-q")
+    f = _git(repo, "fetch", "-q", NO_FETCH_HEAD)
     if f is None or f.returncode != 0:
         print("note: could not fetch the shared memory - posting on the local state", file=sys.stderr)
         return ""
@@ -918,9 +918,9 @@ def pull_first(repo: Path) -> str:
         return (f"the checkout is {behind} commit(s) behind its upstream and has local changes - nothing was written. "
                 "Commit or settle your changes, `git pull --ff-only` (with an own commit: `git pull --rebase`, the "
                 "repo's README form), then post again")
-    p = _git(repo, "pull", "-q", "--ff-only")
+    p = _git(repo, "merge", "-q", "--ff-only", "@{u}")
     if p is None or p.returncode != 0:
-        return (f"the checkout is {behind} commit(s) behind and `git pull --ff-only` failed - nothing was written: "
+        return (f"the checkout is {behind} commit(s) behind and cannot be fast-forwarded - nothing was written: "
                 + ((p.stderr or "").strip().splitlines() or ["(no output)"])[-1]
                 + " - with an own commit: `git pull --rebase`, the repo's README form, then post again")
     print(f"pulled {behind} commit(s) before writing", file=sys.stderr)
@@ -928,6 +928,9 @@ def pull_first(repo: Path) -> str:
 
 
 PUSH_TRIES = 6
+# FETCH_HEAD is one file for the whole checkout: with this fetch beside the `git pull` of a second session both wrote the
+# branch into it, and the pull ended in "Cannot rebase onto multiple branches" (macOS instance, twice on 2027-01-01)
+NO_FETCH_HEAD = "--no-write-fetch-head"
 GENERATED = ("INDEX.md", "OPEN.md")   # written by shared-memory-index.py alone: never merged, always written anew
 
 
@@ -1009,7 +1012,7 @@ def rebase_own(repo: Path, own: list[str], tail: str) -> str:
     which would hit whatever HEAD is by then. `own` follows the new shas. '' = done, or worth another try."""
     if ahead(repo) != own:
         return ""                                    # the check before the next push says it
-    f = _git(repo, "fetch", "-q")
+    f = _git(repo, "fetch", "-q", NO_FETCH_HEAD)
     if f is None or f.returncode != 0:
         return "the push was rejected and the fetch failed - " + _last(f)
     r = _git(repo, "-c", "rebase.autoStash=false", "rebase", "-q", "@{u}", timeout=300)

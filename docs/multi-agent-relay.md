@@ -7,7 +7,7 @@ briefly evaluated: does THIS task need the session model, or is the small one
 enough?** (Operator decision 2026-08-13 — inheriting is the mechanism, not a
 decision.) Heuristic: read/search/collect/copy (research, gather, inventory, online
 search) → small model; judge/verify/synthesize/write → session model,
-hard verify stages → higher effort.
+hard verify stages → higher effort (levels per task since 2026-12-31: `rules/intelligence.md`, Model Routing).
 Sub-/workflow agents technically INHERIT the session model — the inheritance counts
 as chosen, not as a default without a look. The audit workflows (`memory-dream`,
 `coherence-scan`, `full-audit-synthesis`) take that choice per stage at launch through

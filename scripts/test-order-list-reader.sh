@@ -7,6 +7,7 @@
 # line while an open order sat in the list — invisible, not wrong. Both directions:
 # German and English lists produce the line; a list with only done items produces none.
 set -u
+unset SHARED_MEMORY_REPO SHARED_MEMORY_SELF   # the session's own shared memory is not this suite's (test-fixture-own-home.sh)
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$(dirname "$0")/fixture-lib.sh"   # ok/bad, need_subject, assert_block/allow, RESULT line (fixture-lib.sh)
 need_subject BOOTUP helpers/session-bootup.sh

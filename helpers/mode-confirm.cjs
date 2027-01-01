@@ -115,6 +115,9 @@ function ask(p) {
 function pre(input, r) {
   const tool = (input && input.tool_name) || '';
   if (READS.has(tool)) return null;
+  // A sub-agent has no question tool and its call carries the PARENT's transcript: held here it can neither ask nor report
+  // (2026-12-31: two builders stopped, their hand-back held too). The session that can ask is held at its own next call.
+  if (input && input.agent_id) return null;
   const rt = r || root(input);
   // the instance switch (autonomous-patterns.json `mode_confirm`): off = the direct switch, nothing to check here
   if (!require('./autonomous-mode.cjs').words(rt).confirm) return null;

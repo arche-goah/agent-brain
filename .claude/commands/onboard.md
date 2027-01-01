@@ -58,6 +58,8 @@ written for people who develop the core; they do not describe this job.
     run it with `BOOTSTRAP_STATUSLINE=0`;
   - the shell start - `setup-shell-start.sh` writes into the shell profiles and, on
     Windows, can change the PowerShell execution policy for the current user;
+  - the start selection - `session-start.cjs setup` writes a marked function into the shell
+    profile, with a dated copy beside it;
   - any change to the global git configuration the preflight suggests.
 - **Never push, never create a remote repository**, never change a GitHub setting. The
   brain is the person's private repo; creating its remote and pushing stay with them.

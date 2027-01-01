@@ -67,6 +67,9 @@ except Exception:
 KINDS = ("allow", "ask", "deny")
 AUTO_KINDS = ("environment", "allow", "soft_deny", "hard_deny")
 SHOWN = 5
+# A file with a set-up of its own is neither copied nor missed: without it the helper is silent on purpose, and a whole copy
+# reads as "this brain has chosen" - the person is then never asked (session kinds, fresh-brain trial 2026-12-31).
+OWN_SETUP = ("session-kinds.json",)
 TEMPLATES = pathlib.Path(__file__).resolve().parent.parent / "templates"
 
 
@@ -251,7 +254,8 @@ def data_gone(repo, rules_tpl, helpers):
         return []
     code = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in sorted(helpers.glob("*.cjs")))
     here = pathlib.Path(repo) / ".claude" / "rules"
-    return [p.name for p in sorted(rules_tpl.glob("*.json")) if f"'{p.name}'" in code and not (here / p.name).exists()]
+    return [p.name for p in sorted(rules_tpl.glob("*.json"))
+            if p.name not in OWN_SETUP and f"'{p.name}'" in code and not (here / p.name).exists()]
 
 
 def copy_data(repo, rules_tpl, helpers):

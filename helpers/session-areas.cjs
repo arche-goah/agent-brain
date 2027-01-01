@@ -237,16 +237,22 @@ function reachesInto(outer, vo, inner) {
   return !files.length || files.some((f) => inside(f, inner));
 }
 
+function isTurnEndLine(line) {
+  if (!line.includes('"turn_duration"')) return false;
+  try { return require('./turn-kind.cjs').isTurnEnd(JSON.parse(line)); } catch (e) { return false; }  // CHECK-OK: a torn line is no turn end; the turn then reads longer and a message counts, never the other way
+}
+
 /** The ListAgents names (and reply addresses) this session sent a SendMessage to, read from its transcript.
  *  The WHOLE transcript: a talk early in a long session counts (measured 2026-11-09 on the macOS instance: a 4 MB
  *  tail window missed the peer's messages at 2.9-3.2 MB of a 9.3 MB transcript). Only lines naming SendMessage
- *  are parsed. */
-function talkedTo(transcript) {
+ *  are parsed. `thisTurn`: only since the harness's last turn-end record (turn-kind.cjs isTurnEnd). */
+function talkedTo(transcript, thisTurn) {
   const out = new Set();
   if (!transcript) return out;
   let raw = '';
   try { raw = fs.readFileSync(transcript, 'utf8'); } catch (e) { return out; }
   for (const line of raw.split('\n')) {
+    if (thisTurn && isTurnEndLine(line)) out.clear();
     if (!line.includes('"SendMessage"')) continue;
     let d; try { d = JSON.parse(line); } catch (e) { continue; }
     const c = d && d.message && Array.isArray(d.message.content) ? d.message.content : [];
@@ -602,4 +608,4 @@ function presenceIn(top, selfId, now, projectRoot) {
   return { peers, ownClaim, livePeers };
 }
 
-module.exports = { registry, alive, areasFromCall, overlaps, record, prompt, map, sessions, talkedTo, talkedWith, claimCmd, presenceIn };
+module.exports = { registry, alive, areasFromCall, overlaps, record, prompt, map, sessions, talkedTo, talkedWith, isTurnEndLine, claimCmd, presenceIn };

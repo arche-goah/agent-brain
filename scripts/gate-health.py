@@ -503,7 +503,10 @@ def unread_records(root, template, now=None, days=7):
 def recorded_holds(root, now=None, days=14):
     """4. RECORDED HOLDS - a PreToolUse gate this brain runs as record (.claude/rules/gate-modes.json): how often it would
     have held in the last `days`, so the numbers decide between holding again and removing it. This is the reader of
-    .claude-state/gate-records.jsonl (writer: helpers/pretool-dispatcher.cjs). One line per gate, 0 included."""
+    .claude-state/gate-records.jsonl (writer: helpers/pretool-dispatcher.cjs). One line per gate, 0 included.
+    A reason that says `until <YYYY-MM-DD>` is a decision with its day: before that day the gate is silent here. Measured
+    2026-12-31: the operator had confirmed the record mode until 2027-01-06, and the line came back three times after it
+    was handled, in 121 sessions, asking for that same decision. Without a day, or from the day on, it asks."""
     now = now or time.time()
     f = Path(root) / ".claude" / "rules" / "gate-modes.json"
     if not f.is_file():
@@ -516,7 +519,9 @@ def recorded_holds(root, now=None, days=14):
     # the dispatcher's own rule: only a row marked recordable can be switched
     rows = json_file.load(str(HERE.parent / "hooks" / "pretool-gates.json"), {}).get("hooks", {}).get("PreToolUse", [])
     can = {m for g in rows for h in g["hooks"] if h.get("recordable") is True for m in re.findall(r"([\w-]+\.cjs)\"", h["command"])[-1:]}
-    modes = {g: why for g, why in named.items() if g in can}
+    today = time.strftime("%Y-%m-%d", time.localtime(now))
+    until = lambda why: max(re.findall(r"\buntil (\d{4}-\d{2}-\d{2})\b", str(why), re.I), default="")
+    modes = {g: why for g, why in named.items() if g in can and until(why) <= today}
     n = dict.fromkeys(modes, 0)
     log = Path(root) / ".claude-state" / "gate-records.jsonl"
     if log.is_file():

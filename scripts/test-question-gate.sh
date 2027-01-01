@@ -448,7 +448,7 @@ autoq() { # $1 name, $2 the operator's newest prompt, $3 closing message, $4 wan
   sleep 1
   { printf '{"timestamp":"%s","message":{"role":"user","content":%s}}\n' "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" "$(js "$2")"; asst "$3"; } >> "$t"
   SID="$id" check "autonomous run, $5" "$t" "$4" "$r"
-  case "$(cli "$r" list)" in *"$ask"*) ok "the question stays open ($5)";; *) bad "the question left the ledger ($5)";; esac
+  case "$(cli "$r" list)" in *"${ask:0:200}"*) ok "the question stays open ($5)";; *) bad "the question left the ledger ($5)";; esac
 }
 autoq 1 "go on with the docs" "Docs done. For you: Release 2.1.8 as a beta?" allow "question quoted in the closing message"
 autoq 2 "go on with the docs" "Docs done." block "question not named"
@@ -457,6 +457,8 @@ autoq 4 "stop autonomous mode" "Docs done. For you: Release 2.1.8 as a beta?" bl
 autoq 5 "go on with the docs" "Docs done. Ich arbeite weiter am Test. Token?" block "a short question inside other words" "Weiter?"
 autoq 7 "go on with the docs" "Docs done. Ich arbeite weiter am Test." block "a short question without its mark is no quote" "Weiter"
 autoq 6 "go on with the docs" "$(printf 'Docs done.\n> Release **2.1.8** as\n> a `beta`?')" allow "question with bold, code and quote marks"
+longq="Shall the release wait until the other side has read $(printf 'every single change of the train %s, ' 1 2 3 4 5 6)and said so?"
+autoq 8 "go on with the docs" "Docs done. $longq" allow "a question longer than the record keeps" "$longq"
 # --- the classifier readings (wortmuster-05-frage-2026-12-11, replay 2026-12-18 in the gate's comments)
 # Stop: a question the words miss ("Is the year right?" - no pattern) is a question when the reply classifier read the
 # closing message as asking the operator; its "no question" never removes a word hit (the replay's one disagreement was

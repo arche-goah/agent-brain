@@ -195,6 +195,35 @@ case "$(sl "$T/auto.jsonl" "$T/lab")" in *']8;;'*) bad "a link without a help pa
 printf '%s\n' '{"statusline_labels":{"autonomous":"AUTONOM","interactive":"INTERAKTIV","help":"docs/modes.md"}}' > "$T/lab/.claude/rules/autonomous-patterns.json"
 case "$(sl "$T/auto.jsonl" "$T/lab")" in *INTERAKTIV*AUTONOM*']8;;file://'*'docs/modes.md'*'ⓘ'*']8;;'*) ok "an ⓘ next to the pair links to the instance's help page (OSC 8)";; *) bad "help link missing";; esac
 
+# --- statusline: the session's kind and topic (2026-12-29), read by session-kind.cjs -----------------
+unset CLAUDE_SESSION_KIND CLAUDE_SESSION_TOPIC
+KD="$T/lab/.claude/rules/session-kinds.json"; REC="$T/lab/.claude-state/session-kind"; mkdir -p "$REC" "$T/lab/core/templates/rules-instance"
+cp "$ROOT/$(resolve templates/rules-instance/session-kinds.json)" "$T/lab/core/templates/rules-instance/"
+kindline() { sl "$T/$1.jsonl" "$T/lab"; }
+printf '%s\n' '{"launched":"2026-12-29T10:00:00Z","kind":"technical","topic":"website","label":"Website"}' > "$REC/auto.json"
+case "$(kindline auto)" in *Technical*) bad "kind shown without the brain's session-kinds.json";; *AUTONOM*) ok "statusline: no session-kinds.json, no kind";; *) bad "no line: $(kindline auto)";; esac
+printf '{"ask": false}\n' > "$KD"
+case "$(kindline auto)" in *AUTONOM*'[1;38;2;255;150;50mTechnical: Website'*) ok "statusline: kind and project of a launched session, behind the mode, in the kind's colour";; *) bad "launched kind not shown: $(kindline auto | tr -d '\033')";; esac
+printf '%s\n' '{"launched":"2026-12-29T10:00:00Z","kind":"technical","topic":"website","label":"Web\u202esite","helps":"x"}' > "$REC/auto.json"
+case "$(kindline auto)" in *'Technical: Website (helper)'*) ok "statusline: a helper says so, no change of writing direction from the topic";; *) bad "helper not shown: $(kindline auto | od -c | tail -8)";; esac
+printf '%s\n' '{"launched":"2026-12-29T10:00:00Z","kind":"technical","topic":"website","label":"Website"}' > "$REC/auto.json"
+case "$(kindline auto)" in *helper*) bad "a main session reads as a helper";; *) ok "statusline: a main session does not say helper";; esac
+printf '{"ask": false, "kinds": {"technical": {"color": "999;0;0"}}}\n' > "$KD"
+case "$(kindline auto)" in *'999;0;0'*) bad "a colour above 255 reaches the terminal";; *'Technical: Website'*) ok "statusline: a colour above 255 is left out";; *) bad "no kind: $(kindline auto | tr -d '\033')";; esac
+printf '{"ask": false}\n' > "$KD"
+case "$(kindline inter)" in *Technical*|*Creative*) bad "a session without a kind shows one";; *INTERAKTIV*) ok "statusline: a session whose kind is not set shows none";; *) bad "no line: $(kindline inter)";; esac
+# a session asked in the chat: the answers stand in its transcript, and a second answer changes nothing
+node -e 'const q=(id,h,a)=>[{type:"assistant",message:{role:"assistant",content:[{type:"tool_use",id,name:"AskUserQuestion",input:{questions:[{header:h,question:h+"?"}]}}]}},
+  {type:"user",message:{role:"user",content:[{type:"tool_result",tool_use_id:id,content:"x"}]},toolUseResult:{questions:[{header:h,question:h+"?"}],answers:{[h+"?"]:a}}}];
+  process.stdout.write([...q("a","Session kind","Creative"),...q("b","Topic","river\u001b[31m light"),...q("c","Session kind","Technical")].map((r)=>JSON.stringify(r)+"\n").join(""))' > "$T/asked.jsonl"
+case "$(kindline asked)" in *'[1;38;2;0;255;225mCreative: river[31m light'*) ok "statusline: kind and topic answered in the chat, the first answer stays, no control character of the topic";; *) bad "asked kind not shown: $(kindline asked | od -c | tail -8)";; esac
+printf '{"ask": false, "kinds": {"technical": {"label": "technisch", "color": "red"}}}\n' > "$KD"
+case "$(kindline auto)" in *'38;2;red'*) bad "a colour that is none reaches the terminal";; *'technisch: Website'*) ok "statusline: the brain's own label; a colour that is none is left out";; *) bad "own label not shown: $(kindline auto | tr -d '\033')";; esac
+printf '{"ask": false, "statusline": false}\n' > "$KD"
+case "$(kindline auto)" in *Technical*) bad "statusline: false still shows the kind";; *AUTONOM*) ok "statusline: false shows no kind";; *) bad "no line: $(kindline auto)";; esac
+printf '{broken' > "$KD"
+case "$(kindline auto)" in *Technical*) bad "a broken kinds file shows a kind";; *AUTONOM*) ok "statusline: a broken kinds file leaves the rest of the line";; *) bad "no line: $(kindline auto)";; esac
+
 # --- memory-sync: import/export round-trip without touching the real memory --
 # Run against a throwaway root so the fixture can never damage actual memory.
 mkdir -p "$T/m/docs/memory-snapshot"

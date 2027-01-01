@@ -7,6 +7,7 @@
 # once, a prompt hook and a fetch); a child that was killed is noticed and its report built by fetch; every mix of an
 # older and a newer plugin / core pin ends with the report delivered or the old way, never an error at a prompt.
 set -u
+unset SHARED_MEMORY_REPO SHARED_MEMORY_SELF   # the session's own shared memory is not this suite's (test-fixture-own-home.sh)
 # this suite itself runs below a background start (brain-check in the child): nothing of that session may reach the cases
 unset BOOTUP_BG_CHILD CLAUDE_PLUGIN_ROOT CLAUDE_CODE_ENTRYPOINT BOOTUP_BG_WAIT BOOTUP_BG_FETCH_WAIT BOOTUP_BG_LIMIT
 _D="$(cd "$(dirname "$0")" && pwd)"

@@ -102,16 +102,26 @@ const withoutNames = (t) => t.replace(/(?<![\w./\\-])(?:[\w.-]+[/\\])*[\w.-]*[A-
  *  word list (review of #1328). */
 function greenRun(text) {
   const t = withoutNames(text);
-  const rest = t.replace(/\b(?:0|no|none)\s+(?:(?:of|out\s+of)\s+\d+\s+)?(?:(?:tests?|cases?|checks?)\s+)?(?:fail(?:ed|ures?|ing|s)?|errors?|red)\b|(?<!\d\s+(?:\w+\s+)?)\b(?:fail(?:ed|ures?|s)?|errors?)\s*[:=]?\s*0\b/gi, ' ');
+  // a zero in front of or behind a bad word takes the word away - not the zero of a version (`v2.1.0 failed`) and not the one
+  // that belongs to the next count (`failed: 0 of 12 passed`, deep read of #1334)
+  const zero = t
+    .replace(/(?<![\d.])\b0\s+(?:(?:of|out\s+of)\s+\d+\s+)?(?:(?:tests?|cases?|checks?)\s+)?(?:fail(?:ed|ures?|ing|s)?|errors?|red|broken|abort\w*|crash\w*|cancell?ed|time[- ]?outs?)\b/gi, ' ');   // a number, so it is a ground
+  const rest = zero.replace(/\b(?:no|none|without(?:\s+(?:any|an?))?)\s+(?:(?:of|out\s+of)\s+\d+\s+)?(?:(?:tests?|cases?|checks?)\s+)?(?:fail(?:ed|ures?|ing|s)?|errors?|red|broken|abort\w*|crash\w*|cancell?ed|time[- ]?outs?)\b/gi, ' ')
+    .replace(/(?<!\d\s+(?:\w+\s+)?)\b(?:fail(?:ed|ures?|s)?|errors?)\s*[:=]?\s*0(?=(?:\s+pass(?:ed)?\s*[:=]?\s*[1-9]\d*)?\s*(?:$|[,;)\]|]|\.(?!\d)))/gi, ' ');
   // a date, a version pair and the number of a shard are no count
-  const counts = rest.replace(/\b\d+\/\d+\/\d+\b|\b(?:shards?|node|python|part)\s+\d+\/\d+(?:\s+and\s+\d+\/\d+)*/gi, ' ');
-  const pairs = [...counts.matchAll(/\b(\d+)\s*(?:\/|\s(?:out\s+of|of|von)\s)\s*(\d+)\b/gi)];
-  const codes = [...rest.matchAll(/\b(?:rc|exit(?:ed)?|returned)(?:\s+(?:with|code|status))*\s*[:=]?\s*(-?\d+)\b/gi)];
-  const passed = [...rest.matchAll(/\b(\d+)\s+(?:(?:tests?|cases?|checks?)\s+)?(?:passed|ran|green)\b|\bran\s+(\d+)\s+(?:tests?|cases?|checks?)\b/gi)].map((m) => Number(m[1] || m[2]));
-  if (/<!--/.test(text) || pairs.some((m) => m[1] !== m[2]) || codes.some((m) => Number(m[1]) !== 0) || passed.includes(0)
+  const counts = rest.replace(/\b\d+\/\d+\/\d+\b|\b(?:shards?|node|python|part)\s+\d+\/\d+(?:\s+and\s+\d+\/\d+)*|\b\d+(?:\.\d+)+(?:\/\d+(?:\.\d+)+)+/gi, ' ');
+  const pairs = [...counts.matchAll(/\b(\d+)\s*(?:\/|(?:\s+[a-z]+){0,2}\s+(?:out\s+of|of|von)\s+(?:[a-z]+\s+){0,2})\s*(\d+)\b(?!\/\d)/gi)];
+  const codes = [...rest.matchAll(/(?:\b(?:rc|exit(?:s|ed)?|returned)|exit[-_]?code)(?:\s+(?:with|code|status))*\s*[:=]?\s*(-?\d+)\b/gi)];
+  const passed = [...rest.matchAll(/\b(\d+)\s+(?:(?:tests?|cases?|checks?)\s+)?(?:pass(?:ed|ing)?|ran|green)\b(?!\s*[:=]?\s*\d+\s*(?:$|[,;)]|\.(?!\d)))|\bran\s+(\d+)\s+(?:tests?|cases?|checks?)\b|\bpass(?:ed)?\s*[:=]?\s*(\d+)\b(?![.:\/]\d)/gi)].map((m) => Number(m[1] || m[2] || m[3]));
+  const skipped = [...rest.matchAll(/\b(\d+)\s+(?:(?:tests?|cases?|checks?)\s+)?skipped\b|\bskipped\s*[:=]?\s*(\d+)/gi)].map((m) => Number(m[1] || m[2]));
+  const tests = Math.max(0, ...[...rest.matchAll(/\b(\d+)\s+(?:tests?|cases?|checks?)\b(?!\s+skipped)/gi)].map((m) => Number(m[1])));
+  const ran = pairs.some((m) => Number(m[1]) > 0) || passed.some((n) => n > 0);
+  if (/<!--/.test(text) || pairs.some((m) => m[1] !== m[2] || Number(m[2]) === 0) || codes.some((m) => Number(m[1]) !== 0) || passed.includes(0)
     || /n['’]t\b|\b(?:not|never)\s+(?:yet\s+)?(?:run|ran|execut\w*|test\w*|check\w*|measur\w*|finish\w*|complet\w*)\b|\ball\s+(?:\d+\s+)?(?:\w+\s+)?skipped\b/i.test(rest)
-    || /\b(?:fail\w*|errors?|red|broken|abort\w*|crash\w*|interrupted|time(?:d\s+|-)?out)\b/i.test(rest)) return false;
-  return pairs.some((m) => Number(m[1]) > 0) || codes.length > 0 || passed.length > 0 || rest !== t ? true : null;
+    || /\b(?:no|none\s+of\s+the)\s+(?:tests?|cases?|checks?)\s+(?:were\s+)?(?:ran|run|executed|passed)\b|\bcancell?ed\s*[:=]?\s*[1-9]|(?<![\d.])[1-9]\d*\s+(?:(?:tests?|cases?|checks?)\s+)?cancell?ed\b(?!\s*[:=]?\s*0)/i.test(rest)
+    || (!ran && skipped.some((n) => n > 0 && (tests ? n >= tests : !codes.length)))
+    || /\b(?:fail\w*|errors?|red|broken|abort\w*|crash\w*|interrupted|time(?:d\s+|-)?outs?)\b/i.test(rest)) return false;
+  return ran || codes.length > 0 || zero !== t ? true : null;
 }
 function body(o) {
   const text = one(o, 'text'), out = one(o, 'out'), why = one(o, 'risk-why');

@@ -93,7 +93,9 @@ const merge = {
     const bare = job.ps && !said.wrong && job.cmd.includes('#') ? require('../helpers/published-text.cjs').withoutCommentsPs(job.cmd) : job.cmd;
     if (bare === job.cmd) return said;
     const runs = ask(bare);
-    return runs.wrong ? runs : { names: said.names.filter((x) => runs.names.includes(x)), all: said.all && runs.all };
+    // a read that says `all` holds every name, listed or not: then the names of the other read are the ones both hold
+    const names = said.all ? runs.names : runs.all ? said.names : said.names.filter((x) => runs.names.includes(x));
+    return runs.wrong ? runs : { names, all: said.all && runs.all };
   },
 };
 

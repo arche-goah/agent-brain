@@ -313,6 +313,7 @@ with tempfile.TemporaryDirectory() as td:
         ("measured without a date", WORK, "| Read | tool `x` | measured | | |", "names no state"),
         ("markers the wrong way round", "## Ways that work", "<!-- GENERATED:END -->\n<!-- GENERATED:BEGIN -->\n\n## Ways that work", "do not pair"),
         ("a dead folder", "tool `ex_state`", "`scripts/gone/`", "scripts/gone/"),
+        ("a dead folder to read", READ, "| Every session | `gone-rules/` |", "gone-rules/"),
         ("a dead .ps1", "tool `ex_state`", "`scripts/gone.ps1`", "scripts/gone.ps1"),
         ("a path longer than a file name can be", "tool `ex_state`", "`" + "a" * 300 + ".md`", "does not resolve"),
     ]

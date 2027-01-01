@@ -22,6 +22,7 @@
 #
 # Usage: bash scripts/test-suite-plugin-linkage.sh   (exit 0 = all fixtures pass)
 set -u
+unset SHARED_MEMORY_REPO SHARED_MEMORY_SELF   # the session's own shared memory is not this suite's (test-fixture-own-home.sh)
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d)"
 # Windows: this repo's own python3 is the native (non-MSYS) interpreter — it does not

@@ -291,4 +291,5 @@ git commit -q -m "chore: bootstrap private brain from agent-brain templates"
 
 echo "bootstrap-brain: OK — $TARGET is set up."
 echo "Next steps: create a private GitHub repo, remote add, push (after agreement);"
-echo "then start 'claude' in a terminal in $TARGET — marketplace/plugins are pulled from .claude/settings.json."
+echo "then start 'claude' in a terminal in $TARGET — marketplace/plugins are pulled from .claude/settings.json.
+Write it any message, 'hello' will do: it leads you through the rest."
