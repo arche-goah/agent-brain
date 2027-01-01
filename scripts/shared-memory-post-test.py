@@ -959,7 +959,10 @@ def main() -> int:
             g(b_dir, *c)
         (b_dir / "core" / "other.md").write_text("another instance's entry\n", encoding="utf-8")
         g(b_dir, "add", "-A"); g(b_dir, "commit", "-qm", "other"); g(b_dir, "push", "-q")
+        head = a_dir / ".git" / "FETCH_HEAD"; head.write_text("a second session's pull\n", encoding="utf-8")
         r = post(a_dir, "request", "--area", "core", "--to", "alex-mac", "--title", "Behind and clean", "--body", "x")
+        check("the script leaves FETCH_HEAD to a pull that runs beside it", head.read_text(encoding="utf-8") == "a second session's pull\n",
+              head.read_text(encoding="utf-8"))
         check("behind with a clean tree: the script pulls first, then writes",
               r.returncode == 0 and (a_dir / "core" / "other.md").is_file()
               and (a_dir / "core" / f"request-behind-and-clean-{STATE}.md").is_file(), r.stdout + r.stderr)
