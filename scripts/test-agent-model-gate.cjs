@@ -148,7 +148,8 @@ try {
     const b = (t, l) => eff(call(`Model: opus, effort ${l} \u2014 reviewing the diff against the core\n${t}${END}`, 'opus'), l);
     assert.strictEqual(run(b('Risk: low\nIt touches no high-risk file.', 'medium')), '');
     assert.strictEqual(run(b('Risk: medium - not high risk because it holds nothing', 'high')), '');
-    for (const t of ['Review PR 5. Risk: high', '(Risk = high)', 'Risk level: high', '**Risk:** high']) says(b(t, 'high'), 'high-risk review runs at effort xhigh');
+    for (const t of ['Is the risk high enough to hold?', 'we rate that risk high']) assert.strictEqual(run(b(`Risk: low\n${t}`, 'medium')), '');   // Windows review at 02f1dde3
+    for (const t of ['Review PR 5. Risk: high', '**Risk** high', 'the change [Risk high] as said', '(Risk = high)', 'Risk level: high', '**Risk:** high']) says(b(t, 'high'), 'high-risk review runs at effort xhigh');
   });
   ok('deep read of #1344: common ways to write the risk, the reason before a quoted lower line, a deep read is a check', () => {
     const b = (w, l, t = '') => eff(call(`Model: opus, effort ${l} \u2014 ${w}\n${t}${END}`, 'opus'), l);

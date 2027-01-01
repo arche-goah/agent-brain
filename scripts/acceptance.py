@@ -129,8 +129,16 @@ def check(path):
 
 
 def report_from(report, sha):
-    """The first result this very report was written for, when that is another one: {name, time} or None."""
+    """The first result this very report was written for, when that is another one: {name, time} or None. A record of this
+    result that carries the report already keeps its answer: writing it again changes nothing about whose report it is."""
     text, first = " ".join(report.split()), None
+    try:
+        own = json_file.load(store() / (sha + ".json"), {})
+    except json_file.Unreadable:
+        own = {}  # CHECK-OK: an unreadable record of its own says nothing; the other records are read as before
+    fe = own.get("fresh_eyes") if isinstance(own, dict) else None
+    if text and isinstance(fe, dict) and " ".join(str(fe.get("report", "")).split()) == text:
+        return own.get("report_from")
     for f in store().glob("*.json") if text else ():
         try:
             d = json_file.load(f)
@@ -280,6 +288,9 @@ def selftest():
     assert not reused(v1), "the same result written again is no reuse"
     ok, _ = write(v2, "i" * 30, "f" * 30, first + "\n", one)
     assert ok and "v1.png" in reused(v2), "an old report on a new result passes and is said"
+    write(v1, "i" * 30, "f" * 30, first, one)
+    write(v2, "i" * 30, "f" * 30, first, one)
+    assert not reused(v1) and "v1.png" in reused(v2), "written again after the other took the report over, both keep their answer"
     write(v2, "i" * 30, "f" * 30, "The second reader:\n- the title is cut", ["1: done: title in two lines"])
     assert check(v2)[0] and not reused(v2), "a new reader ends the note"
     print("acceptance selftest ok")

@@ -63,14 +63,15 @@ function isMech(file, inst) {
 // A read (`cat x`, `grep`) names no write; a path inside quotes after `-m`/`--body` is text, not a target.
 // The body of a heredoc that `cat`/`tee` writes to a file is that file's text, not a command: a probe script whose text
 // held `echo … >> <memory path>` counted as a write into memory (2026-12-26, macOS instance: one closing message held
-// six times, no reply could clear it). A body stays in when anything else takes it, or when the command runs that file in a shell.
+// six times, no reply could clear it). A body stays in when anything else takes it, or when the command runs that file:
+// in a shell, by its own path or through eval (Windows review of #1306; CRLF line ends are read too).
 function withoutTextBodies(cmd) {
-  return cmd.replace(/(^|\n)([^\n]*?)(<<-?\s*(['"]?)(\w+)\4([^\n]*))\n[\s\S]*?\n[ \t]*\5(?=\n|$)/g, (all, lead, before, _op, _q, _tag, after, at) => {
+  return cmd.replace(/(^|\n)([^\n]*?)(<<-?\s*(['"]?)(\w+)\4([^\n]*))\n[\s\S]*?\n[ \t]*\5(?=\r?\n|$)/g, (all, lead, before, _op, _q, _tag, after, at) => {
     if (!/(?:^|[|;&(])\s*(?:cat|tee)(?:\s+[^<|;&]*)?$/.test(before) || after.includes('|')) return all;
     const file = (/(?:>>?|\btee(?:\s+-a)?)\s*["']?([^\s"'<>;|&]+)["']?\s*$/.exec(before) || /^\s*>>?\s*["']?([^\s"'<>;|&]+)/.exec(after) || [])[1];
     const rest = after + cmd.slice(at + all.length);
     const name = file && path.posix.basename(file).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    if (!name || new RegExp(`(?:\\b(?:ba|z|da|k)?sh\\b|\\bsource\\b|(?:^|[\\s;&|])\\.\\s|\\bchmod\\b)[^\\n;&|]*${name}`).test(rest)) return all;
+    if (!name || new RegExp(`(?:\\b(?:ba|z|da|k)?sh\\b|\\bsource\\b|(?:^|[\\s;&|])\\.\\s|\\bchmod\\b|\\beval\\b)[^\\n;&|]*${name}|(?:^|[\\n;&|(])\\s*["']?[^\\s"';&|()<>]*${name}(?![\\w.-])`).test(rest)) return all;
     return `${lead}${before}${after}`;
   });
 }

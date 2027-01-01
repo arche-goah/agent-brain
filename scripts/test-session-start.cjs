@@ -101,7 +101,8 @@ const context = (id) => spawnSync('node', [kindHook, 'context', '--transcript', 
   { const L = path.join(B, '.claude', 'rules', 'ledgers.json'), old = fs.existsSync(L) ? fs.readFileSync(L, 'utf8') : null;
     fs.writeFileSync(L, JSON.stringify({ ledgers: ['docs/projects/orchard/open.md', 'docs/projects/pond/open.md', 'docs/meadow/open.md', 'docs/projects/open.md'] }));
     const P = S.projects(B, K.load(B)); if (old === null) fs.rmSync(L); else fs.writeFileSync(L, old);
-    ok('ledgers under docs/projects/<name>/ name their project', ['orchard', 'pond', 'meadow'].every((n) => P.has(n)), [...P.keys()]); }
+    ok('ledgers under docs/projects/<name>/ name their project', ['orchard', 'pond', 'meadow'].every((n) => P.has(n)), [...P.keys()]);
+    ok('a ledger directly in docs/projects/ names none', !P.has('projects'), [...P.keys()]); }
   ok('an unconfirmed name is no known project', !S.projects(B, K.load(B)).has('webshop'));
   S.confirmNew(nu, B); ok('after the yes it is', S.projects(B, K.load(B)).has('webshop'));
 
