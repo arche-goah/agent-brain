@@ -184,7 +184,7 @@ const BUILTIN_CONDITION = [
 // A step in an ORDER ("after that I read the counters") names what it comes after. Beside a live waiter the condition
 // words already said so; without one it was held although it stood behind a step that is not the agent's: the operator's
 // hand step, another party's word. Measured 2026-12-29 (macOS instance, 67 holds since 2026-12-23): about 12, each passed
-// by a reworded re-issue of the whole reply. It is released only where the reply NAMES that step (`stepsElsewhere`): the
+// by a reworded re-issue of the whole reply. It is released only where the reply NAMES that step right before it (`stepBefore`): the
 // same words behind nothing are the class this shape was built for ("after that I push" at the end of a turn, 33 minutes
 // idle). Data key: `announce_after_patterns`.
 const BUILTIN_AFTER = ['\\b(after that|after which|afterwards|then)\\b'];
@@ -196,16 +196,22 @@ const BUILTIN_AFTER = ['\\b(after that|after which|afterwards|then)\\b'];
 // (Windows review of #1339: six such sentences had passed on a list of wishes alone).
 const BUILTIN_DECISION = ['\\b(i|we) (should|shall|may|can)\\b', "\\byou(?:'d|’d| would)? (want|like|prefer|rather|decide|choose|approve|agree|confirm|accept)\\b",
   '\\byou(?:\\x27ve|’ve| have)? (decided|chosen|approved|agreed|confirmed)\\b', '\\bwhich (one|option|version|way)\\b', '\\byour (call|ok|okay|go|approval|decision|choice)\\b',
-  '\\bsay the word\\b', '\\bme to\\b', '\\b(ok|okay|happy|fine|go-ahead|green light|good to go|works for you|suits you)\\b', "\\b(?:i|we)(?:\\b|(?='|’))", '\\bwhich\\b', '\\b(when|whether) to\\b', '\\b(should|can|may) (be|go)\\b', '\\blooks? (good|right)\\b', '\\bbefore the (merge|push|tag|release)\\b'];
+  '\\bsay the word\\b', '\\bme to\\b', '\\b(ok|okay|happy|fine|go-ahead|green light|good to go|works for you|suits you|approved|wanted|all ?right|blessing|made up your mind)\\b', "\\b(?:i|we)(?:\\b|(?='|’))", '\\bwhich\\b', '\\b(when|whether) to\\b', '\\b(should|can|may) (be|go)\\b', '\\blooks? (good|right)\\b', '\\bbefore the (merge|push|tag|release)\\b'];
 const BUILTIN_EVENT = ['\\b(once|when|after|as soon as)\\b', "\\bif\\b[^.!?\\n]{0,60}?(?:\\bnot\\b|n['’]t\\b|\\b(?:wrong|fails?|stays?|breaks?|broken|missing)\\b)"];
 // Only a request for a NOTICE can wait for an event; "yours to decide when you are back" hands over, event or not. What passes
 // is named, never what is held (deep read of #1339). Data key: `handoff_notice_patterns`; a language without it keeps every hold.
 const BUILTIN_NOTICE = ['\\blet me know\\b', '\\btell me (if|whether)\\b'];
-/** A line that hands a step to someone else: it is what an ordered step waits for. A code block alone is not one - a report
- *  quotes its test output in the same form (Windows review of #1339). */
-function stepsElsewhere(text, cwd) {
-  if (/^[ \t>*_`-]*(?:\*\*)?(?:BLOCKED|HAND STEP|WAITING)(?:\*\*)?:\s*(?!(?:[Nn]one|[Nn]othing|[Nn]o)\b)\S/m.test(text)) return true;
-  const t = stripQuoted(text);   // "no hand step is open" names none
+/** Does the line or sentence right before the announcement, or its own sentence, name a step of someone else? That is what an
+ *  ordered step waits for; a step named for another item releases nothing (delta read of #1339). A code block alone is not
+ *  one - a report quotes its test output in the same form (Windows review of #1339). */
+function stepBefore(body, index, cwd) {
+  const upto = body.slice(0, index);
+  const start = Math.max(upto.lastIndexOf('. '), upto.lastIndexOf('\n'), -1) + 1;
+  const before = upto.slice(0, start).trimEnd();
+  const line = before.slice(before.lastIndexOf('\n') + 1);
+  const label = /^[ \t>*_`-]*(?:\*\*)?(?:BLOCKED|HAND STEP|WAITING)(?:\*\*)?:[ \t*]*(.*)$/i.exec(line);
+  if (label) return Boolean(label[1]) && !/^(?:none|nothing|no)\b/i.test(label[1]);   // the label line decides: "HAND STEP: none" names none
+  const t = before.slice(Math.max(before.lastIndexOf('. '), before.lastIndexOf('\n'), -1) + 1) + ' ' + upto.slice(start);
   return [...t.matchAll(loadPatterns(cwd, 'hand_step_patterns', BUILTIN_HAND_STEP))].some((m) => !NEGATION_BEFORE.test(t.slice(0, m.index)));
 }
 
@@ -457,11 +463,10 @@ process.stdin.on('end', () => {
       // context. Without a live waiter the line excuses nothing.
       const runningNamed = seen.waiting && /^[ \t>*_`-]*(?:\*\*)?RUNNING(?:\*\*)?:\s*\S/m.test(seen.finalText);
       const after = loadPatterns(cwd, 'announce_after_patterns', BUILTIN_AFTER);
-      const elsewhere = stepsElsewhere(seen.finalText, cwd);
       for (const m of runningNamed ? [] : body.matchAll(rx)) {
         after.lastIndex = 0;
         // only an order word before or in the announcement: "I continue with #7 and then push" orders the agent's own steps
-        if (elsewhere && after.test(sentenceAt(body.slice(0, m.index + m[0].length), m.index))) continue;
+        if (after.test(sentenceAt(body.slice(0, m.index) + /^\S+(?: \S+)?/.exec(m[0])[0], m.index)) && stepBefore(body, m.index, cwd)) continue;
         // A running waiter excuses only the announcement whose sentence names what it waits for.
         cond.lastIndex = 0;
         if (seen.waiting && cond.test(sentenceAt(body, m.index))) continue;

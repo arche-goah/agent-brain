@@ -90,7 +90,12 @@ for (const c of [
   // not read to its end, too long, no heredoc
   `cat > ${TMP}/a <<'X'\nhi`, `cat > ${TMP}/a ${X}\n: ${'a '.repeat(30000)}`, 'ls',
   `echo "$(for i in 1; do\ncat ${X}\ndone)" > notes.md`, `echo "$(if true; then\ncat ${X}\nfi)" | bash`,
+  // the second heredoc of a command stands in the quote, not the first; an apostrophe before it changes nothing (delta read of #1339)
+  `cat > ${TMP}/a.md ${X}\necho "$(for i in 1; do\ncat ${X}\ndone)" > notes.md`, `cat > ${TMP}/a.md ${X}\necho "$(for i in 1; do\ncat ${X}\ndone)" | bash`,
 ]) is(false, H(c), 'holds: ' + one(c));
+
+// quotes before the heredoc that are closed: an apostrophe inside double quotes, one in a comment (delta read of #1339)
+for (const c of [`git commit -m "the operator's fix"; echo 'done'; cat > ${TMP}/a.md ${X}`, `# don't stop\ncat > ${TMP}/a.md ${X}`]) is(true, H(c), 'passes: ' + one(c));
 
 // brackets and braces beside a runner that cannot name the written file (second read of #1277)
 for (const c of ['bash run.sh "$' + '{arr[@]}"', "ssh host 'ls /srv/{a,b}'", "sh build.sh --set 'a={x,y}'", 'bash run.sh x[1] {b,c}.sh', 'if [ -d x ]; then bash run.sh; fi',

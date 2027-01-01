@@ -319,6 +319,12 @@ run_gate after-hand-step-block '"HAND STEP: run this on the desk machine\n```\ns
 run_gate no-order-beside-blocked '"BLOCKED: merge of #6 - the review of the other side\nI will continue with #7."' block "$CWD" "" false
 run_gate order-behind-own-step '"BLOCKED: merge of #6 - the review of the other side\nI will continue with #7 and then push it."' block "$CWD" "" false
 run_gate order-behind-nothing '"BLOCKED: none\nThe lint is green. After that I will continue with the push."' block "$CWD" "" false
+run_gate order-other-step-named '"BLOCKED: #6 - the review of the other side\n#7 is built. After that I will continue with the push."' block "$CWD" "" false
+run_gate order-blocked-bold-none '"**BLOCKED:** none\nAfter that I will continue with the push."' block "$CWD" "" false
+run_gate order-hand-step-none '"HAND STEP: NONE\nAfter that I will continue with the push."' block "$CWD" "" false
+run_gate order-right-behind-step '"BLOCKED: #6 - the review of the other side\nAfter that I will continue with #7."' allow "$CWD" "" false
+run_gate handoff-once-approved '"The branch is ready. Let me know once it is approved."' block "$CWD" "" false
+run_gate handoff-made-up-mind '"The branch is ready. Let me know when you have made up your mind."' block "$CWD" "" false
 run_gate order-no-hand-step '"No hand step is open. Then I will now merge the branch."' block "$CWD" "" false
 run_gate handoff-own-step-behind '"The branch is ready. Let me know when it looks good."' block "$CWD" "" false
 run_gate handoff-when-to '"The branch is ready. Let me know when to merge it."' block "$CWD" "" false
