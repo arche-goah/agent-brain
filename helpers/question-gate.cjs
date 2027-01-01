@@ -599,8 +599,8 @@ function preTool(input) {
           permissionDecisionReason:
             `QUESTION-GATE: the mode question ("${String(mode.question || '').slice(0, 80)}") is asked together with ${others} other question(s)`
             + (siblings.length ? ` (${siblings.length + 1} question calls in one message)` : '') + '. '
-            + 'Ask the decisions first, carry out every step their answers need (an edit behind an ask rule, a merge the classifier holds, a hand step), '
-            + 'and only then ask the mode question ALONE, as the last call - otherwise those steps open their dialogs in the run that is autonomous again. '
+            + 'Ask the decisions first, then only the steps of their answers that open a dialog (an edit behind an ask rule, a merge the classifier holds, a hand step), '
+            + 'then AT ONCE the mode question ALONE - those dialogs would else open in the run that is autonomous again. Work without a dialog (edits, tests, commits) comes after it. '
             + '(Measured 2026-10-26.)',
         },
       }));
@@ -619,8 +619,8 @@ function preTool(input) {
         permissionDecision: 'deny',
         permissionDecisionReason:
           'QUESTION-GATE: the mode question comes right after answered decisions, with no step run since. '
-          + 'Carry out what the answers set off first (an edit behind an ask rule, a merge the classifier holds, a hand step), '
-          + 'then ask the mode question. If no answer needs a step, ask it again unchanged - it passes. (Measured 2026-11-18.)',
+          + 'If an answer needs a step that opens a dialog (an edit behind an ask rule, a merge the classifier holds, a hand step), do that one first. '
+          + 'If none does, ask it again unchanged now - it passes; work without a dialog comes after it. (Measured 2026-11-18.)',
       },
     }));
     return;

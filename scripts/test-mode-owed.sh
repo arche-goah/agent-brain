@@ -2,10 +2,11 @@
 # covers: mode-owed autonomous-gate
 # Fixture for helpers/mode-owed.cjs (2026-11-23: an operator asked what was open in an autonomous run; three question
 # rounds, about 40 work calls between them, the mode question never asked).
-# Must hold: after an answered round in a dialog the operator opened, the 4th non-reading call is held once (through
-# autonomous-gate, no extra process); a turn end with the mode question owed is held once.
-# Must pass: the question tool and reads, the first 3 calls, the re-issue, a mode question clears the debt, a round
-# answered in a dialog the operator did NOT open (no "what is open" prompt) owes nothing.
+# Must hold: after an answered round in a dialog the operator opened, every non-reading call from the 2nd on (through
+# autonomous-gate, no extra process), until the mode question is asked; a turn end with the mode question owed is held once.
+# Must pass: the question tool and reads, the first call, the identical re-issue, a call that opens a dialog of its own, a
+# sub-agent, all work after a newer operator prompt; a mode question clears the debt, a round answered in a dialog the
+# operator did NOT open (no "what is open" prompt) owes nothing.
 # Usage: bash scripts/test-mode-owed.sh   (exit 0 = pass)
 set -u
 # The mode is set by its words here (the latch before the mode-confirm answer); the confirmation: test-mode-confirm.sh.
@@ -31,9 +32,12 @@ QM='"tool_use_id":"q2","tool_input":{"questions":[{"question":"Continue autonomo
 
 ev AskUserQuestion ",$Q" | node "$MO" post
 grep -q '"owed":true' "$T/brain/.claude-state/mode-owed.json" 2>/dev/null && ok "an answered round in a dialog the operator opened owes the mode question" || bad "debt not recorded"
-held=0; for t in Read Grep Bash Edit Bash Write; do out=$(ev "$t" ',"tool_input":{"command":"x","file_path":"/x"}' | node "$AG"); case "$out" in *MODE-OWED*) held=$((held+1)); echo "    held at $t";; esac; done
-[ "$held" = 1 ] && ok "reads pass uncounted, the 4th other call is held once" || bad "holds: $held"
-out=$(ev Bash ',"tool_input":{"command":"y"}' | node "$AG"); case "$out" in *MODE-OWED*) bad "held twice in one round";; *) ok "the re-issue passes";; esac
+held=""; i=0; for t in Read Grep Bash Edit Bash Write; do i=$((i+1)); out=$(ev "$t" ",\"tool_input\":{\"command\":\"x$i\",\"file_path\":\"/x$i\"}" | node "$AG"); case "$out" in *MODE-OWED*) held="$held $t";; esac; done
+[ "$held" = " Edit Bash Write" ] && ok "reads pass uncounted, the first other call passes, every further one is held" || bad "holds:$held"
+out=$(ev Write ',"tool_input":{"command":"x6","file_path":"/x6"}' | node "$AG"); case "$out" in *MODE-OWED*) bad "the identical re-issue was held";; *) ok "the identical re-issue passes";; esac
+out=$(ev Bash ',"tool_input":{"command":"y"}' | node "$AG"); case "$out" in *MODE-OWED*) ok "the next call after a re-issue is held again";; *) bad "a re-issue opened the rest of the round (the incident of 2027-01-01)";; esac
+out=$(ev Edit ",\"tool_input\":{\"file_path\":\"$B/.claude/settings.json\"}" | node "$AG"); case "$out" in *MODE-OWED*) bad "a step that opens a dialog was held";; *) ok "a step that opens a dialog of its own passes";; esac
+out=$(ev Bash ',"agent_id":"a1","tool_input":{"command":"z"}' | node "$AG"); case "$out" in *MODE-OWED*) bad "a sub-agent was held";; *) ok "a sub-agent is not held";; esac
 out=$(ev AskUserQuestion ",$Q" | node "$AG"); case "$out" in *MODE-OWED*) bad "the question tool was held";; *) ok "the question tool passes";; esac
 out=$(printf '{"session_id":"s1","transcript_path":"%s","cwd":"%s","stop_hook_active":false}' "$TP" "$B" | node "$MO" stop)
 case "$out" in *MODE-OWED*) ok "a turn end with the mode question owed is held";; *) bad "turn end not held: '$out'";; esac
@@ -41,10 +45,16 @@ out=$(printf '{"session_id":"s1","transcript_path":"%s","cwd":"%s","stop_hook_ac
 [ -z "$out" ] && ok "the turn end is held once per round" || bad "turn end held twice"
 ev AskUserQuestion ",$QM" | node "$MO" post
 grep -q '"s1"' "$T/brain/.claude-state/mode-owed.json" && bad "the mode question did not clear the debt" || ok "asking the mode question clears the debt"
+# a newer operator prompt ends the debt: the work it orders is not held
+ev AskUserQuestion ",$Q" | node "$MO" post
+cp "$T/t.jsonl" "$T/keep.jsonl"; user "fix the readme" 2099-01-01T00:00:00Z >> "$T/t.jsonl"
+held=0; for i in 1 2 3; do out=$(ev Bash ",\"tool_input\":{\"command\":\"n$i\"}" | node "$AG"); case "$out" in *MODE-OWED*) held=$((held+1));; esac; done
+[ "$held" = 0 ] && ok "a newer operator prompt ends the debt" || bad "held $held after a newer prompt"
+mv "$T/keep.jsonl" "$T/t.jsonl"; rm -f "$T/brain/.claude-state/mode-owed.json"
 # a dialog the operator did not open: no "what is open" prompt
 user "fix the readme" 2026-11-23T11:00:00Z > "$T/t2.jsonl"
 printf '{"session_id":"s2","transcript_path":"%s","cwd":"%s","tool_name":"AskUserQuestion",%s}' "$(native "$T/t2.jsonl")" "$B" "$Q" | node "$MO" post
-grep -q '"s2"' "$T/brain/.claude-state/mode-owed.json" && bad "a round outside an opened dialog owed the mode question" || ok "no opened dialog, nothing owed"
+grep -qs '"s2"' "$T/brain/.claude-state/mode-owed.json" && bad "a round outside an opened dialog owed the mode question" || ok "no opened dialog, nothing owed"
 # Negative control: autonomous-gate without the mode-owed call does not hold (the incident: 40 work calls ran on)
 sed '/mode-owed.cjs/d' "$_D/../helpers/autonomous-gate.cjs" > "$T/brain/ag-mutant.cjs"; cp "$_D/../helpers/"*.cjs "$T/brain/" 2>/dev/null; cp "$T/brain/ag-mutant.cjs" "$T/brain/autonomous-gate.cjs"
 cp "$_D/../session-areas.json" "$T/" 2>/dev/null || true

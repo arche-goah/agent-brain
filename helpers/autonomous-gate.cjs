@@ -286,7 +286,8 @@ function judge(input) {
   // The mode question owed after an answered round in a dialog the operator opened (mode-owed.cjs, 2026-11-23): read
   // before the mode check - the work after the answers is what it holds, whatever the mode reads (since 2026-11-25 the run
   // stays autonomous through the dialog until the closing mode-confirm answer).
-  try { const owed = require('./mode-owed.cjs').pre(input, root); if (owed) return owed; } catch (e) { /* fail open */ }
+  const opensDialog = () => !!hitRule([...askRules(root), ...CLASSIFIER_HELD], tool, input.tool_input || {}, root);
+  try { const owed = require('./mode-owed.cjs').pre(input, root, opensDialog); if (owed) return owed; } catch (e) { /* fail open */ }
   // A mode word waiting for its mode-confirm answer holds the work until the question is asked (mode-confirm.cjs,
   // operator order 2026-11-25) - in both modes: the switch it would make is exactly what is not yet decided.
   try { const mc = require('./mode-confirm.cjs').pre(input, root); if (mc) return mc; } catch (e) { /* fail open */ }  // CHECK-OK: a broken mode-confirm module must not hold every tool call; same fail-open as mode-owed above
@@ -306,8 +307,8 @@ function judge(input) {
   }
   if (isQuestion && bundledModeQuestion(input.tool_input, root) && askWindow(input.transcript_path || '', root) === 'turn') {
     return 'AUTONOMOUS-GATE: the mode question stands beside other questions, and its answer closes the window for the dialogs those ' +
-      'answers set off. Not issued. Ask the other questions now without it, carry out what the answers set off and every collected ' +
-      'dialog (the pending-edits file too), then ask the mode question in a call of its own.';
+      'answers set off. Not issued. Ask the other questions now without it, open every dialog that is left (collected ones, and steps of ' +
+      'the answers that raise one; the pending-edits file too), then at once the mode question in a call of its own; work without a dialog comes after it.';
   }
   const rule = isQuestion ? null : hitRule(askRules(root), tool, input.tool_input || {}, root);
   // The held data is the project's own live hook and permission data. A file outside the project root (a scratch worktree
