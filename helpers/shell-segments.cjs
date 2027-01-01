@@ -363,4 +363,24 @@ function commandWords(cmd) {
   return out;
 }
 
-module.exports = { segments, words, writeTargets, fromShellPath, commandWords };
+// A wrapper's own switches, with the value some of them take: `env -C <dir> gh pr merge 21` runs `gh`. The rule patterns and
+// commandWords step over the bare word `env` only, so the program behind a switch was read as an argument (measured
+// 2026-12-31 on the macOS instance: a merge an instance rule holds went past it in exactly this form). Per wrapper the short
+// switches that take a value and the long ones; `env -S` (a command as one string) and `command -v` (a lookup) stay as they are.
+// A value may be a substitution (`$(git rev-parse --show-toplevel)`, one bracket deep, or in backticks) and may hold an escaped
+// blank (Windows review of #1354); the branches share no first character, so a long line is read once.
+const VALUE = `(?:"[^"\\n]*"|'[^'\\n]*'|\\\\[^\\n]|\\$\\((?:[^()\\n]|\\([^()\\n]*\\))*\\)|\`[^\`\\n]*\`|[^\\s;&|()"'\`\\\\])+`;
+// blanks only: across line ends `-u -u` could be read two ways per line, and 40 lines took 9 s (deep read of #1354)
+const B = '[ \\t]';
+const switches = (name, short, long) => [
+  ...(short ? [`-(?:(?![${short}])[A-Za-z0])*[${short}]${B}*${VALUE}`] : []), ...(long ? [`--(?:${long})(?:=|${B}+)${VALUE}`] : []),
+  '--', ...(name === 'command' ? ['-p'] : [`-${name === 'env' ? '(?!S)' : ''}[A-Za-z0]*`, `--(?!split-string)[\\w-]+(?:=${VALUE})?`])].join('|');
+const WRAPPER_SWITCHES = [['env', 'CuP', 'chdir|unset'], ['sudo', 'ughpCrtTUDR', 'user|group|host|prompt|close-from|role|type|chdir|chroot'],
+  ['exec', 'a', ''], ['time', 'fo', 'format|output'], ['command', '', '']]
+  .map(([n, s, l]) => new RegExp(`(?<![^\\s;&|(])(?:[^\\s;&|()"']*/)?${n}(?:${B}+(?:${switches(n, s, l)})(?=\\s))*${B}+`, 'g'));
+/** The command line without these wrappers and their switches: `/usr/bin/env -C <dir> gh …` -> `gh …` (a rule whose pattern
+ *  steps over no wrapper holds too). A value that is a substitution goes with its switch, so a caller asks about BOTH lines,
+ *  the one given and this one. For matching only, never to be run. */
+function plainWrappers(cmd) { return WRAPPER_SWITCHES.reduce((s, re) => s.replace(re, ''), String(cmd || '')); }
+
+module.exports = { segments, words, writeTargets, fromShellPath, commandWords, plainWrappers };

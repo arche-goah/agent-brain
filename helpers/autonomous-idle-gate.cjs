@@ -77,7 +77,7 @@ const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 const { isShell } = require('./shell-tools.cjs');   // Bash AND PowerShell, one list
-const { segments, commandWords } = require('./shell-segments.cjs');
+const { segments, commandWords, plainWrappers } = require('./shell-segments.cjs');
 const { autonomousMode, answers, promptText, HOOK_ECHO: PROMPT_ECHO } = require('./autonomous-mode.cjs');
 const { transcriptLines, isTranscriptRecord, isNotification, isSkillExpansion, isTypedSkill, typedCommand, isAgentOrigin, queuedHumanPrompt, operatorWords, FRAMES, LOCAL } = require('./turn-kind.cjs');
 const { closeOpenEnds } = require('./close-stamp.cjs');
@@ -107,7 +107,7 @@ const LIMITS = /\b(?:nice(?:\s+-n)?\s+-?\d+|timeout\s+(?:-\S+\s+)*\d\S*)\s+/g;  
 const runsWork = (cmd) => {
   const seps = [];
   return segments(cmd.replace(/\\(?=\w)/g, '/').replace(LIMITS, ''), seps).some((seg, i) => seps[i - 1] !== '|'
-    && commandWords(seg).some((w) => !NO_WORK.test(w.replace(/^.*\//, '')) && !WATCHER_SCRIPT.test(w)));
+    && commandWords(plainWrappers(seg)).some((w) => !NO_WORK.test(w.replace(/^.*\//, '')) && !WATCHER_SCRIPT.test(w)));
 };
 const observes = (b) => {
   const cmd = (b.input && b.input.command) || '';

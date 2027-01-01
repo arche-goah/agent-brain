@@ -628,6 +628,22 @@ if CR=$(resolve mechanism-rules.json); then
   tr_probe "mechanism-guard/core rule: the merge lint after a subshell ( still blocks" Bash command "(bash core/scripts/core-merge-lint.sh 217)" block
   tr_probe "mechanism-guard/core rule: the push lint run bare by path still blocks" Bash command "core/scripts/core-push-lint.sh --fast /tmp/wt" block
   tr_probe "mechanism-guard/core rule: the push lint after nohup and env -i still blocks" Bash command "nohup env -i bash core/scripts/core-push-lint.sh --fast /tmp/wt" block
+  # 2026-12-31 (macOS instance): a merge an instance rule holds went past it behind `env -C <dir>` - the switch's value was read
+  # as the program. `gh run list` stands for every rule with the usual anchored pattern, the push lint for a `command_word` one
+  tr_probe "mechanism-guard/wrapper switches: the push lint behind env -C <dir>" Bash command "env -C /tmp/wt bash core/scripts/core-push-lint.sh --fast /tmp/wt" block
+  tr_probe "mechanism-guard/wrapper switches: a pattern rule, bare" Bash command "gh run list -R o/r" block
+  for w in "env -C /tmp/wt" "env --chdir=/tmp/wt" "env -u HOME -i X=1" "/usr/bin/env -C '/tmp/a b'" "env -C /tmp/wt --" 'env -C $(pwd)' 'env -C $(git -C /x rev-parse --show-toplevel)' 'env -C $(dirname $(pwd))/b' 'env -C `git rev-parse --show-toplevel`' 'env -C /a\ b' "sudo -u root -E" "sudo -S" "command -p" "exec -a name" "time -p" "env -C /a env -u X" "sudo -u a sudo -u b"; do
+    tr_probe "mechanism-guard/wrapper switches: a pattern rule behind $w" Bash command "cd /x && $w gh run list -R o/r" block
+  done
+  tr_probe "mechanism-guard/wrapper switches: the form that passes, behind env -C (control)" Bash command "env -C /tmp/wt gh run list -R o/r --workflow CI" allow
+  tr_probe "mechanism-guard/wrapper switches: the form that passes, behind env -C \$(pwd) (control)" Bash command 'env -C $(pwd) gh run list -R o/r --workflow CI' allow
+  # deep read of #1354: the value of a switch runs too, a label that only reads like a wrapper hides nothing, help stays help
+  tr_probe "mechanism-guard/wrapper switches: the push lint inside the switch's value" Bash command 'env -C $(bash core/scripts/core-push-lint.sh --fast /w) true' block
+  tr_probe "mechanism-guard/wrapper switches: the push lint behind a printed env -u" Bash command 'echo "== env -u"; bash core/scripts/core-push-lint.sh --fast /w; echo " done"' block
+  tr_probe "mechanism-guard/wrapper switches: help behind env -C (control)" Bash command "env -C /tmp/wt gh run list --help" allow
+  tr_probe "mechanism-guard/wrapper switches: help, but the switch's value runs" Bash command 'env -C $(gh run list -R o/r) gh run list --help' block
+  tr_probe "mechanism-guard/wrapper switches: a lookup of the program (control)" Bash command "command -v gh run list" allow
+  tr_probe "mechanism-guard/wrapper switches: only named in an argument (control)" Bash command "echo env -C /tmp/wt gh run list" allow
   # review of #1030: a quoted program, a variable inside the word, a subshell's ) on the word - each a real run
   tr_probe "mechanism-guard/core rule: the merge lint as a quoted argument of bash still blocks" Bash command 'bash "core/scripts/core-merge-lint.sh" 2' block
   tr_probe "mechanism-guard/core rule: the merge lint as a quoted program still blocks" Bash command '"core/scripts/core-merge-lint.sh" 2' block
