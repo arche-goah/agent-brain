@@ -178,6 +178,8 @@ then an explicit release follows.
    ```
    `--pre-commit` writes the session-log line without post-commit state (the close commit
    carries it) and leaves an untracked stamp, so the SessionEnd hook does not write it again.
+   A `HAND OVER: <name> …` line in its output: this session had running helpers and one of them leads
+   from now on. Do what the line says before the release; the other helpers already follow the new one.
    It also moves the `hook-end` lines that earlier sessions without a close left waiting in
    `.claude-state/session-log-pending.md` into the log, in front of this close's line - extra
    log lines in the close diff are those, and they belong to this commit.
