@@ -54,7 +54,7 @@ function block(kind, brains) {
     return [...head,
       `  $brain = @(${brains.map(ps).join(', ')}) | Where-Object { "$PWD\\".StartsWith("$_\\", [StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1`,
       '  $launcher = "$brain\\core\\helpers\\session-start.cjs"',
-      "  if ($brain -and ($args.Count -eq 0 -or $args[0] -cin '-r', '--resume') -and (Test-Path -LiteralPath $launcher) -and (Get-Command node -ErrorAction SilentlyContinue)) {",
+      "  if ($brain -and ($args.Count -eq 0 -or $args[0] -cmatch '^(-r|--resume|[1-9])$') -and (Test-Path -LiteralPath $launcher) -and (Get-Command node -ErrorAction SilentlyContinue)) {",
       '    node $launcher start - @args',
       '  } else {',
       "    $exe = Get-Command claude -CommandType Application | Where-Object Extension -in '.exe', '.cmd' | Select-Object -First 1",
@@ -69,7 +69,7 @@ function block(kind, brains) {
     '  case "$(pwd -P)/" in',
     ...brains.map((b) => `    ${sh(b + '/')}*) launcher=${sh(b + '/core/helpers/session-start.cjs')};;`),
     '  esac',
-    '  if [[ -f "$launcher" && ( $# -eq 0 || "$1" == "-r" || "$1" == "--resume" ) ]] && command -v node >/dev/null; then',
+    '  if [[ -f "$launcher" && ( $# -eq 0 || "$1" == "-r" || "$1" == "--resume" || "$1" == [1-9] ) ]] && command -v node >/dev/null; then',
     '    node "$launcher" start - "$@"',
     '  else',
     '    command claude "$@"',
@@ -187,13 +187,44 @@ function brainFile(root, labels, wired) {
   return `${REL}: written, commit it with the brain`;
 }
 
+// ---------- the texts of the selection in the person's language
+/** What the terminal selection shows, in the shape of the brain's file. */
+function texts() {
+  const t = object(fs.readFileSync(TEMPLATE, 'utf8')); const { back, new: fresh, yes, helper, general } = t.words;
+  return { helper_label: t.helper_label, kinds: Object.fromEntries(Object.entries(t.kinds).map(([k, v]) => [k, { intro: v.intro, general: { label: v.general.label, note: v.general.note } }])),
+    words: { back, new: fresh, yes, helper, general }, opening_prompt: t.opening_prompt, screens: t.screens };
+}
+const marks = (s) => [...new Set(String(s).match(/\{\w+\}/g) || [])].sort().join(' ');
+/** What is wrong with a translation: a key the selection does not have, another type, a lost or invented {mark}. */
+function faults(got, want, at = '') {
+  if (Array.isArray(want)) return Array.isArray(got) && got.every((x) => typeof x === 'string' && x.trim()) ? [] : [`${at}: a list of words`];
+  if (typeof want === 'string') return typeof got !== 'string' || !got.trim() ? [`${at}: a text`] : marks(got) !== marks(want) ? [`${at}: keep ${marks(want) || 'it without {marks}'}`] : [];
+  if (!got || typeof got !== 'object' || Array.isArray(got)) return [`${at || 'the file'}: an object`];
+  return Object.keys(got).flatMap((k) => (Object.hasOwn(want, k) ? faults(got[k], want[k], at ? `${at}.${k}` : k) : [`${at ? `${at}.` : ''}${k}: not one of the texts`]));
+}
+const plainObject = (v) => v && typeof v === 'object' && !Array.isArray(v);
+/** `add` laid under what the brain's file says already: a text somebody set by hand stays. */
+const under = (own, add) => { const out = { ...own }; for (const [k, v] of Object.entries(add)) out[k] = !Object.hasOwn(out, k) ? v : plainObject(out[k]) && plainObject(v) ? under(out[k], v) : out[k]; return out; };
+/** `--texts` prints them, `--texts <file>` takes the translation. */
+function translate(root, file) {
+  if (!file) return { code: 0, text: JSON.stringify(texts(), null, 2) };
+  const d = brainData(root); if (!d || d.off === true) return { code: 1, text: `${REL}: ${d ? 'switched off' : 'missing'}, run setup first` };
+  const raw = read(path.resolve(file)); if (!raw) return { code: 2, text: `${file}: not there` };
+  const got = object(raw.toString('utf8')); const bad = faults(got, texts());
+  if (bad.length) return { code: 1, text: ['nothing written, put this right first:', ...bad.map((b) => `  ${b}`)].join('\n') };
+  write(kindsFile(root), JSON.stringify(under(d, got), null, 2) + '\n');
+  return { code: 0, text: `${REL}: texts taken over, commit it with the brain. What is not translated stays English` };
+}
+
 /** -> {code, text} */
 function setup(root, argv, platform, env) {
+  root = path.resolve(root);  // `D:/x` from the environment: the PowerShell function compares with backslashes
+  if (argv[0] === '--texts' && argv.length <= 2) return translate(root, argv[1]);
   const kinds = Object.keys(object(fs.readFileSync(TEMPLATE, 'utf8')).kinds); const labels = {}; let mode = 'setup';
   for (let i = 0; i < argv.length; i++) {
     const m = argv[i] === '--label' && /^(\w+)=(.*\S.*)$/.exec(argv[i + 1] || '');
     if (m && kinds.includes(m[1])) { labels[m[1]] = { label: m[2].trim() }; i++; } else if (['--check', '--off'].includes(argv[i]) && argv.length === 1) mode = argv[i].slice(2);
-    else return { code: 2, text: `usage: session-start.cjs setup [--label <${kinds.join('|')}>=<name>]... | setup --check | setup --off` };
+    else return { code: 2, text: `usage: session-start.cjs setup [--label <${kinds.join('|')}>=<name>]... | setup --texts [<file>] | setup --check | setup --off` };
   }
   if (!fs.existsSync(launcherOf(root))) return { code: 2, text: `${root} is no brain: core/helpers/session-start.cjs is not there` };
   const out = []; let code = 0;
@@ -241,4 +272,4 @@ function offer(input, root) {
   return K.fill(K.fill(text.setup_context, { names: own ? text.setup_names_there : text.setup_names }), { command });
 }
 
-module.exports = { block, blockId, shells, setup, offer, oneShot, ps };
+module.exports = { block, blockId, shells, setup, texts, offer, oneShot, ps };

@@ -56,7 +56,7 @@ function namer(p) {
 const DEADLINE = /^(?:!! )?deadlines?\b/;
 const SECURITY = /^(?:!! )?security\b|^!! .*\b(?:security|secrets?|credentials?|passwords?|leak(?:ed|s)?)\b/i;
 // A check that broke says nothing about what it checks: said in every session. The core's own tests and lists are not that.
-const BROKEN = /^!! (?!ledger:|local machinery|hook coverage|brain-check).*\b(?:INCOMPLETE|FAILED|INVALID JSON|(?:NOT|did not) (?:checked|applied|run)|not performable|cannot be read|could not be (?:read|checked)|does not compile|crashed)\b|^[^!]{1,60}: (?:[\w/ ]+ )?NOT checked\b|^Traceback /i;
+const BROKEN = /^!! (?!ledger:|local machinery|hook coverage|brain-check).*\b(?:INCOMPLETE|FAILED|INVALID JSON|(?:NOT|did not) (?:checked|applied|run)|not performable|cannot be read|could not be (?:read|checked)|does not compile|crashed|unfinished|ended with failures|never finished|loads NOTHING)\b|^[^!]{1,60}: (?:[\w/ ]+ )?NOT checked\b|^Traceback /i;
 const ITEM = /^- (?:\[[^\]]*\|[^\]]*\] |\[(?:more|wait|parked|PR-standing)\]|standing approval|nothing open)/;   // open-items.py's lines
 const FRAME = /^=== /;
 const esc = (s) => String(s).replace(/[\0-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').replace(/</g, '&lt;').replace(/>/g, '&gt;');  // as session-bootup.sh does
@@ -123,7 +123,10 @@ function report(input, text, root) {
   const out = []; let size = 0; let red = false;
   const put = (ls) => { out.push(...ls); kept += ls.length; };
   const named = (ls) => { size += ls.join('\n').length; if (size <= NAMED_MAX) put(ls); };
-  for (const b of blocks(lines.filter((l) => !l.startsWith('!! open for us:') && !(read && (ITEM.test(l) || l.startsWith('open for us —')))))) {
+  // a line of the item list goes with what is indented below it: its `--classify` lines had joined the block before (Windows review of #1348)
+  let gone = false;
+  const rest = lines.filter((l) => { if (!(gone && /^\s+\S/.test(l))) gone = l.startsWith('!! open for us:') || (read && (ITEM.test(l) || l.startsWith('open for us —'))); return !gone; });
+  for (const b of blocks(rest)) {
     const h = b.head[0];
     if (h.startsWith('!! brain-check:')) red = true;
     if (FRAME.test(h)) out.push(h);
