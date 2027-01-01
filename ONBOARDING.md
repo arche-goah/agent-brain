@@ -187,6 +187,16 @@ shell that starts in `$HOME` changes into the brain. Working in another repo sta
 untouched — the block only fires on a start in `$HOME`. To remove it, delete the
 marked blocks.
 
+Then let `claude` ask what a session is for, in your brain:
+
+```
+node core/helpers/session-start.cjs setup
+```
+
+It puts a marked `claude` function into your shell profile (a dated copy of the file stays beside it); from the next new
+terminal on, `claude` in the brain asks two things first: creative or technical, and which project. Skip it and your first
+session leads you through it; `setup --off` switches it off for good. More: `core/docs/session-start.md`.
+
 ## 6. Verify + report
 
 ```
