@@ -105,9 +105,11 @@ function effortNote(input, line) {
   if (line.effort !== 'inherit' && !levels.includes(line.effort)) return `the model line names effort "${line.effort}", which is no level.\n  ${form}`;
   if (line.effort !== called) return `the model line says effort ${line.effort}, the call ${called === 'inherit' ? 'sets none' : 'sets ' + called}. Line and call say the same level.`;
   if (!CHECKING.test(line.why)) return '';
-  // the risk the brief itself names; the highest one, a brief may quote the scale
+  // the risk the brief itself names. An explicit `Risk: <level>` wins over the words "high-risk" elsewhere ("it touches no
+  // high-risk file", Windows review of #1344), at a line start or behind a sentence; the highest one, a brief may quote the scale
   const p = String(ti.prompt || '');
-  const risk = ['high', 'medium', 'low'].find((r) => new RegExp(`\\b${r}[- ]risk\\b|^[ \\t>*-]*Risk[*]*:[*]*[ \\t]*${r}\\b(?!\\|)`, 'im').test(p));
+  const named = (pre, post) => ['high', 'medium', 'low'].find((r) => new RegExp(`${pre}${r}${post}`, 'im').test(p));
+  const risk = named('(?:^|[\\s(>*-])Risk(?: level)?[*]*[ \\t]*[:=][*]*[ \\t]*', '\\b(?!\\|)') || named('\\b', '[- ]risk\\b');
   const least = risk && data.effort && data.effort[risk] && data.effort[risk].review;
   if (!least || levels.indexOf(called) >= levels.indexOf(least)) return '';
   return `a ${risk}-risk review runs at effort ${least} or above (pr-risk.json, effort), this call ${called === 'inherit' ? 'sets none' : 'sets ' + called}.`;

@@ -144,6 +144,12 @@ try {
     const b = (r, l) => eff(call(`Model: opus, effort ${l} \u2014 reviewing a ${r}-risk diff${END}`, 'opus'), l);
     assert.strictEqual(run(b('medium', 'high')), ''); says(b('medium', 'medium'), 'medium-risk review'); assert.strictEqual(run(b('low', 'medium')), '');
   });
+  ok('an explicit Risk line wins over the words high-risk; it is read behind a sentence too (Windows review of #1344)', () => {
+    const b = (t, l) => eff(call(`Model: opus, effort ${l} \u2014 reviewing the diff against the core\n${t}${END}`, 'opus'), l);
+    assert.strictEqual(run(b('Risk: low\nIt touches no high-risk file.', 'medium')), '');
+    assert.strictEqual(run(b('Risk: medium - not high risk because it holds nothing', 'high')), '');
+    for (const t of ['Review PR 5. Risk: high', '(Risk = high)', 'Risk level: high', '**Risk:** high']) says(b(t, 'high'), 'high-risk review runs at effort xhigh');
+  });
   ok('no review, or a review that names no risk -> no level is demanded (control)', () => {
     assert.strictEqual(run(eff(call('Model: opus, effort low \u2014 writing the text\nRisk: high', 'opus'), 'low')), '');
     assert.strictEqual(run(eff(call(`Model: opus, effort low \u2014 reviewing the text\nRisk: low|medium|high${END}`, 'opus'), 'low')), '');
