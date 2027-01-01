@@ -62,6 +62,12 @@ f="$T/3r.jsonl"; { user "work through the open points autonomously"; bash_cmd "$
 check "the same quote the operator never wrote is held (control)" "$f" block
 f="$T/3y.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; asst "BLOCKED: run-gate check — the PR is merged, the check turns green with the beta tag"; } > "$f"
 check "work already merged, only the release waits: passes" "$f" allow
+# 2027-01-01: the wait word is looked for in the REASON, never in the item's handle (an id with "windows" in it held a
+# line whose work was built and committed and waited on the operator's yes).
+f="$T/3n.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; asst "BLOCKED: path-form-windows-not-seen — the upload waits for a lint tool this machine lacks, the owner of the machine installs it"; } > "$f"
+check "a wait word inside the item's id is no merge wait" "$f" allow
+f="$T/3o.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; asst "BLOCKED: path-form-windows-not-seen — the rest comes after the next beta tag"; } > "$f"
+check "the same id with a merge wait in its reason is held (control)" "$f" block
 # 2026-10-31: a measurement of an EARLIER turn stands while nothing was done since and it is fresh (31 of 86 idle
 # blocks over 80 sessions were answered by re-running the same measurement after a watcher notification).
 ago() { node -e 'process.stdout.write(new Date(Date.now()-Number(process.argv[1])*60000).toISOString())' "$1"; }

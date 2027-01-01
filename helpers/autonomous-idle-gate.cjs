@@ -813,7 +813,15 @@ function judgeTurn(input, now, root, autonomous, seen) {
         + 'file, a PR or issue number, a version). A reason alone or a bucket ("the rest", "remaining items") blocks '
         + 'nothing: work on the items now, or name each. Missing: the blocked object';
     }
-    const mergeOnly = blockedLines.filter((l) => /(beta-tag|beta tag|\bpin\b|windows)/i.test(l)
+    // The wait word is looked for in the line's REASON, never in its item: an id or a path may hold "windows" or "pin"
+    // (2027-01-01: a line named its item by an id with "windows" in it and was held, its work built and committed, the
+    // upload waiting on the operator's yes). No bare line reaches this point, so the separator is there.
+    const reasonOf = (l) => {
+      const body = l.replace(/^[ \t>*_`-]*BLOCKED:\s*(?:\*\*)?\s*/, '');
+      const sep = body.match(BLOCKED_SEP);
+      return sep ? body.slice(sep.index + sep[0].length) : body;
+    };
+    const mergeOnly = blockedLines.filter((l) => /(beta-tag|beta tag|\bpin\b|windows)/i.test(reasonOf(l))
       && !exempt.test(l) && !quotesOperator(l));
     if (mergeOnly.length) {
       return 'IDLE: a BLOCKED line waits on a merge, pin, beta tag or Windows check — that blocks the merge, '

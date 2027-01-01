@@ -346,4 +346,24 @@ expect "writing the hook's own data file" allow "$(call Write "$(wr /b/.claude/r
 # --- an agent brief that names an API is text about it, not a call
 expect "agent prompt naming an API" allow "$(call Agent "{\"prompt\":$(js "research $(w py auto gui) alternatives")}")"
 
+# --- 2026-12-31: Dear ImGui's layout cursor shares its name with the Win32 pointer call; the edit of a UI source file was
+# held. Only the `ImGui` namespace is exempt: every other namespace, object and bare form stays held.
+IG="ImGui::$SCP"
+expect "Dear ImGui's layout cursor in an Edit" allow "$(call Edit "{\"file_path\":\"/x/ui.cpp\",\"old_string\":\"a\",\"new_string\":$(js "$IG(ImVec2(x, y));")}")"
+expect "  ... with its X and screen variants in a written file" allow "$(call Write "$(wr /x/ui.cpp "::$IG(p); ${IG}X(4.0f); ImGui::$(w SetCursor ScreenPos)(p);")")"
+while IFS= read -r code; do
+  expect "  ... still held: $code (control)" deny "$(call Write "$(wr /x/a.src "$code")")"
+done <<IMGUI
+user32.$SCP(1, 2)
+ctypes.windll.user32.$SCP(1, 2)
+[DllImport("user32.dll")] static extern bool $SCP(int x, int y);
+::$SCP(1, 2);
+$SCP (1, 2);
+My$IG(1, 2);
+win32::$SCP(1, 2);
+WindowsAndMessaging::$SCP(1, 2);
+ImGui.$SCP(1, 2)
+$IG(p); ::$SCP(1, 2);
+IMGUI
+
 [ "$fail" = 0 ] && echo "no-input-control: all cases pass" || { echo "no-input-control: FAILURES"; exit 1; }
