@@ -86,14 +86,15 @@ const brainsIn = (cur) => { const m = /^# brains: (\[.*\])\s*$/m.exec(cur || '')
 const lastLine = (s) => String(s || '').replace(/\uFEFF/g, '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop() || '';
 // the answer's form does not stand in the command: a profile that prints every command answered with it (delta read of #1347)
 const MARK = /@@claude=([^@\n]*)@@/; const ASK = "printf '\\n@@%s=%s@@\\n'";
-/** What `claude` is in a NEW terminal: function, alias, other; null = could not be asked. A posix shell marks its answer: a
+const ASK_PS = "'@@{0}={1}@@' -f 'claude', (Get-Command claude -ErrorAction SilentlyContinue | Select-Object -First 1).CommandType";
+/** What `claude` is in a NEW terminal: function, alias, other; null = could not be asked. Every shell marks its answer: a
  *  profile may print a title without a line end, or something at the exit, and a program it starts may hold the output open. */
 function asked(cmd, args, env) {
   // detached: an interactive shell would otherwise take the terminal from this process
   const r = spawnSync(cmd, args, { env, input: '', encoding: 'utf8', timeout: 20000, windowsHide: true, detached: process.platform !== 'win32' });
   const m = MARK.exec(r.stdout || '');
-  if (!m && (r.error || r.signal || args.some((a) => a.startsWith(ASK)))) return null;
-  const w = (m ? m[1].trim() : lastLine(r.stdout)).split(/\s+/).pop().toLowerCase();
+  if (!m) return null;  // no marked answer is no answer: nothing is written over what could not be seen
+  const w = m[1].trim().split(/\s+/).pop().toLowerCase();
   return ['function', 'alias'].includes(w) ? w : 'other';
 }
 /** [{name, kind, file, brain, now()}]: the profile each shell of this person really reads. */
@@ -105,7 +106,7 @@ function shells(root, platform = process.platform, env = process.env) {
     for (const exe of ['powershell.exe', 'pwsh.exe']) {
       const r = spawnSync(exe, ['-NoProfile', '-Command', '[Console]::OutputEncoding = [Text.Encoding]::UTF8; $PROFILE'], { env: e, input: '', encoding: 'utf8', timeout: 20000, windowsHide: true });
       const file = r.error ? '' : lastLine(r.stdout);
-      if (file) out.push({ name: exe.replace('.exe', ''), kind: 'powershell', file, brain: root, now: () => asked(exe, ['-NoLogo', '-Command', '(Get-Command claude -ErrorAction SilentlyContinue | Select-Object -First 1).CommandType'], e) });
+      if (file) out.push({ name: exe.replace('.exe', ''), kind: 'powershell', file, brain: root, now: () => asked(exe, ['-NoLogo', '-Command', ASK_PS], e) });
     }
     // Git Bash only where the person uses it; it is not asked: `bash` on PATH can be another system's
     const rc = path.join(home, '.bashrc');
