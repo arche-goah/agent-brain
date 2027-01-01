@@ -90,5 +90,9 @@ ok('PowerShell: a backslash before $( escapes nothing, the value stays',
 ok('no gh/git: nothing blanked', p.withoutPublished('tool --body "x"', false) === 'tool --body "x"');
 ok('an unreadable line returns null', p.withoutPublished('git commit -m "open', false) === null);
 
+// PowerShell without its comments: what the merge world of the gate floor judges (deep read of #1333)
+for (const [c, want] of [['a <# b #> c', 'a   c'], ['<# a\n#>b', ' b'], ["'<#' x '#>'", null], ['"<#" x "#>"', null], ['# <#\nx\n# #>', '\nx\n'], ['x # a { b }\ny a=#b c#d', 'x \ny a=#b c#d'], ['"#" \'#\' `# ${a#b}', null], ["@'\nx\n' | y <# a #>", "@'\nx\n' | y  "], ["@'\n<#\n'@ | x\n'#>'", null], ['@"\n<#\n"@; x; "#>"', null],
+  ['"$(a <# " #> b)" <# c #>', '"$(a   b)"  '], ['"`"<#" x "#>"', null], ['a<#b#> x', null], ['v ${n}#a; x', null], ['${#a} = 1; x', null], ['"$$( # "; x', null], ['${a #b} = 1; x', null], ["ls `\n# it's\n' # '; x", "ls `\n\n' # '; x"], ["$x = 'a'# it's\n' # '; x", null], ["$x=# it's\n' # '; x", null], ["'a'<# it's #> ' # '; x", null], ['# a\rx', '\rx'], ['echo a`\n#b; x', null], ['$n = 5<# the PR #>; x', null], ["'a'<# b #>; x", null], ['$x=<# b #>5; x', null], ['?$(#~?); x', null], ['$x = $(# c\ny); x', '$x = $(\ny); x'], ['echo a`\r\n#b; x', null], ['${a`} #b} = 1; x', null], ["$x = 5# it's\n' # '; x", null], ["$a[0]# it's\n' # '; x", null], ['x <# never', null], ['<# a #>x <# never', ' x <# never'], ["<# a #>x 'open <# b #>", " x 'open <# b #>"], ["it's <# a #>", null], ['cmd --% <# a #>', null], ["'a''<#' x '#>'", null]])
+  ok(`PowerShell without comments: ${JSON.stringify(c)}`, p.withoutCommentsPs(c) === (want === null ? c : want), JSON.stringify(p.withoutCommentsPs(c)));
 console.log(fail ? `published-text: ${fail} FAILED` : 'published-text: all checks passed');
 process.exit(fail ? 1 : 0);

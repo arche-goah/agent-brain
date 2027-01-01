@@ -83,9 +83,19 @@ const merge = {
     return { cmd: joined(r, some(r, 5, ps ? psh : bash), ps ? ['; ', '\n', '\n', ' | '] : ['; ', '\n', '\n', ' && ', ' || ', ' | ', ' & ']), ps };
   },
   held(mod, job) {
-    const t = mod.targets(job.cmd, job.ps, job.dir);
-    if (!Array.isArray(t) || !Array.isArray(t.blind || [])) return { wrong: 'answered with something that is no list of targets' };
-    return { names: t.map((x) => `${String(x.repo).toLowerCase()}#${x.nr}`), all: (t.blind || []).length > 0 };
+    const ask = (cmd) => {
+      const t = mod.targets(cmd, job.ps, job.dir);
+      if (!Array.isArray(t) || !Array.isArray(t.blind || [])) return { wrong: 'answered with something that is no list of targets' };
+      return { names: t.map((x) => `${String(x.repo).toLowerCase()}#${x.nr}`), all: (t.blind || []).length > 0 };
+    };
+    const said = ask(job.cmd);
+    // a merge that only stands in a PowerShell comment never runs: holding it is no floor (`free` cannot say so, it lets no `$` go)
+    const bare = job.ps && !said.wrong && job.cmd.includes('#') ? require('../helpers/published-text.cjs').withoutCommentsPs(job.cmd) : job.cmd;
+    if (bare === job.cmd) return said;
+    const runs = ask(bare);
+    // a read that says `all` holds every name, listed or not: then the names of the other read are the ones both hold
+    const names = said.all ? runs.names : runs.all ? said.names : said.names.filter((x) => runs.names.includes(x));
+    return runs.wrong ? runs : { names, all: said.all && runs.all };
   },
 };
 

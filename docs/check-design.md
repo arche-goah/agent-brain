@@ -67,7 +67,8 @@ these codes into text and ends with 0; any other end drops the text.
    three, or past its day, declares nothing, and CI holds an entry main does not carry (`--main-ref`): the list only
    shrinks.
    Beside it runs the **gate floor** (`scripts/gate-floor.cjs`, same job): a changed gate and its version on the base get
-   the same random commands, and a hold the new one lost is red. The probe cannot see this - a finer rule that takes one
+   the same random commands, and a hold the new one lost is red. A setting renamed in a gate and in its `env` there cannot
+   get green in one PR, for the base reads the old name: first the gate reads both names, a second PR drops the old one. The probe cannot see this - a finer rule that takes one
    form away leaves the gate working and its suite green (ten such losses in #1287 and #1291). Run it at the start of
    a change to a gate, not at the end. A gate joins by its entry in `scripts/gate-floor-worlds.cjs`; what may be let
    go on purpose stands there under `free` with the reason; a pattern that fits every command or an entry without a reason is refused, one the base's list has already lets nothing go, a line is let go only when each lost call fits and the base holds none of the others, and what was let go is printed. A gate that crashes on the base needs such an entry for the form too: the base says nothing there.

@@ -95,6 +95,34 @@ function branchFiles(repo, ref) {
   return [...names];
 }
 
+/** A name says nothing about the run: `scripts/windows/x.py`, `test-error-paths`. `40/40` and `Windows/macOS` are none. */
+const withoutNames = (t) => t.replace(/(?<![\w./\\-])(?:[\w.-]+[/\\])*[\w.-]*[A-Za-z_][\w-]*\.(?:sh|py|c?js|mjs|ts|json|md|ps1|lua|rsc|txt|ya?ml)\b(?![/\\])|\btest-[\w-]+/g, ' ');
+/** Does the text of `--ran` give a green run? true · false: it names a failure or a check that did not run · null: no result in it.
+ *  The ground is a number (`n of n`, `n passed`, `0 failed`, `rc=0`), not the absence of a bad word: `broken` and `aborted` passed a
+ *  word list (review of #1328). */
+function greenRun(text) {
+  const t = withoutNames(text);
+  // a zero in front of or behind a bad word takes the word away - not the zero of a version (`v2.1.0 failed`) and not the one
+  // that belongs to the next count (`failed: 0 of 12 passed`, deep read of #1334)
+  const zero = t
+    .replace(/(?<![\d.])\b0\s+(?:(?:of|out\s+of)\s+\d+\s+)?(?:(?:tests?|cases?|checks?)\s+)?(?:fail(?:ed|ures?|ing|s)?|errors?|red|broken|abort\w*|crash\w*|cancell?ed|time[- ]?outs?)\b/gi, ' ');   // a number, so it is a ground
+  const rest = zero.replace(/\b(?:no|none|without(?:\s+(?:any|an?))?)\s+(?:(?:of|out\s+of)\s+\d+\s+)?(?:(?:tests?|cases?|checks?)\s+)?(?:fail(?:ed|ures?|ing|s)?|errors?|red|broken|abort\w*|crash\w*|cancell?ed|time[- ]?outs?)\b/gi, ' ')
+    .replace(/(?<!\d\s+(?:\w+\s+)?)\b(?:fail(?:ed|ures?|s)?|errors?)\s*[:=]?\s*0(?=(?:\s+pass(?:ed)?\s*[:=]?\s*[1-9]\d*)?\s*(?:$|[,;)\]|]|\.(?!\d)))/gi, ' ');
+  // a date, a version pair and the number of a shard are no count
+  const counts = rest.replace(/\b\d+\/\d+\/\d+\b|\b(?:shards?|node|python|part)\s+\d+\/\d+(?:\s+and\s+\d+\/\d+)*|\b\d+(?:\.\d+)+(?:\/\d+(?:\.\d+)+)+/gi, ' ');
+  const pairs = [...counts.matchAll(/\b(\d+)\s*(?:\/|(?:\s+[a-z]+){0,2}\s+(?:out\s+of|of|von)\s+(?:[a-z]+\s+){0,2})\s*(\d+)\b(?!\/\d)/gi)];
+  const codes = [...rest.matchAll(/(?:\b(?:rc|exit(?:s|ed)?|returned)|exit[-_]?code)(?:\s+(?:with|code|status))*\s*[:=]?\s*(-?\d+)\b/gi)];
+  const passed = [...rest.matchAll(/\b(\d+)\s+(?:(?:tests?|cases?|checks?)\s+)?(?:pass(?:ed|ing)?|ran|green)\b(?!\s*[:=]?\s*\d+\s*(?:$|[,;)]|\.(?!\d)))|\bran\s+(\d+)\s+(?:tests?|cases?|checks?)\b|\bpass(?:ed)?\s*[:=]?\s*(\d+)\b(?![.:\/]\d)/gi)].map((m) => Number(m[1] || m[2] || m[3]));
+  const skipped = [...rest.matchAll(/\b(\d+)\s+(?:(?:tests?|cases?|checks?)\s+)?skipped\b|\bskipped\s*[:=]?\s*(\d+)/gi)].map((m) => Number(m[1] || m[2]));
+  const tests = Math.max(0, ...[...rest.matchAll(/\b(\d+)\s+(?:tests?|cases?|checks?)\b(?!\s+skipped)/gi)].map((m) => Number(m[1])));
+  const ran = pairs.some((m) => Number(m[1]) > 0) || passed.some((n) => n > 0);
+  if (/<!--/.test(text) || pairs.some((m) => m[1] !== m[2] || Number(m[2]) === 0) || codes.some((m) => Number(m[1]) !== 0) || passed.includes(0)
+    || /n['’]t\b|\b(?:not|never)\s+(?:yet\s+)?(?:run|ran|execut\w*|test\w*|check\w*|measur\w*|finish\w*|complet\w*)\b|\ball\s+(?:\d+\s+)?(?:\w+\s+)?skipped\b/i.test(rest)
+    || /\b(?:no|none\s+of\s+the)\s+(?:tests?|cases?|checks?)\s+(?:were\s+)?(?:ran|run|executed|passed)\b|\bcancell?ed\s*[:=]?\s*[1-9]|(?<![\d.])[1-9]\d*\s+(?:(?:tests?|cases?|checks?)\s+)?cancell?ed\b(?!\s*[:=]?\s*0)/i.test(rest)
+    || (!ran && skipped.some((n) => n > 0 && (tests ? n >= tests : !codes.length)))
+    || /\b(?:fail\w*|errors?|red|broken|abort\w*|crash\w*|interrupted|time(?:d\s+|-)?outs?)\b/i.test(rest)) return false;
+  return ran || codes.length > 0 || zero !== t ? true : null;
+}
 function body(o) {
   const text = one(o, 'text'), out = one(o, 'out'), why = one(o, 'risk-why');
   if (!text || !out || !why) return usage();
@@ -138,10 +166,12 @@ function body(o) {
     const os = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }[process.platform];
     if (!os) return refuse(`--ran: no system name for ${process.platform}`);
     // the line is written as an OK, so its text must not say otherwise, nor speak for another system
-    if (/<!--/.test(ran) || /\bnot\s+(?:run|tested|checked|measured)\b|\b(?:fail(?:s|ed|ure|ures)?|red)\b/i.test(ran.replace(/\b(?:0|no|none)\s+(?:fail(?:ed|ures?)?|red)\b/gi, ''))) {
+    const said = greenRun(ran);
+    if (said === null) return refuse('--ran needs the result as a number a run gives: "12 of 12", "40 passed", "0 failed" or "rc=0"');
+    if (!said) {
       return refuse('--ran writes an OK line: its text says a failure or a check that did not run. Put that into ## Tests, and leave --ran out until it is green');
     }
-    const foreign = Object.keys(others).find((k) => k !== os && others[k].test(ran));
+    const foreign = Object.keys(others).find((k) => k !== os && others[k].test(withoutNames(ran)));
     if (foreign) return refuse(`--ran speaks for this machine (${os}) only; what is known of ${foreign} belongs into ## Tests`);
     let sha, open;
     try { sha = git(repo, ['rev-parse', 'HEAD']); open = git(repo, ['status', '--porcelain', '--untracked-files=no']); }
