@@ -158,7 +158,10 @@ ok('again in the next one, as long as nothing is decided', offered(prompt()));
 write(path.join(T, 'late.jsonl'), '{"type":"user","message":{"role":"user","content":"an earlier prompt"}}\n'); ok('not in the middle of a session', prompt('x', 'late') === '');
 for (const e of ['sdk-cli', 'sdk-ts', 'claude-code-github-action']) { process.env.CLAUDE_CODE_ENTRYPOINT = e; ok(`nothing in a one-shot run (${e})`, prompt() === ''); }
 write(kinds(), {}); ok('  ... no chat question either', prompt() === ''); process.env.CLAUDE_CODE_ENTRYPOINT = 'cli';
-t = prompt(); ok('with data but no function: no question about names, the chat question beside it', offered(t) && t.includes('has its data already') && !t.includes('--label') && t.includes('"Session kind"'), t); fs.rmSync(kinds());
+t = prompt(); ok('with data but no function: no question about names, the chat question beside it', offered(t) && t.includes('has its data already') && !t.includes('--label') && t.includes('"Session kind"'), t);
+process.env.CLAUDE_SESSION_KIND = 'technical'; process.env.CLAUDE_SESSION_TOPIC = 'website'; t = prompt(); delete process.env.CLAUDE_SESSION_KIND; delete process.env.CLAUDE_SESSION_TOPIC;
+let named = {}; try { named = JSON.parse(t).hookSpecificOutput; } catch (e) { named = {}; }
+ok('with a session name in the same answer: one readable JSON, the set-up in its text', named.sessionTitle && offered(named.additionalContext || '') && named.additionalContext.includes('SESSION KIND'), t); fs.rmSync(kinds());
 process.env.CI = 'true'; ok('nothing in CI', prompt() === ''); delete process.env.CI;
 process.env.CLAUDE_CODE_REMOTE = 'true'; ok('nothing in a cloud session', prompt() === ''); delete process.env.CLAUDE_CODE_REMOTE;
 write(kinds(), {}); ok('no chat question for a helper', prompt('You are a helper, only orders from the main session') === ''); ok('  ... and it says not in an autonomous run', prompt().includes('autonomous run: then go on without asking')); fs.rmSync(kinds());

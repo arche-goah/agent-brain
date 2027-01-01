@@ -960,7 +960,7 @@ known:     scripts/lesson-carriers.py=4
 known:     scripts/live-doc-lint.py=2
 known:     scripts/memory-lint-test.py=1
 known:     scripts/memory-lint.py=1
-known:     scripts/open-items.py=11
+known:     scripts/open-items.py=10
 known:     scripts/orphan-check.py=2
 known:     scripts/os-traps-export.py=3
 known:     scripts/pending-clauses.py=3
@@ -1024,6 +1024,7 @@ FAIL lines and summary — so stdout is pinned at import, like lesson-carriers.p
 2026-10-31, open-items.py 8 -> 9 after the same question: the new site is the no-owner note
 (`note: open PRs not looked for — …`); the bootup and open-items-gate.cjs parse this output, and
 the script pins stdout in `main()`, so the em dash leaves as UTF-8 on every platform.
+2026-12-31, open-items.py 11 -> 10: the item line is built in `line_of()` and printed there; same bytes, same pin.
 
 2026-11-12, the stderr half (agent-brain #522, ubuntu CI): the fixture loop runs Python under
 `PYTHONIOENCODING=cp1252`; `scripts/start-findings.py` pinned stdout and stdin but not stderr, an error line
