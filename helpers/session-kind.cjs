@@ -31,7 +31,7 @@
  *                                and its start files ONCE per session (state .claude-state/session-kind/<id>.json);
  *                                a session started without the launcher also gets its name then, once, unless it has one
  *   show --transcript <p>        {kind, kind_source, label, topic, topic_source} as JSON (a status line reads it)
- *   tag --transcript <p>         "<label>: <topic>" / "<label>" / "" - for a status line. The core's own (statusline.cjs)
+ *   tag --transcript <p>         "<label>: <topic>", without one its general label / "<label>" / "" - for a status line. The core's own (statusline.cjs)
  *                                calls state() and tag(), in the kind's `color` ("r;g;b"); `"statusline": false` = off
  *   context --transcript <p>     what the prompt hook would give once (asked in the same turn as the questions)
  *   again                        SessionStart hook (`compact`, `clear`): a LAUNCHED session gets its context again; after
@@ -112,6 +112,7 @@ function load(root = ROOT()) {
     topic_header: pick('topic_header', 'Topic'),
     shared_context: joined(core.shared_context, inst.shared_context),
     kinds,
+    opening_prompt: String(pick('opening_prompt', '')).trim(),
     default_kind: kinds[pick('default_kind')] ? pick('default_kind') : Object.keys(kinds)[0],
     areas: entries(pick('areas', {}), ['plugins', 'servers', 'skills', 'words']), projects: withLoads(entries(pick('projects', {}), ['words', 'repos'])), resume_command: pick('resume_command', ''),
     helper_label: String(pick('helper_label', 'helper')), helper_context: pick('helper_context', ''), helper_opening: pick('helper_opening', ''), main_context: pick('main_context', ''),
@@ -186,7 +187,7 @@ const sidOf = (tp, id) => String(path.basename(tp || '', '.jsonl') || id || 'unk
 
 function state(tp, data, recs = null, root = ROOT()) {
   const rec = launched(sidOf(tp), root);
-  if (data.kinds[rec.kind]) return { kind: rec.kind, kind_source: 'record', label: data.kinds[rec.kind].label, topic: rec.topic ? rec.label || rec.topic : null, topic_source: rec.topic ? 'record' : 'none', ...(rec.helps ? { helper: data.helper_label } : {}) };
+  if (data.kinds[rec.kind]) return { kind: rec.kind, kind_source: 'record', label: data.kinds[rec.kind].label, topic: rec.topic ? rec.label || rec.topic : null, topic_source: rec.topic ? 'record' : 'none', ...(rec.topic ? {} : { general: data.kinds[rec.kind].general.label }), ...(rec.helps ? { helper: data.helper_label } : {}) };
   recs = recs || records(tp);
   let kind = null; let kindSource = 'none';
   const env = kindWord(process.env.CLAUDE_SESSION_KIND, data);
@@ -333,7 +334,13 @@ function giveOnce(tp, sessionId, st, data, root = ROOT(), opening = true) {
 }
 
 // a helper of a session says so: main and helper of one project are the two most easily mixed up (Windows review of #1338)
-function tag(st) { return st.kind ? (st.topic ? `${st.label}: ${st.topic}` : st.label) + (st.helper ? ` (${st.helper})` : '') : ''; }
+function tag(st) {
+  if (!st.kind) return '';
+  const what = st.topic || st.general;
+  // "General creative" names the kind itself; any other general label stands behind the kind
+  const whole = !st.topic && what && what.toLowerCase().includes(st.label.toLowerCase());
+  return (whole ? what : what ? `${st.label}: ${what}` : st.label) + (st.helper ? ` (${st.helper})` : '');
+}
 
 module.exports = { launched, readJson, stateFile, sidOf, firstPrompt, slug, fill, load, kindWord, state, startFiles, question, onPrompt, tag, topicWords };
 

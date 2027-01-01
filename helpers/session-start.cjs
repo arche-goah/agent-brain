@@ -299,7 +299,7 @@ async function plan(argv, root, data, ask, say) {
   }
   if (rest.length) return { args: [...(words ? [words] : []), ...rest], env: first ? { CLAUDE_SESSION_KIND: first } : {} };
   const all = projects(root, data);
-  if (words) c = { ...c, ...chosen({ ...read(words, data, all, false), ...(c.kind ? { kind: c.kind } : {}) }, all, data) };
+  if (words) c = { ...c, ...chosen({ ...read(words, data, all, !c.kind), ...(c.kind ? { kind: c.kind } : {}) }, all, data) };
   if (c.role === 'helper' && !data.kinds[c.kind].helpers) c.kind = Object.keys(data.kinds).find((k) => data.kinds[k].helpers);
   if (ask) c = await dialog(c, root, data, ask, say);
   if (!c.kind) { if (!words) return { args: [], env: {} }; c.kind = data.default_kind; }
@@ -321,7 +321,8 @@ async function plan(argv, root, data, ask, say) {
   if (split && split.unknown.length) say(`  ! no such area in session-kinds.json: ${split.unknown.join(', ')}`);
   const beside = live.filter((r) => (r.topic || null) === (rec.topic || null)).map((r) => `${r.name} (${r.status})`);
   if (beside.length) say('  ' + fill(s.partner, { list: beside.join(', ') }));
-  return { args: [...args, '--session-id', id, '--name', rec.name], env: { CLAUDE_SESSION_RECORD: id }, rec };
+  // without a first message the session sits there silent, and the person has to ask "and now?" (trial in a new brain, 2026-12-31)
+  return { args: [...args, '--session-id', id, '--name', rec.name, ...(data.opening_prompt ? [data.opening_prompt] : [])], env: { CLAUDE_SESSION_RECORD: id }, rec };
 }
 
 /** The claude that cmd would take from this PATH: the first folder that has one, in it the exe before a shim. */

@@ -89,6 +89,13 @@ ok('counts the warnings the first reply has to speak about', has('say "4 session
 seed(); write('.claude-state/start-findings.json', { findings: { x: { text: '.claude/settings.json: INVALID JSON', handled_at: 'x' } } });
 { const o = run('web'); ok('a broken check already handled is not said again', !has('INVALID JSON', o) && has('guards nothing', o), o); }
 
+// the core this session itself runs on is incomplete (Windows review of #1348)
+for (const l of ['core alpha restack unfinished: an update stopped - core/ runs without it', 'automatic core update (2026-01-01) ended with failures (rc 1): x', '1 earlier session start(s) never finished (last began ?) - killed', 'legacy import: CLAUDE.md imports @core/rules/x.md - this import loads NOTHING'])
+  ok(`keeps: ${l.slice(0, 40)}`, run('web', REPORT.replace('memory: see', `!! ${l}\nmemory: see`)).includes(`\n!! ${l}`));
+{ // the indented lines of the item list go with their item, they never join the block before
+  const o = run('web', REPORT.replace('- [wait] 3 waiting on others or a date: core#8', "- [wait] 3 waiting on others or a date: core#8\n   --classify 'website/x.md=ai|human:WHY'\n!! open for us: classify every '?' item once\n   --classify 'website/y.md=ai|human:WHY'\n   --classify 'core/z.md=ai|human:WHY'").replace('open for us \u2014 changes', 'note: docs/website/ has a plan\nopen for us \u2014 changes'));
+  ok('the classify lines of the list go with it', !o.includes('.md=ai|human') && o.includes('docs/website/ has a plan'), o); }
+
 // ---------- the start form
 ok('its open items, from the ledgers and its repo, not only the oldest five', has('Menu &lt;b&gt; on phones') && has('Pick the photo') && has('Footer'), web);
 ok('... none of another project, none closed, no waiting list', !has('someone else') && !has('Closed long ago') && !has('- [wait]') && !has('acme-site#77'), web);
