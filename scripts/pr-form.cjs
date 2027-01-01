@@ -110,16 +110,16 @@ function greenRun(text) {
     .replace(/(?<!\d\s+(?:\w+\s+)?)\b(?:fail(?:ed|ures?|s)?|errors?)\s*[:=]?\s*0(?=(?:\s+pass(?:ed)?\s*[:=]?\s*[1-9]\d*)?\s*(?:$|[,;)\]|]|\.(?!\d)))/gi, ' ');
   // a date, a version pair and the number of a shard are no count
   const counts = rest.replace(/\b\d+\/\d+\/\d+\b|\b(?:shards?|node|python|part)\s+\d+\/\d+(?:\s+and\s+\d+\/\d+)*|\b\d+(?:\.\d+)+(?:\/\d+(?:\.\d+)+)+/gi, ' ');
-  const pairs = [...counts.matchAll(/\b(\d+)\s*(?:\/|(?:\s+[a-z]+){0,2}\s+(?:out\s+of|of|von)\s+(?:[a-z]+\s+){0,2})\s*(\d+)\b(?!\s*\/)/gi)];
+  const pairs = [...counts.matchAll(/\b(\d+)\s*(?:\/|(?:\s+[a-z]+){0,2}\s+(?:out\s+of|of|von)\s+(?:[a-z]+\s+){0,2})\s*(\d+)\b(?!\/\d)/gi)];
   const codes = [...rest.matchAll(/(?:\b(?:rc|exit(?:s|ed)?|returned)|exit[-_]?code)(?:\s+(?:with|code|status))*\s*[:=]?\s*(-?\d+)\b/gi)];
-  const passed = [...rest.matchAll(/\b(\d+)\s+(?:(?:tests?|cases?|checks?)\s+)?(?:pass(?:ed|ing)?|ran|green)\b(?!\s*[:=]?\s*\d+\s*(?:$|[,;.)]))|\bran\s+(\d+)\s+(?:tests?|cases?|checks?)\b|\bpass(?:ed)?\s*[:=]?\s*(\d+)\b(?![.:\/]\d)/gi)].map((m) => Number(m[1] || m[2] || m[3]));
+  const passed = [...rest.matchAll(/\b(\d+)\s+(?:(?:tests?|cases?|checks?)\s+)?(?:pass(?:ed|ing)?|ran|green)\b(?!\s*[:=]?\s*\d+\s*(?:$|[,;)]|\.(?!\d)))|\bran\s+(\d+)\s+(?:tests?|cases?|checks?)\b|\bpass(?:ed)?\s*[:=]?\s*(\d+)\b(?![.:\/]\d)/gi)].map((m) => Number(m[1] || m[2] || m[3]));
   const skipped = [...rest.matchAll(/\b(\d+)\s+(?:(?:tests?|cases?|checks?)\s+)?skipped\b|\bskipped\s*[:=]?\s*(\d+)/gi)].map((m) => Number(m[1] || m[2]));
   const tests = Math.max(0, ...[...rest.matchAll(/\b(\d+)\s+(?:tests?|cases?|checks?)\b(?!\s+skipped)/gi)].map((m) => Number(m[1])));
   const ran = pairs.some((m) => Number(m[1]) > 0) || passed.some((n) => n > 0);
   if (/<!--/.test(text) || pairs.some((m) => m[1] !== m[2] || Number(m[2]) === 0) || codes.some((m) => Number(m[1]) !== 0) || passed.includes(0)
     || /n['’]t\b|\b(?:not|never)\s+(?:yet\s+)?(?:run|ran|execut\w*|test\w*|check\w*|measur\w*|finish\w*|complet\w*)\b|\ball\s+(?:\d+\s+)?(?:\w+\s+)?skipped\b/i.test(rest)
     || /\b(?:no|none\s+of\s+the)\s+(?:tests?|cases?|checks?)\s+(?:were\s+)?(?:ran|run|executed|passed)\b|\bcancell?ed\s*[:=]?\s*[1-9]|(?<![\d.])[1-9]\d*\s+(?:(?:tests?|cases?|checks?)\s+)?cancell?ed\b(?!\s*[:=]?\s*0)/i.test(rest)
-    || (!ran && !codes.length && skipped.some((n) => n > 0 && n >= tests))
+    || (!ran && skipped.some((n) => n > 0 && (tests ? n >= tests : !codes.length)))
     || /\b(?:fail\w*|errors?|red|broken|abort\w*|crash\w*|interrupted|time(?:d\s+|-)?outs?)\b/i.test(rest)) return false;
   return ran || codes.length > 0 || zero !== t ? true : null;
 }
