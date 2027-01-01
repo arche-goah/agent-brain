@@ -1323,7 +1323,7 @@ without the file — on macOS and Linux the same path is the native one, so the 
 pattern:   publishedText\(|nativePath\(
 paths:     --include=*.cjs helpers
 known:     helpers/content-review-gate.cjs=2
-known:     helpers/git-target.cjs=1
+known:     helpers/git-target.cjs=2  # abs() and knownDir() make the path native before node reads it; read 2026-12-27
 known:     helpers/instance-key-gate.cjs=2
 known:     helpers/public-text-guard.cjs=3
 known:     helpers/merge-targets.cjs=1  # makes the path native before node opens it; read 2026-12-23
@@ -1403,7 +1403,7 @@ known:     scripts/repo-activity-watch.sh=1
 known:     scripts/shared-memory-watch-lock-test.sh=3
 known:     scripts/test-eco-owner.sh=1
 known:     scripts/test-python-probe.sh=1
-known:     scripts/test-review-post.sh=33  # every hit is the array C, N or DP, each filled once before its first use; read 2026-12-27
+known:     scripts/test-review-post.sh=34  # every hit is the array C, N or DP, each filled once before its first use; read 2026-12-27
 instances: 3
 repeat:    no
 status:    closed

@@ -29,7 +29,7 @@
  */
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { shellSegments, ranTexts, substitutions, isGh, nativePath } = require('./published-text.cjs');
+const { withoutCommentsPs, shellSegments, ranTexts, substitutions, isGh, nativePath } = require('./published-text.cjs');
 const { slug } = require('./pr-repo.cjs');
 
 const VALUE_FLAGS = new Set(['-R', '--repo', '-b', '--body', '-F', '--body-file', '-t', '--subject', '-A',
@@ -398,6 +398,7 @@ let until = Infinity;   // the second reading's time: a gate that times out answ
 const GIT_MS = 10000;
 const inTime = () => { if (Date.now() > until) throw new Error('it took too long'); };
 function targets(command, ps, cwd) {
+  if (ps) command = withoutCommentsPs(String(command || ''));   // here, in front of every reader below: a comment sets and names nothing
   const asked = new Map(); asked.left = GIT_MS;   // directory -> its repo, for both readings: a slow git asked twice held an ordinary merge
   const out = reading(command, ps, cwd, asked);
   if (!/\bmerge\b/i.test(String(command || ''))) return out;

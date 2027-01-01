@@ -132,6 +132,14 @@ out=$(env SHARED_MEMORY_REPO="$(native "$T/sm")" SHARED_MEMORY_SELF=win REVIEW_P
 case "$out" in *"/shared-memory-post.py\" reply --area core --to other-mac "*"--answers request-review-5 --status answered"*) [ "$rc" = 0 ] && ok "--answers prints the reply that closes the request, to its author in its area" || bad "answers rc=$rc";; *) bad "answers line: ${out:0:400}";; esac
 out=$(env SHARED_MEMORY_REPO="$(native "$T/sm")" SHARED_MEMORY_SELF=win REVIEW_POST_LIVE_HEAD=$H REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" "$(native "$WRITER")" o/r 5 --head $H "${C[@]}" 2>&1)
 case "$out" in *"shared-memory-post.py"*) bad "a review without --answers prints a closing line";; *) ok "  ... and without --answers no closing line";; esac
+# a quoted path in front is no call in PowerShell: plain where it can be, else the line says what to add (review of #1321)
+for exe in "C:/py/python.exe" "C:/a b/python.exe"; do
+  out=$(env SHARED_MEMORY_REPO="$(native "$T/sm")" SHARED_MEMORY_SELF=win REVIEW_POST_LIVE_HEAD=$H REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" -c "import sys, runpy; sys.executable = '$exe'; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')" "$(native "$WRITER")" o/r 5 --head $H "${C[@]}" --answers request-review-5 2>&1 | tr -d '\r')   # Python ends its lines with CRLF on Windows
+  case "$exe" in *" "*) want="in PowerShell put \`& \` in front):
+\"$exe\" \"";; *) want="leaves them open):
+$exe \"";; esac
+  case "$out" in *"$want"*) ok "the reply line runs in PowerShell: $exe";; *) bad "reply line for $exe: ${out:0:600}";; esac
+done
 refuses "--answers naming no request in the shared memory" "no such request" SHARED_MEMORY_REPO="$(native "$T/sm")" -- "${C[@]}" --answers request-nowhere
 refuses "--answers with a glob character" "not a file stem" SHARED_MEMORY_REPO="$(native "$T/sm")" -- "${C[@]}" --answers 'request-*'
 refuses "--answers with a path" "not a file stem" SHARED_MEMORY_REPO="$(native "$T/sm")" -- "${C[@]}" --answers ../core/request-review-5

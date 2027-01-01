@@ -19,10 +19,13 @@ import json
 import os
 import re
 import sys
+from importlib import import_module
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
+
+relation_rows = import_module("shared-memory-parties").relation_rows
 
 SHA = re.compile(r"\b[0-9a-f]{7,40}\b")
 
@@ -73,7 +76,7 @@ def answers(stem, path, text, me):
                 return True
         return False
     front = text.split("\n---", 2)[0] if text.startswith("---") else ""
-    if any(stem in row for row in re.findall(r"^\s+declines:(.*)$", front, re.M)):
+    if any(f == "declines" and stem in v for f, v in relation_rows(front)):
         return False   # "not here" is no answer: the request still waits on the others
     von = re.search(r"^\s*von:\s*(\S+)", front, re.M)
     return bool(von) and von.group(1) != me
@@ -120,7 +123,7 @@ def own_open_requests(repo=None):
         asked = {x.strip() for x in field("next").strip("[]").split(",") if x.strip()}
         asked = asked - retired or asked
         said_no = {m.group(1) for g, t in texts.items() if t.startswith("---") for fr in [t.split("\n---", 2)[0]]
-                   if any(f.stem in row for row in re.findall(r"^\s+declines:(.*)$", fr, re.M))
+                   if any(k == "declines" and f.stem in v for k, v in relation_rows(fr))
                    for m in [re.search(r"^\s*von:\s*(\S+)", fr, re.M)] if m}
         if asked and asked <= said_no:
             continue

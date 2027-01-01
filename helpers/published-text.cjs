@@ -153,6 +153,7 @@ function shellSegments(cmd, ps, here, glued) {
     }
     if (q === '"') { if (c === '"') q = ''; else word += c; continue; }
     if (c === "'" || c === '"') { begin(i); q = c; if (redirect) redirect.opEnd = -1; continue; }   // `<<<""`: an empty file word is one
+    if (ps && word === null && blockComment(cmd, i) && !verbatim()) { i = blockComment(cmd, i) - 1; continue; }
     if (c === '<' && cmd[i + 1] === '<' && !here && !(glued && (letter() || lit()))) return null; // heredoc / here-string
     if (c === '#' && word === null) {
       if (done()) return [cur()];
@@ -280,6 +281,7 @@ function substitutionSpans(cmd, ps, comments) {
     }
     if (c === '"') { q = q === '"' ? '' : '"'; continue; }
     if (c === "'" && !q) { q = "'"; continue; }
+    if (comments && ps && !q && (i === 0 || /(?:[\s;&|(){}]|#>)$/.test(cmd.slice(Math.max(0, i - 2), i))) && blockComment(cmd, i)) { i = blockComment(cmd, i) - 1; continue; }
     if (comments && c === '#' && !q && (i === 0 || /[\s;&|()]/.test(cmd[i - 1]))) { i = cmd.indexOf('\n', i); if (i < 0) break; continue; }
     if (c === '$' && cmd[i + 1] === '(') {
       let depth = 0, j = i + 1, iq = '';
@@ -352,6 +354,61 @@ function withoutCommentsPs(cmd) {
     out += c;
   }
   return out;
+}
+/** The Bash command without its heredocs that have a quoted end word: body, end line and opener are gone, for nothing runs in
+ *  them - unless a program reads them as a script, that is the caller's question. An opener counts only where the shell takes
+ *  it for one, not in a quoted text, a comment or the body of another heredoc (review of #1304: `echo "<<'EOF'"` hid the push
+ *  behind it). Where this reader is not sure - an end word half quoted, no end line - the command comes back as it stands. */
+function withoutQuotedHeredocs(cmd) {
+  let out = '';
+  const outer = [];      // the quotes around each open `$(`
+  let q = ''; let depth = 0;
+  let waiting = [];      // the heredocs opened in this line
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i];
+    if (q === "'") { if (c === "'") q = ''; out += c; continue; }
+    if (c === '\\') { out += cmd.slice(i, i + 2); i++; continue; }
+    if (q === "$'") { if (c === "'") q = ''; out += c; continue; }
+    if (c === '$' && cmd[i + 1] === '(') { outer.push([q, depth]); q = ''; depth = 0; out += '$('; i++; continue; }
+    if (c === '"') { q = q ? '' : '"'; out += c; continue; }
+    if (q) { out += c; continue; }
+    if (c === "'") q = cmd[i - 1] === '$' ? "$'" : "'";
+    else if (c === '(') depth++;
+    else if (c === ')' && depth) depth--;
+    else if (c === ')' && outer.length) [q, depth] = outer.pop();
+    else if (c === '#' && (i === 0 || /[\s;&|()]/.test(cmd[i - 1]))) {
+      const end = (cmd.indexOf('\n', i) + 1 || cmd.length + 1) - 1;
+      out += cmd.slice(i, end); i = end - 1;
+      continue;
+    } else if (cmd.startsWith('<<<', i)) { out += '<<<'; i += 2; continue; }
+    else if (cmd.startsWith('<<', i)) {
+      const m = /^<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\\$`\n]+)"|\\([\w-]+)|([\w.-]+))(?=[\s;&|()<>]|$)/.exec(cmd.slice(i));
+      if (!m) return cmd;
+      const quoted = m[2] || m[3] || m[4];
+      waiting.push({ tabs: m[1], word: quoted || m[5], quoted });
+      out += quoted ? ' ' : m[0];
+      i += m[0].length - 1;
+      continue;
+    } else if (c === '\n' && waiting.length) {
+      let at = i + 1;
+      out += c;
+      for (const h of waiting) {
+        const from = at; let line = null;
+        while (line !== h.word) {
+          if (at >= cmd.length) return cmd;
+          const end = (cmd.indexOf('\n', at) + 1 || cmd.length + 1) - 1;
+          line = cmd.slice(at, end).replace(/\r$/, '');
+          if (h.tabs) line = line.replace(/^\t+/, '');
+          at = end + 1;
+        }
+        if (!h.quoted) out += cmd.slice(from, at);
+      }
+      waiting = []; i = at - 1;
+      continue;
+    }
+    out += c;
+  }
+  return waiting.length ? cmd : out;
 }
 // The texts the shell runs inside the command: `$( )` / backtick bodies and the quoted text of an `sh -c` / `eval`
 // segment. Their published text is read too (review of this PR, the Windows instance 2026-11-18: a named post run
@@ -574,4 +631,4 @@ function answerHalves(text) {
   return [...String(text || '').matchAll(ANSWER_PAIR)].map((m) => m[1]).join('\n');
 }
 
-module.exports = { ghOrder, isGh, shellSegments, redirectReadings, publishedText, ranTexts, substitutions, substitutionSpans, withoutCommentsPs, invocations, withoutPublished, unquote, expandVars, nativePath, answerHalves, scriptBodies, GH_WRITES, ghWrites };
+module.exports = { ghOrder, isGh, shellSegments, redirectReadings, publishedText, ranTexts, substitutions, substitutionSpans, withoutQuotedHeredocs, withoutCommentsPs, invocations, withoutPublished, unquote, expandVars, nativePath, answerHalves, scriptBodies, GH_WRITES, ghWrites };

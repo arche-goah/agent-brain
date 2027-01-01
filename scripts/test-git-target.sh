@@ -84,6 +84,28 @@ plain "origin > log main" "origin|main"
 plain "2> log2> log > a> b origin" "origin"
 plain "-o'x>' '>core' \"2>x\" a\\> 'm>'in" "-ox>|>core|2>x|a>|m>in"
 plain "'2'>log '>'log x'>'>log 12>log" "2|>log|x>"
+# a folder from a substitution keeps the last one that can be read (`known`); a plain or variable folder has none (review of #1304)
+known() { # $1 command, $2 want
+  local want="$2"   # Git Bash: `/work/a` lies under the MSYS root, and the reader names it there (Windows review of #1333)
+  case "${OSTYPE:-}" in msys*|cygwin*) case "$2" in /cwd|undefined) ;; *) want="$(cygpath -m "$2" | sed 's/^[A-Za-z]://; s:/$::')" ;; esac ;; esac
+  out=$(node -e 'const {gitCalls}=require(process.argv[1]);const c=gitCalls(process.argv[2],"/cwd",false).pop();process.stdout.write(String(c.known).replace(/\\/g,"/").replace(/^[A-Za-z]:/,""))' "$GT" "$1")
+  [ "$out" = "$want" ] && ok "known: $1" || bad "known: $1 - got '$out', want '$want'"
+}
+known 'cd "$(git rev-parse --show-toplevel)" && git status' "/cwd"
+known 'cd /work/a && cd `pwd` && git status' "/work/a"
+known 'git -C "$(pwd)" status' "/cwd"
+known 'cd "$(pwd)" && cd /work/b && git status' "undefined"
+known 'cd "$(git -C / rev-parse --show-toplevel)" && git status' "/"
+known 'cd "$(echo /not-there-x*)" && cd sub && git status' "undefined"
+known 'cd "$(mktemp -qd)" && git status' "undefined"
+known 'T=$(mktemp -qd); git -C "$T" status' "undefined"
+known 'git -C $NOT_SET_HERE status' "undefined"
+known 'cd "$(cd /; pwd)" && git status' "/"
+# PowerShell: a folder change inside a one-line block may not run or goes back; the folder in front still counts (own read of #1333)
+psdir() { out=$(node -e 'const {gitCalls}=require(process.argv[1]);const c=gitCalls(process.argv[2],"/cwd",true).pop();process.stdout.write(String(c.dir).replace(/\\/g,"/").replace(/^[A-Za-z]:/,""))' "$GT" "$1"); [ "$out" = "$2" ] && ok "PowerShell folder: $1" || bad "PowerShell folder: $1 - got '$out', want '$2'"; }
+psdir 'if (Test-Path /o) { cd /o }; git push origin main' "/cwd"
+psdir 'if (Test-Path /o) { Push-Location /o; git status; Pop-Location }; git push origin main' "/cwd"
+psdir 'cd /o; git push origin main' "/o"
 # Control: the old regex reader (watch-gate, content-review-gate, public-text-guard before 2026-11-23)
 old=$(node -e 'const m=/\bgit\s+-C\s+("[^"]+"|'"'"'[^'"'"']+'"'"'|\S+)/.exec(process.argv[1]);process.stdout.write(m?m[1]:"")' 'git commit -m "ledger: git -C reader in train" -- docs/x.md')
 [ "$old" = "reader" ] && ok "control: the old regex reader took 'reader' inside the message for the repo" || bad "control: old reader gave '$old'"

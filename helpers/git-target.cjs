@@ -16,13 +16,15 @@
  *         relative to each other); `~` and `$HOME` are the home folder, a Git Bash drive path is made native (OS-19)
  *         `$VAR`/`${VAR}` set by an assignment earlier in the same command (PowerShell `$VAR = <dir>`) is expanded,
  *         else (not PowerShell) a variable of the environment; one neither sets leaves the call marked
- *         `unresolved: true` (its dir is then a guess)
+ *         `unresolved: true` (its dir is then a guess); `known`, only on a call whose folder a substitution gives: the
+ *         folder its text names in full, else the one in front of it; missing where the text names one that is not there
  *   sub   the subcommand (first word after git's own options), args = the words after it, words = the whole call,
  *         plain = args as git gets them, without redirects and their files,
  *         readings = the same in every way a shell reads it (`{a}>` and `12>` are a word to some), plain first
  * gitTarget(cmd, cwd, ps, subs) -> dir of the first call whose `sub` is in `subs` (any call when omitted), else null.
  * Fixture: scripts/test-git-target.sh
  */
+const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { shellSegments, redirectReadings, nativePath } = require('./published-text.cjs');
@@ -82,6 +84,58 @@ function abs(base, d, vars) {
 }
 const ASSIGN = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s;
 
+// What PowerShell assigns to: `$o`, `${o}`, `$o.x`, `$o[0]`, a cast in front with or without a blank, several with commas.
+// The blank, the braces and the comma are measured on Windows PowerShell 5.1 (review of #1304), member and index are not.
+const PS_TARGET = /^(?:\[[^\]=]+\]+|\$(?:[\w:]+|\{[^}]+\})(?:\.\w+|\[[^\]]*\])*|,)+/;
+const PS_ASSIGNS = /^(?:[-+*/%]|\?\?)?=/;
+/** The words of a PowerShell segment without the brackets of the block around it: `{ $o = git push }`, `{git push origin main}`.
+ *  Glued ones hid the program and turned `main}` into another branch (Windows review of #1333). `stash@{0}` stays whole. */
+function unblocked(seg) {
+  const w = Object.assign([...seg], { redirects: [...(seg.redirects || [])] });   // one redirect entry per word, moved with it
+  while (w.length && /^[({]/.test(w[0])) { w[0] = w[0].replace(/^[({]+/, ''); if (!w[0]) { w.shift(); w.redirects.shift(); } }
+  const count = (t, rx) => (t.match(rx) || []).length;
+  for (let k = w.length - 1; k >= 0; k = w.length - 1) {
+    if (w.redirects[k] || !/[)}]$/.test(w[k]) || count(w[k], /[)}]/g) <= count(w[k], /[({]/g)) break;
+    w[k] = w[k].slice(0, -1);
+    if (!w[k]) { w.pop(); w.redirects.pop(); }
+  }
+  return w;
+}
+/** The index of the first word behind a PowerShell assignment, 0 without one; a call glued to the `=` is cut free in place. */
+function behindAssignment(w) {
+  let named = false;
+  for (let k = 0; k < w.length; k++) {
+    const t = (PS_TARGET.exec(w[k]) || [''])[0];
+    const rest = w[k].slice(t.length);
+    named = named || t.includes('$');
+    if (!rest) continue;
+    if (!named || !PS_ASSIGNS.test(rest)) return 0;
+    const call = rest.replace(PS_ASSIGNS, '');
+    const next = call || w[k + 1] || '';
+    if (call) w[k] = call;
+    if (!/^[[$]/.test(next)) return call ? k : k + 1;
+    if (call) k -= 1;   // `$o = $p = git push`: one more target behind the sign (Windows review of #1333)
+    named = false;
+  }
+  return 0;
+}
+
+// A folder the shell computes is not computed here. `$(git -C <dir> rev-parse --show-toplevel)` names it, `$(pwd)` names none
+// and is the folder in front, `$(echo /tmp/x*)` names one that is not there: null, unknown (replay of #1304: 35 past pushes).
+const SUBST = /\$\(|`/;
+const NAMED = /(?:^|[\s("'`=])((?:~|[A-Za-z]:)?[\\/][^\s"'`();&|]*)/;
+function knownDir(base, d, vars) {
+  const s = expand(d, vars); const sub = SUBST.test(s);
+  if (sub && /\bmktemp\b/.test(s)) return null;   // a new folder is none the reader knows
+  const m = sub ? NAMED.exec(s.replace(/\d*>+\s*[^\s)]+/g, '')) : [s, s];
+  const tail = sub ? (/[)`]"?[\\/]+([^()`]*)$/.exec(s) || [])[1] : '';   // `$(git rev-parse --show-toplevel)/core`
+  const inside = (p) => { const t = p && tail && path.join(p, tail); return t && fs.existsSync(t) ? t : p; };
+  if (!m) return inside(base);
+  if (base === null && !path.isAbsolute(nativePath(m[1])) && !m[1].startsWith('~')) return null;
+  const p = abs(base || '.', m[1], vars);
+  if (!sub) return p;
+  try { return fs.statSync(p).isDirectory() ? inside(p) : path.dirname(p); } catch (e) { return null; }   // CHECK-OK: not there = unknown, as before
+}
 const isGit = (w) => String(w).replace(/\\/g, '/').replace(/^.*\//, '').replace(/\.exe$/i, '') === 'git';
 
 function gitCalls(cmd, cwd, ps, glued) {
@@ -89,6 +143,7 @@ function gitCalls(cmd, cwd, ps, glued) {
   if (!segs) return null;
   let dir = path.resolve(cwd || process.cwd());
   let dirUnresolved = false;
+  let known = dir;
   // A variable the command does not set is the environment's: the shell the tool runs inherits it, and so does the hook
   // (measured 2026-12-14, macOS instance: `git -C $R commit` with R exported was judged in `<cwd>/$R` - no repo, "visibility
   // unknown" - where #835 covered only `R=<dir>; git -C $R`). PowerShell's `$R` is no environment variable: there only
@@ -111,7 +166,8 @@ function gitCalls(cmd, cwd, ps, glued) {
   vars.PWD = dir;
   const out = [];
   const unknown = (d) => /\$/.test(expand(d, vars));
-  for (const w of segs) {
+  for (const seg of segs) {
+    const w = ps ? unblocked(seg) : seg;
     if (!w.length) continue;
     // a sourced file or `eval` may set any name: from here on no value counts that was known before - env seeds,
     // assignments of the command and PowerShell `$R = ..` alike, only the folder stays (delta review of #1043 at a679a0b3:
@@ -133,18 +189,17 @@ function gitCalls(cmd, cwd, ps, glued) {
       for (const x of aw) { const m = x.match(ASSIGN); vars[m[1]] = expand(m[2].replace(/^~(?=$|[\\/])/, home()), vars); }
       continue;
     }
-    if (ps ? DIR_PS.test(w[0]) : DIR_SH.test(w[0])) {
+    // the segment as it stands: a `cd` behind a block's bracket may not run or goes back, the folder in front still counts
+    if (ps ? DIR_PS.test(seg[0]) : DIR_SH.test(w[0])) {
       const to = w.slice(1).find((x) => !/^-(?:-|P|L|Path|LiteralPath)$/i.test(x));
-      if (to && to !== '-') { dirUnresolved = unknown(to); vars.OLDPWD = dir; dir = abs(dir, to, vars); vars.PWD = dir; }
+      if (to && to !== '-') { dirUnresolved = unknown(to); vars.OLDPWD = dir; known = knownDir(known, to, vars); dir = abs(dir, to, vars); vars.PWD = dir; }
       continue;
     }
     // PowerShell runs the call behind an assignment: `$o = git push`, `$null = git …`, `$o=git …` (review of #1291)
-    let from = 0;
-    if (ps && /^(?:\[[^\]]+\])?\$[\w:]+\+?=./.test(w[0])) w[0] = w[0].replace(/^[^=]*=/, '');
-    else if (ps && /^(?:\[[^\]]+\])?\$[\w:]+$/.test(w[0]) && /^\+?=/.test(w[1] || '')) { from = /^\+?=$/.test(w[1]) ? 2 : 1; w[1] = w[1].replace(/^\+?=/, ''); }
+    const from = ps ? behindAssignment(w) : 0;
     // prefixes before git: env [-C dir] [-u x] [VAR=x]..., sudo, VAR=x
-    let i = from; let here = dir; let unres = dirUnresolved;
-    const to = (d) => { if (unknown(d)) unres = true; here = abs(here, d, vars); };
+    let i = from; let here = dir; let seen = known; let unres = dirUnresolved;
+    const to = (d) => { if (unknown(d)) unres = true; seen = knownDir(seen, d, vars); here = abs(here, d, vars); };
     while (i < w.length && !isGit(w[i])) {
       const t = w[i];
       if (t === 'env' || /(^|\/)env$/.test(t)) {
@@ -180,6 +235,7 @@ function gitCalls(cmd, cwd, ps, glued) {
     const call = { dir: here, sub: words[j], args: words.slice(j + 1), readings: redirectReadings(w, i + j + 1), words };
     call.plain = call.readings[0];
     if (unres) call.unresolved = true;
+    if (seen && SUBST.test(here)) call.known = seen;
     out.push(call);
   }
   return out;

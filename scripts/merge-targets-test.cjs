@@ -90,6 +90,13 @@ check('... and the marked default before both', `gh ${M} 5`, 'o/home#5', false, 
 check('PowerShell: a pipe', `5,6 | % { gh ${M} $_ -R o/r }`, '!', true);
 check('PowerShell: a variable', `$n=5; gh ${M} $n -R o/r`, 'o/r#5', true);
 check('PowerShell: foreach', `foreach ($n in 5,6) { gh ${M} $n -R o/r }`, 'o/r#5 o/r#6', true);
+check("PowerShell: a merge behind a block comment", `<# c #> gh ${M} 5 -R o/r`, "o/r#5", true);
+check("control: PowerShell, a merge in a block comment runs nothing", `<# gh ${M} 5 -R o/r #> ls`, "", true);
+check("PowerShell: ... nor names the repo of the merge beside it", "gh pr " + "merge 5 -R $r; <# gh pr " + "merge 7 -R a/b #>", "!", true);
+for (const c of [`<# -R x/y #>\n$r = "o/r"; gh ${M} 5 -R $r`, `$r = 'o/r'; gh ${M} 5 -R $r; <# gh pr view 5 -R x/y #>`, `<# gh pr ` + `merge 7 -R a/b #>\n$r = 'o/r'\ngh ${M} 5 -R $r`]) check(`PowerShell: a block comment changes nothing: ${JSON.stringify(c)}`, c, 'o/r#5', true);
+check('PowerShell: a brace in a line comment does not end it', `# gh ${M} 7 -R a/b { gh ${M} 8 -R a/b }\ngh ${M} 5 -R o/r`, 'o/r#5', true);
+for (const c of ['gh pr view ${n}#note', 'echo ${env:X}#1', '${#a} = 1', 'Write-Host "$$( # "', "ls `\n# it's\n' # '"]) check(`PowerShell: a # that is no comment hides no merge: ${JSON.stringify(c)}`, `${c}; gh ${M} 5 -R o/r`, 'o/r#5', true);
+check("PowerShell: a merge between two quoted comment signs runs", `Write-Host '<#'; gh ${M} 5 -R o/r; Write-Host '#>'`, 'o/r#5', true);
 check('PowerShell: $env:GH_REPO', `$env:GH_REPO="o/x"; gh ${M} 5`, 'o/x#5', true, home);
 
 // third read of #1231: most cases run inside another clone (o/home), where a repo that is not read becomes the wrong one
@@ -363,7 +370,7 @@ check('control: a text that is counted', `n=5; y='n=6'; echo "$((y))"; gh ${M} $
   // PowerShell: a name that leaves the scope of InvokeScript, a block comment that ends in front of code
   for (const c of [`'$global:n=5'`, `'$script:n = 5'`, `'Set-Variable n 5 -Scope Global'`, `'sv n 5 -Scope 1'`, `"\`$global:n=5"`, `'$n=5', $false, 'None', $null, $null`]) held(`PowerShell, InvokeScript leaves its scope: ${c}`, `$n=6; $ExecutionContext.InvokeCommand.InvokeScript(${c}); gh ${M} $n -R o/r`, true);
   check('PowerShell, code behind a closed block comment', `$n=6\n<# a\n #> sv n 5\ngh ${M} $n -R o/r`, '!', true);
-  check('PowerShell: the name inside a block comment gives the number up', `$n=5\n<# n is\n the n #>\ngh ${M} $n -R o/r`, '!', true);
+  check('PowerShell: a name inside a block comment sets nothing', `$n=5\n<# n is\n the n #>\ngh ${M} $n -R o/r`, 'o/r#5', true);
   // what sed or another filter makes of the text is not read: named, never the number written first
   for (const c of [`echo '${G}' | sed 's/5/6/' > m.sh; bash m.sh`, `echo '${G}' | sed 's/5/6/' | tee m.sh; bash m.sh`, `echo '${G}' > m.sh; sed -i 's/5/6/' m.sh; bash m.sh`, `printf '%s' '${G}' | tr 5 6 > m.sh && sh m.sh`]) check(`written and changed: ${c}`, c, '?', ...H);
   check('control: another file is edited', `echo '${G}' > m.sh; sed -i 's/5/6/' b.txt; bash m.sh`, 'o/r#5', ...H);
@@ -383,8 +390,8 @@ check('control: a text that is counted', `n=5; y='n=6'; echo "$((y))"; gh ${M} $
   for (const c of [`@'\n${G}\n'@ | Set-Content n.md`, `$b=@'\nrun ${G}\n'@\ngh pr comment 3 --body $b`, `'${G}'; Get-Date | iex`]) check(`PowerShell control: a text nobody runs: ${c.replace(/\n/g, ' ')}`, c, '', true);
   for (const c of [`'${G}' -replace '5','6' | iex`, `'cd x','${G}' | iex`]) check(`PowerShell, a text changed in front of iex is named only: ${c}`, c, '?', true);
   check('PowerShell, InvokeScript runs a merge', `$ExecutionContext.InvokeCommand.InvokeScript('${G}')`, 'o/r#5', true);
-  for (const c of ['Write-Output n', '# n is the PR', 'gh pr view 5 --json n -q .n', 'echo 6 -ov:n', 'Write-Host 6 -iv:n', 'gh pr view 6 -q .number > variable:n']) check(`PowerShell, a bare name gives the number up, as at the base: ${c}`, `$n = 5; ${c}\ngh ${M} $n -R o/r`, '!', true);
-  for (const c of ['Set-Variable -Name k -Value (Get-Date)']) check(`PowerShell control: only names it: ${c}`, `$n = 5; ${c}\ngh ${M} $n -R o/r`, 'o/r#5', true);
+  for (const c of ['Write-Output n', 'gh pr view 5 --json n -q .n', 'echo 6 -ov:n', 'Write-Host 6 -iv:n', 'gh pr view 6 -q .number > variable:n']) check(`PowerShell, a bare name gives the number up, as at the base: ${c}`, `$n = 5; ${c}\ngh ${M} $n -R o/r`, '!', true);
+  for (const c of ['Set-Variable -Name k -Value (Get-Date)', '# n is the PR']) check(`PowerShell control: only names it: ${c}`, `$n = 5; ${c}\ngh ${M} $n -R o/r`, 'o/r#5', true);
   check('a function without braces leaves the directory unknown', `cd ${clone}; go() if true; then cd ${home}; fi; go; gh ${M} 5`, '?');
   for (const [what, c] of [['trap x', 'trap x '], ['wait', 'wait '], ['echo > m.sh', "echo 'pr merge' > m.sh; "]]) {
     const t0 = Date.now(); targets(c.repeat(what === 'echo > m.sh' ? 300 : 20000), false, T); const ms = Date.now() - t0;

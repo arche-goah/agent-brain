@@ -123,6 +123,21 @@ function textReadings(text, ps) {
   return [...read, line, line.replace(/(?:(?<!\S)\d+)?[<>]+[&|-]?\s*\S*/g, ' ')];
 }
 
+/** Does no program of this Bash command, nor of a substitution in it, run a text it is handed? Then a heredoc with a quoted end
+ *  word is only written or sent. Any other program (`bash`, `ssh`, a script just written) may run it, and its body stays judged. */
+const RUNS_NO_TEXT = /^(?:cat|tee|cd|echo|printf|git|gh|ls|mkdir|rm|head|tail|wc|grep|sleep|true)$/;
+// git and gh start a program too, and a text written to a shell start file runs later (Windows review of #1333, 11 forms)
+const RUNS_IT_AFTER_ALL = new RegExp(['\\balias\\.', 'hooks[\\\\/]', '\\.husky[\\\\/]', '\\bgh(?:\\.exe)?\\s+(?:codespace|cs|alias)\\b', '\\bforeach\\b', '\\bbisect\\s+run\\b',
+  '(?:^|\\s)(?:-x|--exec|--extcmd)', '\\b(?:core|sequence|credential|diff|filter)\\.\\S*(?:editor|pager|sshcommand|hookspath|helper|external|command|clean|smudge)\\b',
+  '\\b(?:GIT_\\w*)?(?:EDITOR|PAGER|SSH|SSH_COMMAND|ASKPASS|EXTERNAL_DIFF|VISUAL)=',
+  '\\.(?:bash_profile|bash_login|bash_logout|bashrc|profile|zshrc|zprofile|zshenv|zlogin)\\b'].join('|'), 'i');
+function runsNoText(cmd) {
+  const { shellSegments, substitutionSpans } = require('./published-text.cjs');
+  const segs = RUNS_IT_AFTER_ALL.test(cmd) ? null : shellSegments(cmd);
+  return Boolean(segs) && segs.every((s) => RUNS_NO_TEXT.test(s.find((w) => !/^\w+=/.test(w)) || 'cd'))
+    && substitutionSpans(cmd).every(([a, b]) => runsNoText(cmd.slice(a, b)));
+}
+
 /** Every core push of a command: [{ dir, args, mode }], or { unresolved } for a worktree the same command creates.
  *  Where the push runs comes from the one shared reader (git-target.cjs): `cd`/`pushd`, PowerShell Set-Location and
  *  kin, every `-C` relative to the last, the Git Bash drive and MSYS forms made native (2026-11-28: `cd <scratch> &&
@@ -136,19 +151,24 @@ function pushTargets(cmd, repo, root, ps, depth = 0) {
   const core = (dir, args) => pushUrls(dir, args).some((u) => slug(u) === repo);
   const out = [];
   if (!calls) {
-    out.push(...[...cmd.matchAll(PUSH_RX)].flatMap((m) => textReadings(cmd.slice(m.index + m[0].length), ps).map((args) => ({ dir: m[1].replace(/^["']|["']$/g, ''), args })))
+    const bare = ps ? cmd : require('./published-text.cjs').withoutQuotedHeredocs(cmd);
+    const text = runsNoText(bare) ? bare : cmd;
+    out.push(...[...text.matchAll(PUSH_RX)].flatMap((m) => textReadings(text.slice(m.index + m[0].length), ps).map((args) => ({ dir: m[1].replace(/^["']|["']$/g, ''), args })))
       .filter((t) => core(t.dir, t.args)));
     // beside it, never instead: the pattern sees a push in `$(...)`, this one a push behind `cd` (deep read of #1291)
     calls = (ps && gitCalls(cmd, root || process.cwd(), ps, true)) || [];
   }
   for (let i = 0; i < calls.length; i++) {
     if (calls[i].sub !== 'push') continue;
-    const { dir, plain: args, readings, words } = calls[i];
+    const { plain: args, readings, words, known } = calls[i];
+    let { dir } = calls[i];
     if (!fs.existsSync(dir) && !pushUrls(dir, args).length) {
       const made = calls.slice(0, i).some((c) => c.sub === 'clone' || (c.sub === 'worktree' && c.args[0] === 'add'));
       if (made) out.push({ unresolved: dir });
-      continue;
+      if (made || !known) continue;
     }
+    // a folder from a substitution (`cd "$(git rev-parse --show-toplevel)"`) is judged where the reader last knew it (review of #1304)
+    if (known && !fs.existsSync(dir)) dir = known;
     const set = words.map((w, k) => (words[k - 1] === '-c' ? /^push\.default=(\w+)$/i.exec(w) : null)).filter(Boolean).pop();
     for (const a of readings) if (core(dir, a)) out.push({ dir, args: a, mode: set && set[1] });
   }
@@ -158,20 +178,16 @@ function pushTargets(cmd, repo, root, ps, depth = 0) {
 
 /** The texts the shell runs inside the command, `$(…)` and in Bash the backticks: a push whose output goes into a variable or a
  *  message is a push (review of #1291: `o=$(git push …)` passed in every version). Each comes behind the lines in front of it that
- *  set a folder or a variable; a line that is a push itself is left out, it is judged at its own place. What stands in the other
- *  substitutions is blanked first: no text in them hides a line, and none is run twice (own deep read of #1304: `cd …/push-gate`
+ *  set a folder or a variable; a line that is a push itself is left out, it is judged at its own place. A substitution with a push
+ *  or a heredoc in it, and every backtick pair, is blanked first: no text in them hides a line, and none is run twice (own deep read of #1304: `cd …/push-gate`
  *  and `cd "$(…)"` were dropped, and the push was judged in the wrong folder). A comment and a heredoc whose end word is quoted
  *  are text. */
 function nestedTexts(cmd, ps) {
   if (!/\$\(|`/.test(cmd)) return [];
-  const { shellSegments, substitutionSpans } = require('./published-text.cjs');
-  const text = ps ? cmd : cmd.replace(/(<<-?[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\([\w-]+))[^\n]*\n)([^]*)/g, function strip(all, head, a, b, c, rest) {
-    const word = (a || b || c).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const end = new RegExp(`(?:^|\\n)[ \\t]*${word}[ \\t]*(?=\\n|$)`).exec(rest);
-    return end ? head + rest.slice(end.index).replace(/^\n/, '').replace(/(<<-?[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\([\w-]+))[^\n]*\n)([^]*)/g, strip) : all;
-  });
+  const { shellSegments, substitutionSpans, withoutQuotedHeredocs } = require('./published-text.cjs');
+  const text = ps ? cmd : withoutQuotedHeredocs(cmd);
   const spans = substitutionSpans(text, ps, ps || !/<<-?[ \t]*[\w{]/.test(text));
-  const blank = spans.reduce((t, [a, b]) => t.slice(0, a) + '_'.repeat(b - a) + t.slice(b), text);
+  const blank = spans.filter(([a, b]) => text[a - 1] === '`' || /\spush\b|<</i.test(text.slice(a, b))).reduce((t, [a, b]) => t.slice(0, a) + '_'.repeat(b - a) + t.slice(b), text);
   const segs = shellSegments(blank, ps) || [];
   return spans.filter(([a, b]) => /\bpush\b/i.test(text.slice(a, b))).map(([a, b]) => {
     const at = segs.findIndex((s) => s.spans.some(([x, y]) => x <= a && a < y));

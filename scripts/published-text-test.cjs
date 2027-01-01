@@ -94,5 +94,16 @@ ok('an unreadable line returns null', p.withoutPublished('git commit -m "open', 
 for (const [c, want] of [['a <# b #> c', 'a   c'], ['<# a\n#>b', ' b'], ["'<#' x '#>'", null], ['"<#" x "#>"', null], ['# <#\nx\n# #>', '\nx\n'], ['x # a { b }\ny a=#b c#d', 'x \ny a=#b c#d'], ['"#" \'#\' `# ${a#b}', null], ["@'\nx\n' | y <# a #>", "@'\nx\n' | y  "], ["@'\n<#\n'@ | x\n'#>'", null], ['@"\n<#\n"@; x; "#>"', null],
   ['"$(a <# " #> b)" <# c #>', '"$(a   b)"  '], ['"`"<#" x "#>"', null], ['a<#b#> x', null], ['v ${n}#a; x', null], ['${#a} = 1; x', null], ['"$$( # "; x', null], ['${a #b} = 1; x', null], ["ls `\n# it's\n' # '; x", "ls `\n\n' # '; x"], ["$x = 'a'# it's\n' # '; x", null], ["$x=# it's\n' # '; x", null], ["'a'<# it's #> ' # '; x", null], ['# a\rx', '\rx'], ['echo a`\n#b; x', null], ['$n = 5<# the PR #>; x', null], ["'a'<# b #>; x", null], ['$x=<# b #>5; x', null], ['?$(#~?); x', null], ['$x = $(# c\ny); x', '$x = $(\ny); x'], ['echo a`\r\n#b; x', null], ['${a`} #b} = 1; x', null], ["$x = 5# it's\n' # '; x", null], ["$a[0]# it's\n' # '; x", null], ['x <# never', null], ['<# a #>x <# never', ' x <# never'], ["<# a #>x 'open <# b #>", " x 'open <# b #>"], ["it's <# a #>", null], ['cmd --% <# a #>', null], ["'a''<#' x '#>'", null]])
   ok(`PowerShell without comments: ${JSON.stringify(c)}`, p.withoutCommentsPs(c) === (want === null ? c : want), JSON.stringify(p.withoutCommentsPs(c)));
+// PowerShell's block comment, and Bash heredocs whose end word is quoted (review of #1304)
+const words = (c, ps) => JSON.stringify((p.shellSegments(c, ps) || []).map((s) => [...s]));
+for (const [c, want] of [['<# a "b #> ls x', '[["ls","x"]]'], ['ls <# a\n b #> x', '[["ls","x"]]'], ['a<#b#> x', '[["a<#b#>","x"]]'], ["'<#' x '#>'", '[["<#","x","#>"]]']])
+  ok(`PowerShell block comment: ${JSON.stringify(c)}`, words(c, true) === want, words(c, true));
+for (const [c, want] of [
+  ["cat <<'E' > f\nbody's\nE\nls", 'cat   > f\nls'], ['x="$(cat <<\\E\n)"\nE\n)"; ls', 'x="$(cat  \n)"; ls'],
+  ["cat <<'A' <<B\n1\nA\n2\nB\nls", 'cat   <<B\n2\nB\nls'], ["cat <<-'E'\n\tx\n\tE\r\nls", 'cat  \nls'],
+]) ok(`quoted heredoc taken out: ${JSON.stringify(c)}`, p.withoutQuotedHeredocs(c) === want, JSON.stringify(p.withoutQuotedHeredocs(c)));
+for (const c of ["echo \"<<'E'\"\nls\nE", "echo '<<\"E\"'\nls\nE", "# <<'E'\nls\nE", "cat <<<'E'\nls\nE", "cat <<E\n<<'F'\nE\nls\nF", "cat <<'E'\nno end", "cat <<'E'F\nx\nEF", "echo $'it\\'s <<\\'E\\''\nls\nE"])
+  ok(`control, stays as it stands: ${JSON.stringify(c)}`, p.withoutQuotedHeredocs(c) === c, JSON.stringify(p.withoutQuotedHeredocs(c)));
+
 console.log(fail ? `published-text: ${fail} FAILED` : 'published-text: all checks passed');
 process.exit(fail ? 1 : 0);
