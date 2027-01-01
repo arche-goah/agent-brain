@@ -102,10 +102,12 @@ known 'T=$(mktemp -qd); git -C "$T" status' "undefined"
 known 'git -C $NOT_SET_HERE status' "undefined"
 known 'cd "$(cd /; pwd)" && git status' "/"
 # PowerShell: a folder change inside a one-line block may not run or goes back; the folder in front still counts (own read of #1333)
-psdir() { out=$(node -e 'const {gitCalls}=require(process.argv[1]);const c=gitCalls(process.argv[2],"/cwd",true).pop();process.stdout.write(String(c.dir).replace(/\\/g,"/").replace(/^[A-Za-z]:/,""))' "$GT" "$1"); [ "$out" = "$2" ] && ok "PowerShell folder: $1" || bad "PowerShell folder: $1 - got '$out', want '$2'"; }
-psdir 'if (Test-Path /o) { cd /o }; git push origin main' "/cwd"
-psdir 'if (Test-Path /o) { Push-Location /o; git status; Pop-Location }; git push origin main' "/cwd"
-psdir 'cd /o; git push origin main' "/o"
+# Git Bash: `/o` is the drive O:, `/other` a folder under the MSYS root (Windows second look at #1333)
+psdir() { local want="$2"; case "${OSTYPE:-}:$2" in *:/cwd) ;; msys*|cygwin*) want="$(cygpath -m "$2" | sed 's/^[A-Za-z]://')" ;; esac
+  out=$(node -e 'const {gitCalls}=require(process.argv[1]);const c=gitCalls(process.argv[2],"/cwd",true).pop();process.stdout.write(String(c.dir).replace(/\\/g,"/").replace(/^[A-Za-z]:/,""))' "$GT" "$1"); [ "$out" = "$want" ] && ok "PowerShell folder: $1" || bad "PowerShell folder: $1 - got '$out', want '$want'"; }
+psdir 'if (Test-Path /other) { cd /other }; git push origin main' "/cwd"
+psdir 'if (Test-Path /other) { Push-Location /other; git status; Pop-Location }; git push origin main' "/cwd"
+psdir 'cd /other; git push origin main' "/other"
 # Control: the old regex reader (watch-gate, content-review-gate, public-text-guard before 2026-11-23)
 old=$(node -e 'const m=/\bgit\s+-C\s+("[^"]+"|'"'"'[^'"'"']+'"'"'|\S+)/.exec(process.argv[1]);process.stdout.write(m?m[1]:"")' 'git commit -m "ledger: git -C reader in train" -- docs/x.md')
 [ "$old" = "reader" ] && ok "control: the old regex reader took 'reader' inside the message for the repo" || bad "control: old reader gave '$old'"
