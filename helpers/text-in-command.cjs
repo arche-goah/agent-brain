@@ -213,7 +213,8 @@ function scratchHeredoc(cmd, project) {
     after = after < 0 ? code.length : after;
   }
   // the end of a group or loop around the heredoc sends its output on, and so does an `exec` before it
-  if (found && (/^\s*[)|>]/m.test(code.slice(after)) || closesOnward(code.slice(after)))) return false;
+  const open = (code.slice(0, after).replace(/'[^']*'/g, '').match(/(?<!\\)"/g) || []).length % 2;   // the rest starts inside a quote: not read
+  if (found && (open || /^\s*[)|>]/m.test(code.slice(after)) || closesOnward(code.slice(after)))) return false;
   if (/\bexec\b[^\n;]*>/.test(code)) return false;
   return found && !runsOne(code, written);
 }

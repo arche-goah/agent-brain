@@ -89,6 +89,7 @@ for (const c of [
   `cat > ${TMP}/a.sh ${X}\nbash ${TMP}/[[:alpha:]].sh`, `cat > ${TMP}/a.sh ${X}\nbash ${TMP}/{x/{a,c},b}.sh`, `cat > ${TMP}/ab.sh ${X}\nbash ${TMP}/{a[bc],x}.sh`, `cat > ${TMP}/a.bat ${X}\ncmd /c ${TMP}/{a,b}`,
   // not read to its end, too long, no heredoc
   `cat > ${TMP}/a <<'X'\nhi`, `cat > ${TMP}/a ${X}\n: ${'a '.repeat(30000)}`, 'ls',
+  `echo "$(for i in 1; do\ncat ${X}\ndone)" > notes.md`, `echo "$(if true; then\ncat ${X}\nfi)" | bash`,
 ]) is(false, H(c), 'holds: ' + one(c));
 
 // brackets and braces beside a runner that cannot name the written file (second read of #1277)

@@ -196,13 +196,17 @@ const BUILTIN_AFTER = ['\\b(after that|after which|afterwards|then)\\b'];
 // (Windows review of #1339: six such sentences had passed on a list of wishes alone).
 const BUILTIN_DECISION = ['\\b(i|we) (should|shall|may|can)\\b', "\\byou(?:'d|’d| would)? (want|like|prefer|rather|decide|choose|approve|agree|confirm|accept)\\b",
   '\\byou(?:\\x27ve|’ve| have)? (decided|chosen|approved|agreed|confirmed)\\b', '\\bwhich (one|option|version|way)\\b', '\\byour (call|ok|okay|go|approval|decision|choice)\\b',
-  '\\bsay the word\\b', '\\bme to\\b', '\\b(ok|okay|happy|fine|go-ahead|green light|good to go|works for you|suits you)\\b', '\\b(before|and|then|so|so that) (i|we)\\b'];
-const BUILTIN_EVENT = ['\\b(once|when|after|as soon as|before|if)\\b'];
+  '\\bsay the word\\b', '\\bme to\\b', '\\b(ok|okay|happy|fine|go-ahead|green light|good to go|works for you|suits you)\\b', "\\b(?:i|we)(?:\\b|(?='|’))", '\\bwhich\\b', '\\b(when|whether) to\\b', '\\b(should|can|may) (be|go)\\b', '\\blooks? (good|right)\\b', '\\bbefore the (merge|push|tag|release)\\b'];
+const BUILTIN_EVENT = ['\\b(once|when|after|as soon as)\\b', "\\bif\\b[^.!?\\n]{0,60}?(?:\\bnot\\b|n['’]t\\b|\\b(?:wrong|fails?|stays?|breaks?|broken|missing)\\b)"];
+// Only a request for a NOTICE can wait for an event; "yours to decide when you are back" hands over, event or not. What passes
+// is named, never what is held (deep read of #1339). Data key: `handoff_notice_patterns`; a language without it keeps every hold.
+const BUILTIN_NOTICE = ['\\blet me know\\b', '\\btell me (if|whether)\\b'];
 /** A line that hands a step to someone else: it is what an ordered step waits for. A code block alone is not one - a report
  *  quotes its test output in the same form (Windows review of #1339). */
 function stepsElsewhere(text, cwd) {
-  return /^[ \t>*_`-]*(?:\*\*)?(?:BLOCKED|HAND STEP|WAITING)(?:\*\*)?:\s*\S/m.test(text)
-    || loadPatterns(cwd, 'hand_step_patterns', BUILTIN_HAND_STEP).test(stripQuoted(text));
+  if (/^[ \t>*_`-]*(?:\*\*)?(?:BLOCKED|HAND STEP|WAITING)(?:\*\*)?:\s*(?!(?:[Nn]one|[Nn]othing|[Nn]o)\b)\S/m.test(text)) return true;
+  const t = stripQuoted(text);   // "no hand step is open" names none
+  return [...t.matchAll(loadPatterns(cwd, 'hand_step_patterns', BUILTIN_HAND_STEP))].some((m) => !NEGATION_BEFORE.test(t.slice(0, m.index)));
 }
 
 /** The sentence of `text` around the match at `index`. */
@@ -419,10 +423,11 @@ process.stdin.on('end', () => {
     if (!afterOther && !seen.asked && !NO_TOOL_LINE.test(seen.finalText) && !filed) {
       const event = loadPatterns(cwd, 'handoff_event_patterns', BUILTIN_EVENT);
       const decision = loadPatterns(cwd, 'handoff_decision_patterns', BUILTIN_DECISION);
+      const notice = loadPatterns(cwd, 'handoff_notice_patterns', BUILTIN_NOTICE);
       const says = (rx, t) => { rx.lastIndex = 0; return rx.test(t); };
       uniq([...tail.matchAll(loadPatterns(cwd))].filter((m) => {
         const sentence = sentenceAt(tail, m.index);
-        return m[0].includes('?') || !says(event, sentence) || says(decision, sentence);
+        return m[0].includes('?') || !says(notice, m[0]) || !says(event, sentence) || says(decision, sentence);
       }).map((m) => m[0]), hits);
       // A named hand step is a named turn end (core ASK OR ACT: "a hand step for the operator — end with
       // the command block"): a reply that carries one (a hand-step line or a command block) may hand
@@ -455,7 +460,8 @@ process.stdin.on('end', () => {
       const elsewhere = stepsElsewhere(seen.finalText, cwd);
       for (const m of runningNamed ? [] : body.matchAll(rx)) {
         after.lastIndex = 0;
-        if (elsewhere && after.test(sentenceAt(body, m.index))) continue;
+        // only an order word before or in the announcement: "I continue with #7 and then push" orders the agent's own steps
+        if (elsewhere && after.test(sentenceAt(body.slice(0, m.index + m[0].length), m.index))) continue;
         // A running waiter excuses only the announcement whose sentence names what it waits for.
         cond.lastIndex = 0;
         if (seen.waiting && cond.test(sentenceAt(body, m.index))) continue;

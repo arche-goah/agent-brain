@@ -317,10 +317,23 @@ run_gate after-nothing '"The lint is green. After that I will continue with the 
 run_gate after-quoted-output '"The test output:\n```\n12 passed\n```\nAfter that I will continue with the push."' block "$CWD" "" false
 run_gate after-hand-step-block '"HAND STEP: run this on the desk machine\n```\nsudo reboot\n```\nAfter that I will now read the counters."' allow "$CWD" "" false
 run_gate no-order-beside-blocked '"BLOCKED: merge of #6 - the review of the other side\nI will continue with #7."' block "$CWD" "" false
+run_gate order-behind-own-step '"BLOCKED: merge of #6 - the review of the other side\nI will continue with #7 and then push it."' block "$CWD" "" false
+run_gate order-behind-nothing '"BLOCKED: none\nThe lint is green. After that I will continue with the push."' block "$CWD" "" false
+run_gate order-no-hand-step '"No hand step is open. Then I will now merge the branch."' block "$CWD" "" false
+run_gate handoff-own-step-behind '"The branch is ready. Let me know when it looks good."' block "$CWD" "" false
+run_gate handoff-when-to '"The branch is ready. Let me know when to merge it."' block "$CWD" "" false
+run_gate handoff-before-merge '"The branch is ready. Let me know before the merge."' block "$CWD" "" false
+run_gate handoff-can-be '"The branch is ready. Let me know if this can be merged."' block "$CWD" "" false
+run_gate handoff-yours-on-event '"Both ways work. Yours to decide when you are back."' block "$CWD" "" false
+run_gate handoff-waiting-on-event '"All is pushed. Waiting for your word before the merge."' block "$CWD" "" false
+run_gate handoff-i-once '"All is pushed. Once you let me know, I merge it."' block "$CWD" "" false
+run_gate handoff-plugged-in '"The reader is ready. Let me know when it is plugged in."' allow "$CWD" "" false
+run_gate handoff-if-it-fails '"The reader is ready. Let me know if the light stays red."' allow "$CWD" "" false
 # Another language brings its own words: without them every hold stays (handoff-bescheid above), with them the same reading.
 DE2="$T/cwd-de2"; mkdir -p "$DE2/.claude/rules"
-node -e 'const fs=require("fs"),j=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); j.handoff_event_patterns=["\\b(wenn|sobald|falls|bevor)\\b"]; j.handoff_decision_patterns=["\\bich\\b[^.\\n]{0,60}\\bsoll\\b"]; j.announce_after_patterns=["\\bdanach\\b"]; j.announce_patterns.push("\\bdanach [a-z]+ ich\\b"); fs.writeFileSync(process.argv[2], JSON.stringify(j))' "$(native "$DE/.claude/rules/stop-patterns.json")" "$(native "$DE2/.claude/rules/stop-patterns.json")"
+node -e 'const fs=require("fs"),j=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); j.handoff_notice_patterns=["\\bBescheid\\b"]; j.handoff_event_patterns=["\\b(wenn|sobald|falls|bevor)\\b"]; j.handoff_decision_patterns=["\\bich\\b[^.\\n]{0,60}\\bsoll\\b"]; j.announce_after_patterns=["\\bdanach\\b"]; j.announce_patterns.push("\\bdanach [a-z]+ ich\\b"); fs.writeFileSync(process.argv[2], JSON.stringify(j))' "$(native "$DE/.claude/rules/stop-patterns.json")" "$(native "$DE2/.claude/rules/stop-patterns.json")"
 run_gate de-handoff-on-event '"Sag Bescheid, wenn er steckt."' allow "$DE2" "" false
+run_gate de-handoff-no-notice '"Das liegt bei dir, wenn du wieder da bist."' block "$DE2" "" false
 run_gate de-handoff-permission '"Sag Bescheid, wenn ich das machen soll."' block "$DE2" "" false
 run_gate de-after-waiting '"WAITING: die andere Session\nDanach rechne ich weiter."' allow "$DE2" "" false
 run_gate de-after-nothing '"Der Lint ist fertig. Danach pushe ich den Branch."' block "$DE2" "" false
