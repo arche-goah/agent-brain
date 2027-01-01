@@ -219,6 +219,26 @@ def main():
         after = (root / ".claude-state" / "session-audit.json").read_text(encoding="utf-8")
         ok(rc == 0 and before == after and json.loads(out)["sessions"] >= 9, "--dry-run --all counts and writes no state")
 
+        # a run stopped at its caller's time limit keeps what it has read, and the acknowledged ids (2027-01-01)
+        cut = tmp / "cut-brain"; (cut / ".claude-state").mkdir(parents=True)
+        cut_state = cut / ".claude-state" / "session-audit.json"
+        cut_state.write_text(json.dumps({"acked": {"end:x": "2026-10-05"}}), encoding="utf-8")
+        probe = ("import importlib.util,os,sys\n"
+                 "sp=importlib.util.spec_from_file_location('sa',sys.argv[1]);m=importlib.util.module_from_spec(sp);sp.loader.exec_module(m)\n"
+                 "real=m.judge;n=[0]\n"
+                 "def judge(p):\n"
+                 "    n[0]+=1\n"
+                 "    if n[0]==4: os._exit(9)\n"
+                 "    return real(p)\n"
+                 "m.judge=judge;sys.argv=['x','--root',sys.argv[2],'--dir',sys.argv[3]];m.main()\n")
+        for wait, want in (("0.000001", 3), ("3600", 0)):
+            p = subprocess.run([sys.executable, "-c", probe, str(SA), str(cut), str(tdir)], capture_output=True,
+                               env=dict(os.environ, SESSION_AUDIT_KEEP_S=wait))
+            st = json.loads(cut_state.read_text(encoding="utf-8"))
+            ok(p.returncode == 9 and len(st.get("cache", {})) == want and st["acked"] == {"end:x": "2026-10-05"},
+               f"cut off at the fourth transcript, kept every {wait} s: {want} verdict(s) and the acknowledged ids stay")
+            cut_state.write_text(json.dumps({"acked": {"end:x": "2026-10-05"}}), encoding="utf-8")
+
         rc, out = run(["--dir", str(tmp / "missing")], root, {"session_id": "x"})
         ok(rc == 2 and "NOT checked" in out, "a missing transcript dir says NOT checked, never 'nothing'")
     finally:
