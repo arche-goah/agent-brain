@@ -367,7 +367,9 @@ function commandWords(cmd) {
 // commandWords step over the bare word `env` only, so the program behind a switch was read as an argument (measured
 // 2026-12-31 on the macOS instance: a merge an instance rule holds went past it in exactly this form). Per wrapper the short
 // switches that take a value and the long ones; `env -S` (a command as one string) and `command -v` (a lookup) stay as they are.
-const VALUE = `(?:"[^"\\n]*"|'[^'\\n]*'|[^\\s;&|()"'])+`;
+// A value may be a substitution (`$(git rev-parse --show-toplevel)`, one bracket deep, or in backticks) and may hold an escaped
+// blank (Windows review of #1354); the branches share no first character, so a long line is read once.
+const VALUE = `(?:"[^"\\n]*"|'[^'\\n]*'|\\\\[^\\n]|\\$\\((?:[^()\\n]|\\([^()\\n]*\\))*\\)|\`[^\`\\n]*\`|[^\\s;&|()"'\`\\\\])+`;
 const switches = (name, short, long) => [
   ...(short ? [`-[A-Za-z0]*?[${short}]\\s*${VALUE}`] : []), ...(long ? [`--(?:${long})(?:=|\\s+)${VALUE}`] : []),
   '--', ...(name === 'command' ? ['-p'] : [`-(?!S)[A-Za-z0]*`, `--(?!split-string)[\\w-]+(?:=${VALUE})?`])].join('|');
