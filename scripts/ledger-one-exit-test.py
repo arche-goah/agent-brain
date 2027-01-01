@@ -183,5 +183,34 @@ with tempfile.TemporaryDirectory() as tmp:
     check("staged: without open-items.py the exit-kind check is off and says so on stderr",
           r.returncode == 0 and "exit-kind check off" in r.stderr, r.stdout + r.stderr)
 
+# 2027-01-01: a state added, the older open line left standing
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    (root / ".claude" / "rules").mkdir(parents=True)
+    (root / "docs").mkdir()
+    g = lambda *a: subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.com", *a], capture_output=True, text=True)  # noqa: E731
+    g("init", "-q")
+    reg = root / ".claude" / "rules" / "ledgers.json"
+    reg.write_text(json.dumps({"ledgers": ["docs/l.md"], "open_line_patterns": ["offen"]}), encoding="utf-8")
+    led = root / "docs" / "l.md"
+    old = "# L\n\n- [ ] **A**\n  id: a\n  open: first session in a fresh brain\n  exit: ai-does-it 2026-12-31\n\n- [ ] **B**\n  id: b\n  offen (Rest): x\n"
+    led.write_text(old, encoding="utf-8")
+    g("add", "-A")
+    g("commit", "-q", "-m", "x")
+
+    def one_open(label, text, want):
+        led.write_text(text, encoding="utf-8")
+        g("add", "docs/l.md")
+        r = subprocess.run([sys.executable, str(TOOL), "--root", str(root), "--staged"], capture_output=True, text=True)
+        check("open line: " + label, (r.returncode == 1 and "its open line stayed" in r.stdout) == want and r.returncode in (0, 1), r.stdout + r.stderr)
+
+    one_open("a dated state added, the open line untouched is held", old.replace("  exit: ai", "  state 2026-12-31: the operator did it\n  exit: ai"), True)
+    one_open("the word of the instance's language", old + "  Stand 2026-12-31: gemacht\n", True)
+    one_open("rewritten with the state passes", old.replace("open: first session in a fresh brain", "open: nothing").replace("  exit: ai", "  state 2026-12-31: done\n  exit: ai"), False)
+    one_open("a new exit alone is no new state", old.replace("2026-12-31", "2027-01-02"), False)
+    one_open("another entry's state leaves it alone", old + "\n- [ ] **C**\n  id: c\n  state 2027-01-01: y\n", False)
+    reg.write_text(json.dumps({"ledgers": ["docs/l.md"], "open_line_patterns": ["("]}), encoding="utf-8")
+    one_open("an unreadable pattern keeps the built-in word", old.replace("  exit: ai", "  state 2026-12-31: done\n  exit: ai"), True)
+
 print("ledger-one-exit fixtures:", "ALL passed" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)
