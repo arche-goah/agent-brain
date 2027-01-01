@@ -60,6 +60,8 @@ case "$*" in
   *beta-candidate*) [ -e "$d/gh-down" ] && exit 1
     case "$*" in *"label list"*) cat "$d/gh-label";; *) cat "$d/gh-cand";; esac ;;
   *isDraft*) cat "$d/gh-open" ;;
+  *"run list"*) a="$*"; c="${a#*--commit }"; c="${c%%%% *}"; [ -f "$d/full-$c" ] && echo 77 ;;
+  *"run view 77"*) cat "$d/full-count" ;;
   *"pr view"*) a="$*"; n="${a#*pr view }"; n="${n%%%% *}"; case "$n" in *[!0-9]*) exit 1;; esac; if [ -f "$d/proof-$n.txt" ]; then cat "$d/proof-$n.txt"; else cat "$d/proof.txt"; fi ;;
   *) echo 0 ;;
 esac
@@ -512,6 +514,42 @@ check "a scope for another version is red" 1 $(( rc * (1 - said) ))
 RELEASE_PREFLIGHT_ROOT="$R" bash "$S" v2.0.0 >"$LAST" 2>&1
 check "control: the same repo, branch gone, clean scope passes" 0 $?
 R="$R_BEFORE_SCOPE"
+
+# 19c. a release cut over train/next (2027-01-02, release 2.2.1: 70 of 82 members named "no macOS" beside a green full run of
+#      the same code): the full run at the cut's head covers every member merged there, before the merge and after it.
+R_BEFORE_CUT="$R"
+R="$(mkrepo 1.9.0)"
+: > "$TMP/proof.txt"; echo 3 > "$TMP/full-count"
+mkscope "$TMP/scope-brain-cut" 2.0.0 '["train/next"]'
+printf '{\n  "name": "brain-core",\n  "version": "1.9.0"\n}\n' > "$R/.claude-plugin/plugin.json"   # one line per key, as the real one
+git -C "$R" -c user.email=t@t -c user.name=t commit --quiet -am manifest; git -C "$R" push --quiet origin main
+git -C "$R" tag v1.9.0; git -C "$R" push --quiet origin v1.9.0
+C() { git -C "$R" -c user.email=t@t -c user.name=t "$@"; }
+C checkout --quiet -b train/next
+C commit --quiet --allow-empty -m "Merge pull request #7 from o/x"
+C commit --quiet --allow-empty -m "Merge pull request #8 from o/y"
+FULLSHA="$(git -C "$R" rev-parse HEAD)"; : > "$TMP/full-$FULLSHA"
+printf '{\n  "name": "brain-core",\n  "version": "2.0.0"\n}\n' > "$R/.claude-plugin/plugin.json"
+printf '# Changelog\n\n## 2.0.0 — 2026-01-01\n\n- entry\n' > "$R/CHANGELOG.md"
+C commit --quiet -am "chore: release 2.0.0"
+cut_case() { # <label> <expect-rc> <expect-in-output> <preflight args...>
+  local label="$1" want="$2" said="$3" rc; shift 3
+  OUT="$(PATH="$GHSTUB:$PATH" RELEASE_SCOPE_BRAIN="$TMP/scope-brain-cut" RELEASE_PREFLIGHT_ROOT="$R" bash "$S" "$@" 2>&1)"; rc=$?; printf '%s\n' "$OUT" > "$LAST"
+  case "$OUT" in *"$said"*) ;; *) rc=99;; esac
+  check "$label" "$want" "$rc"
+}
+RELEASE_STRAND_PRS="7 8" cut_case "before the merge: the full run of the cut covers both members" 0 "2 PR(s) checked on macOS, Windows and Linux" --strand v2.0.0
+RELEASE_STRAND_PRS="7 8 9" cut_case "a planned member that is not in the cut is judged by its thread" 1 "#9(neither)" --strand v2.0.0
+echo 2 > "$TMP/full-count"
+RELEASE_STRAND_PRS="7 8" cut_case "a run with only two of the three systems green covers nobody" 1 "#7(neither) #8(neither)" --strand v2.0.0
+echo 3 > "$TMP/full-count"; mv "$TMP/full-$FULLSHA" "$TMP/full-off"
+RELEASE_STRAND_PRS="7 8" cut_case "no full run at the cut: judged by the threads" 1 "#7(neither) #8(neither)" --strand v2.0.0
+mv "$TMP/full-off" "$TMP/full-$FULLSHA"
+C checkout --quiet main; C merge --quiet --no-ff -m "Merge pull request #10 from arche-goah/train/next" train/next; git -C "$R" push --quiet origin main
+cut_case "after the merge: the members and the release PR itself are covered" 0 "3 PR(s) checked on macOS, Windows and Linux" v2.0.0
+C checkout --quiet train/next; printf 'late\n' > "$R/late"; C add late; C commit --quiet -m "late code"
+RELEASE_STRAND_PRS="7 8" cut_case "code on top of the run is not covered by it" 1 "#7(neither) #8(neither)" --strand v2.0.0
+R="$R_BEFORE_CUT"
 
 # 20. --strand (operator 2026-11-18: train 2.1.6 ran the preflight 47 times AFTER the merge): the strand checks run
 #     before the merge, check 8 over the planned members; the release-commit checks 1-5 do not run. A broken
