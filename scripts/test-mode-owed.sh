@@ -35,6 +35,9 @@ grep -q '"owed":true' "$T/brain/.claude-state/mode-owed.json" 2>/dev/null && ok 
 held=""; i=0; for t in Read Grep Bash Edit Bash Write; do i=$((i+1)); out=$(ev "$t" ",\"tool_input\":{\"command\":\"x$i\",\"file_path\":\"/x$i\"}" | node "$AG"); case "$out" in *MODE-OWED*) held="$held $t";; esac; done
 [ "$held" = " Edit Bash Write" ] && ok "reads pass uncounted, the first other call passes, every further one is held" || bad "holds:$held"
 out=$(ev Write ',"tool_input":{"command":"x6","file_path":"/x6"}' | node "$AG"); case "$out" in *MODE-OWED*) bad "the identical re-issue was held";; *) ok "the identical re-issue passes";; esac
+held=0; for r in 1 2; do for m in 1 2; do out=$(ev Bash ",\"tool_input\":{\"command\":\"gh pr view $m\",\"description\":\"round $r\"}" | node "$AG"); case "$out" in *MODE-OWED*) held=$((held+1));; esac; done; done
+[ "$held" = 2 ] && ok "two held calls re-issued together both pass, with another description too" || bad "two calls re-issued together: $held holds of 4, expected 2"
+out=$(ev Edit ",\"tool_input\":{\"file_path\":\"$B/.claude/rules/autonomous-patterns.json\"}" | node "$AG"); case "$out" in *MODE-OWED*) bad "an edit of the gate's own words, open only in this turn, was held";; *) ok "an edit of the gate's own words passes in this turn";; esac
 out=$(ev Bash ',"tool_input":{"command":"y"}' | node "$AG"); case "$out" in *MODE-OWED*) ok "the next call after a re-issue is held again";; *) bad "a re-issue opened the rest of the round (the incident of 2027-01-01)";; esac
 out=$(ev Edit ",\"tool_input\":{\"file_path\":\"$B/.claude/settings.json\"}" | node "$AG"); case "$out" in *MODE-OWED*) bad "a step that opens a dialog was held";; *) ok "a step that opens a dialog of its own passes";; esac
 out=$(ev Bash ',"agent_id":"a1","tool_input":{"command":"z"}' | node "$AG"); case "$out" in *MODE-OWED*) bad "a sub-agent was held";; *) ok "a sub-agent is not held";; esac
@@ -50,6 +53,19 @@ ev AskUserQuestion ",$Q" | node "$MO" post
 cp "$T/t.jsonl" "$T/keep.jsonl"; user "fix the readme" 2099-01-01T00:00:00Z >> "$T/t.jsonl"
 held=0; for i in 1 2 3; do out=$(ev Bash ",\"tool_input\":{\"command\":\"n$i\"}" | node "$AG"); case "$out" in *MODE-OWED*) held=$((held+1));; esac; done
 [ "$held" = 0 ] && ok "a newer operator prompt ends the debt" || bad "held $held after a newer prompt"
+mv "$T/keep.jsonl" "$T/t.jsonl"; rm -f "$T/brain/.claude-state/mode-owed.json"
+# the newer prompt asks again what is open: its first lookup is not held, and a turn end without a call owes nothing
+ev AskUserQuestion ",$Q" | node "$MO" post
+cp "$T/t.jsonl" "$T/keep.jsonl"; user "what is open for me?" 2099-01-01T00:00:00Z >> "$T/t.jsonl"
+out=$(printf '{"session_id":"s1","transcript_path":"%s","cwd":"%s","stop_hook_active":false}' "$TP" "$B" | node "$MO" stop)
+[ -z "$out" ] && ok "a newer prompt answered without a call owes nothing at the turn end" || bad "turn end held after a newer prompt: $out"
+ev AskUserQuestion ",$Q" | node "$MO" post; grep -qs '"owed":true' "$T/brain/.claude-state/mode-owed.json" && ok "its answers owe the mode question anew" || bad "the second dialog owes nothing"
+mv "$T/keep.jsonl" "$T/t.jsonl"; rm -f "$T/brain/.claude-state/mode-owed.json"
+# "stay interactive" answered: one more question in the same turn owes no second mode question
+cp "$T/t.jsonl" "$T/keep.jsonl"
+node -e 'const q="Continue autonomously?",t="2026-11-23T10:0";const a={type:"assistant",timestamp:t+"6:00Z",message:{role:"assistant",content:[{type:"tool_use",id:"m1",name:"AskUserQuestion",input:{questions:[{question:q,header:"mode-confirm",options:[{label:"Go on autonomously"},{label:"Stay interactive"}]}]}}]}};const u={type:"user",timestamp:t+"7:00Z",toolUseResult:{answers:{[q]:"Stay interactive"}},message:{role:"user",content:[{type:"tool_result",tool_use_id:"m1",content:"Your questions have been answered: \""+q+"\"=\"Stay interactive\"."}]}};console.log(JSON.stringify(a)+"\n"+JSON.stringify(u))' >> "$T/t.jsonl"
+ev AskUserQuestion ",$Q" | node "$MO" post
+grep -qs '"owed":true' "$T/brain/.claude-state/mode-owed.json" && bad "owed again after 'stay interactive'" || ok "after 'stay interactive' nothing is owed"
 mv "$T/keep.jsonl" "$T/t.jsonl"; rm -f "$T/brain/.claude-state/mode-owed.json"
 # a dialog the operator did not open: no "what is open" prompt
 user "fix the readme" 2026-11-23T11:00:00Z > "$T/t2.jsonl"

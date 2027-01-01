@@ -286,7 +286,7 @@ function judge(input) {
   // The mode question owed after an answered round in a dialog the operator opened (mode-owed.cjs, 2026-11-23): read
   // before the mode check - the work after the answers is what it holds, whatever the mode reads (since 2026-11-25 the run
   // stays autonomous through the dialog until the closing mode-confirm answer).
-  const opensDialog = () => !!hitRule([...askRules(root), ...CLASSIFIER_HELD], tool, input.tool_input || {}, root);
+  const opensDialog = () => !!hitRule([...askRules(root), ...CLASSIFIER_HELD, ...OWN_WORDS], tool, input.tool_input || {}, root);
   try { const owed = require('./mode-owed.cjs').pre(input, root, opensDialog); if (owed) return owed; } catch (e) { /* fail open */ }
   // A mode word waiting for its mode-confirm answer holds the work until the question is asked (mode-confirm.cjs,
   // operator order 2026-11-25) - in both modes: the switch it would make is exactly what is not yet decided.

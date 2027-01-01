@@ -27,7 +27,8 @@
  * the round - so the agent built, tested, committed and opened a PR first. Only a step that opens a dialog needs the
  * operator who is here; building does not. So the text says so, and the hold stands for every new call, not for one.
  * Frequency design: `pre` holds until the mode question is asked, one question call away; the identical call re-issued
- * passes (a merge the classifier holds, which no rule names), a newer operator prompt ends the debt, a sub-agent is never
+ * passes, several of them too (a merge the classifier holds, which no rule names; the description does not count), a newer
+ * operator prompt ends the debt, a sub-agent is never
  * held (it has no question tool). One hold per round at the turn end. BUDGET = 1: recording the answers. Fails open on
  * every read error. Replay: node mode-owed.cjs --replay <transcript>
  * Fixture: scripts/test-mode-owed.sh
@@ -55,15 +56,16 @@ function asksModeQ(r, qs) {
   } catch (e) { return false; }
 }
 
-/** Did the operator's newest prompt ask what is open, in a run that was autonomous before it? */
+/** Did the operator's newest prompt ask what is open, in a run that was autonomous before it, and is the mode question not
+ *  answered since? "Stay interactive" ends it: no second mode question after it (operator 2026-11-28, decision-presentation-gate). */
 function dialogOpened(transcript, r) {
   let rows = [];
   try { rows = require('./autonomous-mode.cjs').promptModes(transcript, r); } catch (e) { return null; }
   let i = rows.length - 1;
   while (i >= 0 && rows[i].answer) i -= 1;
   if (i < 0 || !rows[i].asks) return false;
-  for (let j = i - 1; j >= 0; j -= 1) if (!rows[j].answer || rows[j].autonomous) return Boolean(rows[j].autonomous);
-  return false;
+  if (rows.slice(i + 1).some((x) => x.confirmed || !x.autonomous)) return false;
+  return i > 0 && Boolean(rows[i - 1].autonomous);
 }
 
 function post(input) {
@@ -73,7 +75,7 @@ function post(input) {
   if (asksModeQ(r, qs)) { delete st[sid(input)]; save(r, st); return; }
   const prev = st[sid(input)];
   if (!prev && !dialogOpened(input.transcript_path || '', r)) return;
-  st[sid(input)] = { owed: true, round: String(input.tool_use_id || Date.now()), calls: 0, heldCall: '', stopHeld: false,
+  st[sid(input)] = { owed: true, round: String(input.tool_use_id || Date.now()), calls: 0, heldCalls: [], stopHeld: false,
     at: new Date().toISOString() };
   save(r, st);
 }
@@ -81,13 +83,12 @@ function post(input) {
 const HOLD = 'MODE-OWED: the operator opened a question dialog and a question round is answered - the mode question ("continue '
   + 'autonomously?") is owed NOW, and work has started in front of it. Not issued. The next call is one of three: the REMAINING collected '
   + 'questions, all of them in one question-tool call; a step of the answers that opens a dialog of its own (a permission prompt, '
-  + 'a merge the classifier holds: re-issue that call unchanged, it passes); else the mode question, alone, as the mode-confirm '
+  + 'a merge the classifier holds) or a call the next question needs (its recheck, the ledger list): re-issue that call unchanged, it passes; else the mode question, alone, as the mode-confirm '
   + 'question (header mode-confirm, interactive option last, with the short explanation of the modes). Everything else the answers '
   + 'set off - edits, tests, commits, PRs - comes after its answer. (Measured 2027-01-01: the operator waited 3 min 20 s for it.)';
 
-/** A newer operator prompt that did not ask what is open ends the dialog the debt belonged to. */
+/** Any newer operator prompt ends the dialog the debt belonged to; one that asks again what is open owes it anew with its answers. */
 function released(input, r, s) {
-  if (dialogOpened(input.transcript_path || '', r) !== false) return false;
   let rows = []; try { rows = require('./autonomous-mode.cjs').promptModes(input.transcript_path || '', r); } catch (e) { rows = []; }
   const last = rows.filter((x) => !x.answer).pop();
   return Boolean(last && last.at && Date.parse(s.at) < last.at);
@@ -103,10 +104,10 @@ function pre(input, r, opensDialog) {
   if (!s || !s.owed) return null;
   if (opensDialog && opensDialog()) return null;
   s.calls += 1;
-  const id = crypto.createHash('sha1').update(`${tool}\n${JSON.stringify(input.tool_input || {})}`).digest('hex');
-  if (s.calls <= BUDGET || s.heldCall === id) { save(rt, st); return null; }
+  const id = crypto.createHash('sha1').update(`${tool}\n${JSON.stringify({ ...(input.tool_input || {}), description: undefined })}`).digest('hex');
+  if (s.calls <= BUDGET || (s.heldCalls || []).includes(id)) { save(rt, st); return null; }
   if (released(input, rt, s)) { delete st[sid(input)]; save(rt, st); return null; }
-  s.heldCall = id;
+  s.heldCalls = [...(s.heldCalls || []), id];
   save(rt, st);
   return HOLD;
 }
@@ -116,7 +117,7 @@ function stop(input) {
   const st = load(r);
   const s = st[sid(input)];
   if (!s || !s.owed || input.stop_hook_active || s.stopHeld) return null;
-  if (s.calls > 0 && released(input, r, s)) { delete st[sid(input)]; save(r, st); return null; }
+  if (released(input, r, s)) { delete st[sid(input)]; save(r, st); return null; }
   s.stopHeld = true;
   save(r, st);
   return 'MODE-OWED: this turn ends with the mode question owed - the operator opened a question dialog and answered a round, '
