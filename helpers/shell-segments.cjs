@@ -345,7 +345,7 @@ const WRAPPER_WORDS = new Set(['env', 'command', 'exec', 'nohup', 'time', 'bash'
   'then', 'elif', 'do', 'else', '!', '{', 'builtin']);
 function commandWords(cmd) {
   const vars = {}; const out = [];
-  for (const seg of segments(plainWrappers(cmd))) {
+  for (const seg of segments(cmd)) {
     const ws = words(seg);
     let i = 0, afterWrapper = false;
     for (; i < ws.length; i++) {
@@ -371,13 +371,14 @@ function commandWords(cmd) {
 // blank (Windows review of #1354); the branches share no first character, so a long line is read once.
 const VALUE = `(?:"[^"\\n]*"|'[^'\\n]*'|\\\\[^\\n]|\\$\\((?:[^()\\n]|\\([^()\\n]*\\))*\\)|\`[^\`\\n]*\`|[^\\s;&|()"'\`\\\\])+`;
 const switches = (name, short, long) => [
-  ...(short ? [`-[A-Za-z0]*?[${short}]\\s*${VALUE}`] : []), ...(long ? [`--(?:${long})(?:=|\\s+)${VALUE}`] : []),
-  '--', ...(name === 'command' ? ['-p'] : [`-(?!S)[A-Za-z0]*`, `--(?!split-string)[\\w-]+(?:=${VALUE})?`])].join('|');
+  ...(short ? [`-(?:(?![${short}])[A-Za-z0])*[${short}]\\s*${VALUE}`] : []), ...(long ? [`--(?:${long})(?:=|\\s+)${VALUE}`] : []),
+  '--', ...(name === 'command' ? ['-p'] : [`-${name === 'env' ? '(?!S)' : ''}[A-Za-z0]*`, `--(?!split-string)[\\w-]+(?:=${VALUE})?`])].join('|');
 const WRAPPER_SWITCHES = [['env', 'CuP', 'chdir|unset'], ['sudo', 'ughpCrtTUDR', 'user|group|host|prompt|close-from|role|type|chdir|chroot'],
   ['exec', 'a', ''], ['time', 'fo', 'format|output'], ['command', '', '']]
-  .map(([n, s, l]) => new RegExp(`(^|[\\s;&|(])(?:[^\\s;&|()"']*/)?(${n})(?:\\s+(?:${switches(n, s, l)})(?=\\s))*(?=\\s)`, 'g'));
-/** The command line with these switches (and the wrapper's folder) taken out: `/usr/bin/env -C <dir> gh …` -> `env gh …`.
- *  For matching only, never to be run. */
-function plainWrappers(cmd) { return WRAPPER_SWITCHES.reduce((s, re) => s.replace(re, '$1$2'), String(cmd || '')); }
+  .map(([n, s, l]) => new RegExp(`(^|[\\s;&|(])(?:[^\\s;&|()"']*/)?(${n})(?:\\s+(?:${switches(n, s, l)})(?=\\s))*[ \\t]+`, 'g'));
+/** The command line without these wrappers and their switches: `/usr/bin/env -C <dir> gh …` -> `gh …` (a rule whose pattern
+ *  steps over no wrapper holds too). A value that is a substitution goes with its switch, so a caller asks about BOTH lines,
+ *  the one given and this one. For matching only, never to be run. */
+function plainWrappers(cmd) { return WRAPPER_SWITCHES.reduce((s, re) => s.replace(re, '$1'), String(cmd || '')); }
 
 module.exports = { segments, words, writeTargets, fromShellPath, commandWords, plainWrappers };

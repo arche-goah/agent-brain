@@ -579,8 +579,16 @@ process.stdin.on('end', () => {
   // the same line without the switches of env, sudo and their like: every rule is asked about both
   const plain = plainWrappers(stripped);
   const onCommand = (re) => re.test(stripped) || (plain !== stripped && re.test(plain));
+  // a script behind `env -C <dir>` is named from that folder
+  const envDir = (/(?:^|[\s;&|(])env\s(?:[^;&|\n]*?\s)?(?:-C\s*|--chdir[=\s]\s*)(?:"([^"$`\n]+)"|'([^'\n]+)'|([^\s;&|()"'`$]+))/.exec(stripped) || []).slice(1).find(Boolean);
+  const longRun = () => {
+    const { longRunScript } = require('./long-runs.cjs');
+    const ask = (line, dir) => longRunScript(line, project, transcript, dir);
+    return ask(stripped, hinCwd) || (plain !== stripped ? ask(plain, hinCwd) || (envDir && ask(plain, path.resolve(hinCwd || project, envDir))) : null) || null;
+  };
   let held = false;
-  const onlyHelp = !!cmd && helpOnly(cmd);
+  // help in another folder is help too; a folder given as a substitution would run
+  const onlyHelp = !!cmd && helpOnly(cmd.replace(/^\s*env\s+(?:-C\s*|--chdir=)[^\s$`;&|()"'\\]+\s+/, ''));
   for (const r of rules) {
     if (onlyHelp && r.target !== 'path') continue;
     const hit = r.test ? r.test(stripped, filePath) || (plain !== stripped && r.test(plain, filePath))
@@ -647,7 +655,7 @@ process.stdin.on('end', () => {
   // PowerShell too (Windows review of #691): long-runs.cjs learns from a PowerShell run, so the hold reads it as well
   if (!background && !marker && isShell(hinTool)) {
     let lr = null;
-    try { lr = require('./long-runs.cjs').longRunScript(plain, project, transcript, hinCwd); } catch (_) {}
+    try { lr = longRun(); } catch (_) {}
     if (lr) {
       console.log(JSON.stringify({
         hookSpecificOutput: {
@@ -667,7 +675,7 @@ process.stdin.on('end', () => {
   // next time. Not said when the command is a long run the marker opens, nor for a file write (it carries no marker).
   if (marker && !held && isShell(hinTool)) {
     let lr = null;
-    if (!background) { try { lr = require('./long-runs.cjs').longRunScript(plain, project, transcript, hinCwd); } catch (_) {} }   // CHECK-OK: unreadable long-run list = the note may be said, it holds nothing
+    if (!background) { try { lr = longRun(); } catch (_) {} }   // CHECK-OK: unreadable long-run list = the note may be said, it holds nothing
     if (!lr) {
       console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext:
         'mechanism-guard: none of its rules holds this command - the MECHANISM-OK marker was not needed here; leave it ' +
