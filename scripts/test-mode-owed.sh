@@ -94,13 +94,23 @@ work in; [ "$held" = 3 ] && ok "an event inside the asking turn leaves the hold"
 rm -rf "$T/brain/.claude-state/mode-owed"; ev AskUserQuestion ",$Q" | node "$MO" post
 printf '{"type":"user","timestamp":"2026-11-23T10:07:00Z","origin":{"kind":"task-notification"},"message":{"role":"user","content":"%s"}}\n' "$N" >> "$T/t.jsonl"
 work wake; [ "$held" = 0 ] && ok "a turn a background task opened is not held" || bad "background turn: $held of 4 held"
-[ -e "$ST" ] && ok "... and the debt stays for the turn end" || bad "the background turn dropped the debt"
+[ -e "$ST" ] && ok "... and the debt stays for the next prompt" || bad "the background turn dropped the debt"
+turn_end() { printf '{"session_id":"s1","transcript_path":"%s","cwd":"%s","stop_hook_active":false}' "$TP" "$B" | node "$MO" stop; }
+out=$(turn_end); [ -z "$out" ] && ok "... nor is its turn end held" || bad "turn end of a background turn held: $out"
 mv "$T/keep.jsonl" "$T/t.jsonl"; rm -rf "$T/brain/.claude-state/mode-owed"
 # eight calls of one message run their hooks at the same time: each held one passes when it is re-issued
 ev AskUserQuestion ",$Q" | node "$MO" post; ev Bash ',"tool_input":{"command":"free"}' | node "$AG" > /dev/null
 for i in 1 2 3 4 5 6 7 8; do ev Bash ",\"tool_input\":{\"command\":\"par$i\"}" | node "$AG" > "$T/par$i" & done; wait
 n=$(grep -l MODE-OWED "$T"/par[1-8] | wc -l | tr -d ' '); work par; for i in 5 6 7 8; do out=$(ev Bash ",\"tool_input\":{\"command\":\"par$i\"}" | node "$AG"); case "$out" in *MODE-OWED*) held=$((held+1));; esac; done
 [ "$n" = 8 ] && [ "$held" = 0 ] && ok "eight calls held at the same time all pass when re-issued" || bad "parallel: $n of 8 held, $held held again"
+# a second answered round starts anew: one free call, and what round 1 held is held again
+ev AskUserQuestion ",$Q" | node "$MO" post; out=$(ev Bash ',"tool_input":{"command":"free2"}' | node "$AG"); out2=$(ev Bash ',"tool_input":{"command":"par1"}' | node "$AG")
+case "$out|$out2" in *MODE-OWED*"|"*) bad "the second round has no free call";; *"|"*MODE-OWED*) ok "a second round has its free call and holds round 1's calls again";; *) bad "a call held in round 1 passes in round 2";; esac
+# the turn end was held once, the operator asks again, nothing more is open: the question is owed again, once
+out=$(turn_end); case "$out" in *MODE-OWED*) ;; *) bad "control: the first turn end is not held";; esac
+cp "$T/t.jsonl" "$T/keep.jsonl"; user "anything else open for me?" 2099-01-01T00:00:00Z >> "$T/t.jsonl"
+out=$(turn_end); case "$out" in *MODE-OWED*) ok "asked again after a held turn end: the question is owed again";; *) bad "asked again after a held turn end: lost";; esac
+mv "$T/keep.jsonl" "$T/t.jsonl"
 # another session's debt is not touched
 ev Bash ',"tool_input":{"command":"other"}' | sed 's/"session_id":"s1"/"session_id":"s9"/' | node "$AG" > /dev/null; ev AskUserQuestion ",$QM" | sed 's/"session_id":"s1"/"session_id":"s9"/' | node "$MO" post
 [ -e "$ST" ] && ok "a second session's mode question leaves this one's debt" || bad "a second session cleared this one's debt"

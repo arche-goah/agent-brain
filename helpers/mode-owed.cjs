@@ -20,7 +20,7 @@
  *          tools and a call that opens a dialog of its own (an ask rule, hook or permission data) pass uncounted; after
  *          BUDGET other calls every further one is held: the remaining questions or the mode question NOW, the work after it.
  *          Only while the operator's asking turn runs (askWindow): a finished background task that wakes the run has nobody
- *          there to answer, and the debt waits for the turn end or the next prompt (Windows review of #1360: 6 of 6 held).
+ *          there to answer, and the debt waits for the next prompt (Windows review of #1360: 6 of 6 held).
  *   stop   Stop check (stop-dispatcher row MODE-OWED): a turn end with the mode question owed is held once; a newer
  *          operator prompt that did not ask what is open ends the debt instead.
  * AT ONCE (2027-01-01, macOS instance; the operator, translated: "no continue-autonomously question came. Further dialogs must
@@ -134,9 +134,13 @@ function pre(input, r, opensDialog) {
 function stop(input) {
   const r = root(input);
   const s = load(r, input);
-  if (!s || !s.owed || input.stop_hook_active || s.stopHeld) return null;
-  if (released(input, r, s) && settle(input, r)) return null;
-  save(r, input, { ...s, stopHeld: true });
+  if (!s || !s.owed || input.stop_hook_active) return null;
+  const newer = released(input, r, s);
+  if (newer && settle(input, r)) return null;
+  if (s.stopHeld && !newer) return null;   // once per prompt that asked; asked again, its turn end owes the question again
+  // answered in other words ("go on autonomously"), or a turn a background task opened: as in pre (third read of #1360)
+  if (!asking(input, r)) return null;
+  save(r, input, { ...s, stopHeld: true, at: new Date().toISOString() });
   return 'MODE-OWED: this turn ends with the mode question owed - the operator opened a question dialog and answered a round, '
     + 'and "continue autonomously?" was never asked. Ask the remaining collected questions (all at once), then the mode '
     + 'question alone, last, as the mode-confirm question (header mode-confirm, interactive option last). Re-issue to pass.';
