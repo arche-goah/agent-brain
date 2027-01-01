@@ -18,16 +18,17 @@
  * peer after a block - a session that read the block and decided the peer only reads is not held again on every
  * turn. One SendMessage to the peer ends it for the session for good.
  *
- * A HELPER'S OPEN ITEM (2026-12-31): a helper session (session-scope.cjs) whose closing reply leaves something only the
- * operator can settle, in a turn that sent its main session nothing, is held the same way: the main session judges
- * whether it is really the operator's, asks once for all helpers, or answers itself (operator 2026-12-06, translated:
- * "nothing stays lying at the helper, it is carried to the main session"). The text alone did not carry it. An instance
- * alpha held 63 turn ends in 26 days on two readings; read case by case, "a blocker line" caught 3 of 33 (a helper
- * waiting for its next order, a run in the background) and is not ported; "needs the operator" caught 8 of 30, the rest
- * were words ("on your word", "questions to you"). So only a need in the present counts, and a sentence that names the
- * main session is already on its way: replayed over 1240 turn ends of helpers, 5 holds instead of 63, 3 of them true.
+ * A HELPER'S OPEN ITEM (2026-12-31), a RECORD, no hold: a helper session (session-scope.cjs) whose closing reply leaves
+ * something only the operator can settle, in a turn that sent its main session nothing. The main session judges whether it is
+ * really the operator's, asks once for all helpers, or answers itself (operator 2026-12-06, translated: "nothing stays lying
+ * at the helper, it is carried to the main session"). The text alone did not carry it. helperItems() hands it to the main
+ * session before its next reply (inbox-hint.cjs), so it arrives also when the helper forgets. Why no hold: nothing here is
+ * irreversible, and the reading is thin (Windows review of #1350). An instance alpha held 63 turn ends in 26 days; read case
+ * by case, "a blocker line" caught 3 of 33 and is not ported, "needs the operator" 8 of 30. So only a need in the present
+ * counts, and a sentence that names the main session is already on its way: replayed over 1240 turn ends of helpers, 5 notes,
+ * 3 of them true. Whether it should hold is decided when about 20 recorded cases are read.
  * Words are data: `needs_operator` in templates/rules-instance/session-kinds.json, joined with the brain's own file;
- * without the brain's file this half is silent. Once per turn, no cooldown: one message ends it, the re-issue passes.
+ * without the brain's file this half is silent.
  *
  * Measurement: every decision -> .claude-state/peer-talk-gate.jsonl {at, session, decision, peers}; the last block
  * per session and peer in .claude-state/peer-talk-gate-last.json (the cooldown). Fails open.
@@ -93,6 +94,23 @@ function uncarried(root, input, all) {
   return said && !talkedWith(talkedTo(input.transcript_path, true), main) ? { main, said: said.trim().slice(0, 120) } : null;
 }
 
+/** What helpers left for the operator and this main session was not told yet: [{helper, said}]. Telling it is recorded: each comes once. */
+function helperItems(root, session) {
+  let recs;
+  try {
+    recs = fs.readFileSync(path.join(root, '.claude-state', 'peer-talk-gate.jsonl'), 'utf8').split('\n').filter((l) => l.includes(session))
+      .flatMap((l) => { try { return [JSON.parse(l)]; } catch (e) { return []; } });  // CHECK-OK: a torn line names nothing
+  } catch (e) { return []; }  // CHECK-OK: no record yet = no helper left anything
+  const fresh = new Map(); const told = new Set();
+  for (const r of recs.filter((x) => x.to === session)) {
+    const key = `${r.session} ${r.helper_item}`;
+    if (r.decision === 'helper-item-told') { for (const k of fresh.keys()) told.add(k); fresh.clear(); }
+    else if (r.decision === 'helper-item' && !told.has(key)) fresh.set(key, { helper: r.helper, said: r.helper_item });
+  }
+  if (fresh.size) log(root, { decision: 'helper-item-told', to: session });
+  return [...fresh.values()];
+}
+
 function decide(input, now) {
   const root = process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
   let peers = [];
@@ -102,16 +120,7 @@ function decide(input, now) {
     if (!me) return null;
     let left = null;
     try { left = uncarried(root, input, all); } catch (e) { left = null; }  // CHECK-OK: an unreadable transcript holds nobody, as the rest of this gate; the overlap half below still runs
-    if (left) {
-      log(root, { session: input.session_id, decision: 'block', helper_item: left.said, peers: [left.main.name] });
-      return {
-        decision: 'block',
-        reason: 'PEER-TALK-GATE: this helper leaves something for the operator and did not tell its main session.\n'
-          + `Peers not messaged: ${left.main.name}, about "${left.said}"\n`
-          + `SendMessage to ${left.main.name}: what is open, what it needs and by when. The main session judges whether it is `
-          + 'the operator\'s and asks them, or answers itself. Then write the whole closing message again.',
-      };
-    }
+    if (left) log(root, { session: input.session_id, decision: 'helper-item', helper: me.name, to: left.main.id, helper_item: left.said });
     peers = all.filter((s) => s.id !== input.session_id && overlaps(me, [s], now).length);
   } catch (e) { return null; }
   if (!peers.length) return null;
@@ -155,4 +164,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { decide, openForOperator, COOLDOWN_MIN };
+module.exports = { decide, openForOperator, helperItems, COOLDOWN_MIN };

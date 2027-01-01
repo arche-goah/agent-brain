@@ -128,9 +128,10 @@ session. `switch <kind> [project]` works the same way.
   order when a part is missing, the quote is not the operator's own in that session, or the place of the finished result is no
   whole path.
 - **A helper** tells its main session what only the operator can settle. When its closing reply leaves such a point and the main
-  session got no message in that turn, the turn end is held once (`helpers/peer-talk-gate.cjs`). The words that mean "needs the
-  operator" are data: `needs_operator` (`says`, `unless`) in `.claude/rules/session-kinds.json`, joined with the English ones of the
-  core. A brain that works in another language adds its own there.
+  session got no message in that turn, it is recorded (`helpers/peer-talk-gate.cjs`) and the main session gets it before its next
+  reply; nothing is held. The words that mean "needs the operator" are data: `needs_operator` (`says`, `unless`) in
+  `.claude/rules/session-kinds.json`, joined with the English ones of the core. A brain that works in another language adds its
+  own there.
 - **A main session that closes** hands over: the skill `session-close` names the helper that leads from then on (a free one first,
   then the one started first), and the other helpers follow it.
 
