@@ -26,7 +26,11 @@ const fs = require('fs');
 const path = require('path');
 
 const j = (...p) => p.join('');
-const WIN_API = `(?:${[['Send', 'Input'], ['keybd', '_event'], ['mouse', '_event'], ['SetCursor', 'Pos'], ['Send', 'Keys'],
+// Dear ImGui names its layout cursor (where the next widget is drawn) like the Win32 pointer call; a UI source edit was
+// held for it (reported 2026-12-31). Exactly the `ImGui` namespace is exempt: other namespaces (a Win32 binding under any
+// name), members of objects and the bare name stay held.
+const LAYOUT_CURSOR = `(?<!\\bImGui::)${j('SetCursor', 'Pos')}`;
+const WIN_API = `(?:${[['Send', 'Input'], ['keybd', '_event'], ['mouse', '_event'], [LAYOUT_CURSOR], ['Send', 'Keys'],
   ['SetForeground', 'Window'], ['App', 'Activate']].map((p) => j(...p)).join('|')})`;
 // How code uses such a name, form by form (review of #1189: called, reached, typed or quoted were not all - six calls that
 // were held before passed). A name in a sentence, in a list of names or between backticks is text about it. A new form

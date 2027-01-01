@@ -491,10 +491,17 @@ process.stdin.on('end', () => {
     }
     if (verdict && shared && !marker) {
       const who = presence ? `\nWho works here: ${presence.peers.map((p) => `${p.name} (${p.why})`).join('; ')}.` : '';
+      // git refuses a partial commit while a merge is open, so "commit by path" is no form that passes there
+      const instead = call.sub === 'commit' && op === 'MERGE_HEAD'
+        ? 'no by-path form exists during a merge (git refuses a partial commit): finish the merge with the marker below,\n  after `git status` shows only your own changes staged'
+        : verdict.instead;
+      // a claim is named only where it lifts the refusal: `commit` and `add` keep the count rule (see above)
+      const claim = ['commit', 'add'].includes(call.sub) ? ''
+        : `A claim (\`node core/helpers/session-areas.cjs claim ${top}\`) makes the checkout this session's, unless a peer's\n` +
+          `session folder or claim is in it.\n\n`;
       deny(`SHARED WORKING COPY (${top}): another claude session works on this machine, and this checkout is not private to\n` +
-        `this session (one index, one HEAD for both).${who}\n\n  ${verdict.was}\n\nThe form that passes:\n  ${verdict.instead}\n\n` +
-        `A claim (\`node core/helpers/session-areas.cjs claim ${top}\`) makes the checkout this session's, unless a peer's\n` +
-        `session folder or claim is in it.\n\n` +
+        `this session (one index, one HEAD for both).${who}\n\n  ${verdict.was}\n\nThe form that passes:\n  ${instead}\n\n` +
+        claim +
         `If this really has to run as written: repeat with "# MECHANISM-OK: <justification>" — then finish what it starts in the\n` +
         `same turn, so the other session never meets a half-done state.`, project, cmd);
     }

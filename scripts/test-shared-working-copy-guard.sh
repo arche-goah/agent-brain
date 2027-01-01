@@ -133,6 +133,24 @@ probe "private worktree, claude/s/<n>/scratchpad shape without uid" "$TWO" "git 
 NEARS="$TMP/claude/s/1/repo"; mkdir -p "$(dirname "$NEARS")"; git -C "$REPO" worktree add -q "$NEARS" -b fixture-near-s; NEARS_N=$(native "$NEARS")
 probe "claude/s/<n> without the scratchpad segment is no scratchpad" "$TWO" "git -C $NEARS_N cherry-pick abc" block
 probe "look-alike dir is no scratchpad" "$TWO" "git -C $LOOK_N commit -m x"                         block
+# A merge is finished there by a whole-index `git commit --no-edit` (measured 2027-01-01 on a Windows instance), also with
+# the path as Windows writes it.
+probe "private worktree without uid: commit --no-edit finishing a merge" "$TWO" "git -C $PRIVSW_N commit --no-edit" allow
+if command -v cygpath >/dev/null 2>&1; then   # backslashes as Windows writes them (`\\` is the JSON-style escape probe() reads)
+  PRIVSW_B=$(cygpath -w "$PRIVSW" | sed 's/\\/\\\\/g')
+  probe "  ... the same path with backslashes" "$TWO" "git -C \\\"$PRIVSW_B\\\" commit --no-edit" allow
+fi
+# The refusal of a whole-index call offers no claim: the claim does not lift the count rule for `commit` and `add`.
+probe "whole-index commit, two sessions" "$TWO" "git -C $REPO_N commit -m x" block
+case "$LAST_OUT" in *'session-areas.cjs claim'*) bad "the commit refusal still offers a claim: $LAST_OUT" ;; *) ok "the commit refusal offers no claim" ;; esac
+probe "rebase, two sessions" "$TWO" "git -C $REPO_N rebase origin/main" block
+case "$LAST_OUT" in *'session-areas.cjs claim'*) ok "the rebase refusal still offers the claim" ;; *) bad "the rebase refusal lost the claim: $LAST_OUT" ;; esac
+# An own merge that is open: git refuses a partial commit there, so "commit by path" is no form that passes.
+NEARS_GD=$(git -C "$NEARS" rev-parse --absolute-git-dir)
+git -C "$NEARS" rev-parse HEAD > "$NEARS_GD/MERGE_HEAD"; echo sess-A > "$NEARS_GD/claude-op-owner"
+probe "own open merge, commit --no-edit in a shared checkout" "$TWO" "git -C $NEARS_N commit --no-edit" block
+case "$LAST_OUT" in *'commit by path: '*) bad "the merge refusal names a by-path commit git refuses: $LAST_OUT" ;; *'finish the merge'*) ok "the merge refusal names the marker form" ;; *) bad "unexpected merge refusal: $LAST_OUT" ;; esac
+rm -f "$NEARS_GD/MERGE_HEAD" "$NEARS_GD/claude-op-owner"
 probe "two sessions, not this repo"  "$TMP_N/x;$TMP_N/y" "git -C $REPO_N commit -m x"                   block
 probe "count without cwd (windows)"  "-;-"  "git -C $REPO_N commit -m x"                            block
 
