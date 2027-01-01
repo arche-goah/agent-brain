@@ -159,4 +159,26 @@ hold_file br2 '{"hold_until": "2999-01-01", "reason": "show day"}\n'; held "an e
 rm -f "$T/stubcore/scripts/core-update-hold.sh"
 fresh nr; held "a missing hold reader holds (fail closed)" nr "core/scripts/core-update-hold.sh is missing*"
 
+# What is behind is asked of the reader brain-update.sh uses: a plugin this brain has switched off is behind nothing - else the
+# start launched an update for it every time (deep read of #1353). The real block, with a stub gh that serves the pins.
+UPD="$(sed -n '/^upd=\$(BOOT_CORE_ALPHA/,/^PY$/p' "$SRC")"
+[ -n "$UPD" ] || { echo "FAIL the block that names what is behind is not in session-bootup.sh"; fail=1; }
+mkdir -p "$T/bin" "$T/cfg/plugins" "$T/pin/.claude"
+printf '{"plugins":[{"name":"suite","source":{"ref":"v1.1.0"}}]}' | "$PY" -c 'import base64,sys; print(base64.b64encode(sys.stdin.buffer.read()).decode())' > "$T/bin/pins"
+printf '%s\n' '#!/bin/sh' 'cat "$(dirname "$0")/pins"' > "$T/bin/gh"; chmod +x "$T/bin/gh"
+printf '{"enabledPlugins":{"suite@mk":true},"extraKnownMarketplaces":{"mk":{"source":{"repo":"acme/mk"}}}}' > "$T/cfg/settings.json"
+printf '{"plugins":{"suite@mk":[{"scope":"user","version":"1.0.0"}]}}' > "$T/cfg/plugins/installed_plugins.json"
+behind() { # $1 the project's enabledPlugins, $2 those of settings.local.json -> what the block says is behind
+  printf '{"enabledPlugins":%s}' "$1" > "$T/pin/.claude/settings.json"; printf '{"enabledPlugins":%s}' "$2" > "$T/pin/.claude/settings.local.json"
+  printf '%s\n)\nprintf %%s "$upd"\n' "$UPD" > "$T/upd.sh"
+  (cd "$T/pin" && env PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR="$T/cfg" PY="$PY" HERE="$HERE/../helpers" bash -c 'core_alpha=""; boot_mark() { :; }; . "$1"' _ "$T/upd.sh")
+}
+case "$OSTYPE" in
+  msys*|cygwin*) echo "SKIP what is behind: Python starts no shell stub as gh on Windows" ;;
+  *)
+    check "a plugin on at user level and behind its pin is named" "$(behind '{}' '{}')" "*suite 1.0.0 -> v1.1.0*"
+    check "... not when the project has it off" "$(behind '{"suite@mk":false}' '{}')" ""
+    check "... nor when only settings.local.json has it off" "$(behind '{"suite@mk":true}' '{"suite@mk":false}')" "" ;;
+esac
+
 [ "$fail" = 0 ] && echo "bootup-auto-update: all cases pass" || { echo "bootup-auto-update: FAILURES"; exit 1; }

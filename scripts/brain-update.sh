@@ -63,7 +63,7 @@ CFG="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 changed=0; plugin_moved=0; failed=0; alpha_stack=""
 mkt_failed=""; plug_failed=""   # marketplaces / plugins this run could not refresh (their cached state is not a pin)
 
-# -- settings readers (project + user merged) ---------------------------------
+# -- settings readers (user, project, local; the later one wins) ---------------------------------
 # Every reader ends in `tr -d '\r'`: Windows Python writes CRLF to pipes, and MSYS
 # `$(...)` only strips the TRAILING CR — in a multi-line list every item except the
 # last keeps its `\r` through word splitting, so plugin-id lookups fail silently
@@ -73,18 +73,20 @@ mkt_failed=""; plug_failed=""   # marketplaces / plugins this run could not refr
 # One reader of the layers (scripts/settings_layers.py): what the brain switches off stays off although the user layer has it
 # on, and settings.local.json counts. A `<your-org>` of the template that nobody filled in names nothing: a new brain on a
 # machine with brain-core-next at user level read as "both channels enabled" and its first update ended there (2026-12-31).
-_layers() { # $1 = marketplaces | plugins
+_layers() { # $1 = marketplaces | plugins | unfilled
   "$PY" -c '
 import sys
 sys.path.insert(0, sys.argv[1])
 import settings_layers as L
-if sys.argv[2] == "plugins":
+kind = sys.argv[2]
+if kind != "marketplaces":
     names = [k for k, v in L.enabled_plugins(".").items() if v]
 else:
     names = dict.fromkeys(n for p, _ in reversed(L.layers(".")) for n in ((L.read(p) or {}).get("extraKnownMarketplaces") or {}))
-print("\n".join(n for n in names if "<" not in n))
+print("\n".join(n for n in names if ("<" in n) == (kind == "unfilled")))
 ' "$SELF" "$1" | tr -d '\r'
 }
+unfilled_plugins() { _layers unfilled; }   # the template's `brain-core@<your-org>`, still as shipped
 marketplaces() { _layers marketplaces; }
 enabled_plugins() { _layers plugins; }
 
@@ -163,9 +165,11 @@ echo "=== brain-update: $BRAIN ==="
 # known marketplace nor an enabled plugin cannot be running this script.
 mkts=$(marketplaces)
 plugs=$(enabled_plugins)
+unfilled=$(unfilled_plugins)
+[ -z "$unfilled" ] || echo "NOTE not filled in, left out: ${unfilled//$'\n'/, } (.claude/settings.json) - put your marketplace's name in place of <...>"
 if [ -z "$mkts" ] && [ -z "$plugs" ]; then
   echo "FAIL no marketplaces AND no enabled plugins read from the settings — nothing was updated."
-  echo "     Either the settings are unreadable or $PY does not run; this is NOT an up-to-date brain."
+  [ -n "$unfilled" ] || echo "     Either the settings are unreadable or $PY does not run; this is NOT an up-to-date brain."
   exit 1
 fi
 

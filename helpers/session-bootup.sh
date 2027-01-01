@@ -168,16 +168,19 @@ fi
 # operator before running it (check always, update only after an OK). Offline or
 # no gh: silently skipped — a missing answer is not a finding.
 boot_mark machine-profile+submodules
-upd=$(BOOT_CORE_ALPHA="$core_alpha" "$PY" - <<'PY' 2>/dev/null
+upd=$(BOOT_CORE_ALPHA="$core_alpha" BOOT_SCRIPTS="$HERE/../scripts" "$PY" - <<'PY' 2>/dev/null
 import json, os, subprocess, sys
+sys.path.insert(0, os.environ["BOOT_SCRIPTS"])
+import settings_layers
 def load(p):
     try:
         with open(p, encoding="utf-8") as f: return json.load(f)
     except Exception: return {}
 cfg = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
 proj, user = load(".claude/settings.json"), load(os.path.join(cfg, "settings.json"))
-enabled = {k for s in (proj, user)
-           for k, v in (s.get("enabledPlugins") or {}).items() if v}
+# the same reader brain-update.sh asks: with an own one the start offered an update for a plugin the brain switches off, and
+# launched it again at every start (deep read of #1353)
+enabled = {k for k, v in settings_layers.enabled_plugins(".").items() if v}
 # Every plugin's pin comes from ITS OWN marketplace - the part after "@" in the enabled id, looked up in
 # extraKnownMarketplaces. Measured 2026-11-02 on the macOS instance after the core moved to the public
 # marketplace: the first marketplace listed was read for every pin, so the private one's old core pin

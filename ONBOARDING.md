@@ -115,8 +115,8 @@ duplicate with `claude plugin uninstall <plugin>@your-org --scope project` (or
 `--scope user` — keep the one you decided on).
 
 **Which scope is the instance's decision.** Nothing in the core requires one: the
-updater reads the enabled plugins from the project `settings.json` AND the user config,
-and bootup, hooks and cache paths hang off the plugin, not off the scope. Choose by how
+updater reads the enabled plugins from the user config, the project `settings.json` and
+`settings.local.json` (the later one wins), and bootup, hooks and cache paths hang off the plugin, not off the scope. Choose by how
 the machine is used:
 
 - **`user` (the default) when Claude starts in more than one directory on that machine** —

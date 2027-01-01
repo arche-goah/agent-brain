@@ -238,16 +238,19 @@ esac; fi
 
 # 2b. the other channel at user level (trial in a new brain, 2026-12-31): the template's unfilled placeholder is no channel,
 #     and what the brain itself switches off is off; two that are really on are still refused.
-both() { # $1 name, $2 the brain's enabledPlugins
+both() { # $1 name, $2 the brain's enabledPlugins, $3 those of settings.local.json
   mk_brain "$1" v2.0.0 2.0.0 "mk" ""
   printf '{"extraKnownMarketplaces":{"mk":{},"<your-org>":{}},"enabledPlugins":%s}\n' "$2" > "$SB/$1/.claude/settings.json"
   printf '{"enabledPlugins":{"brain-core-next@mk":true}}\n' > "$SB/$1.cfg/settings.json"
+  [ -z "$3" ] || printf '{"enabledPlugins":%s}\n' "$3" > "$SB/$1/.claude/settings.local.json"
   run_brain "$1"
 }
-for c in 'unfilled|{"brain-core@<your-org>":true}|no' 'offhere|{"brain-core-next@mk":false,"brain-core@mk":true}|no' 'reallyboth|{"brain-core@mk":true}|yes'; do
-  n=${c%%|*}; r=${c#*|}; want=${r##*|}
-  out=$(both "$n" "${r%|*}"); got=no; case "$out" in *"both brain-core AND"*) got=yes ;; esac
-  case "$out" in *"<your-org>"*) got="placeholder named" ;; esac
+for c in 'unfilled|{"brain-core@<your-org>":true}||no' 'offhere|{"brain-core-next@mk":false,"brain-core@mk":true}||no' \
+  'offlocal|{"brain-core@mk":true}|{"brain-core-next@mk":false}|no' 'reallyboth|{"brain-core@mk":true}||yes'; do
+  IFS='|' read -r n here local want <<< "$c"
+  out=$(both "$n" "$here" "$local"); got=no; case "$out" in *"both brain-core AND"*) got=yes ;; esac
+  note=no; case "$out" in *"NOTE not filled in, left out: brain-core@<your-org>"*) note=yes ;; esac
+  [ "$note" = "$([ "$n" = unfilled ] && echo yes || echo no)" ] || got="placeholder note: $note"
   [ "$got" = "$want" ] && ok "two channels, $n: refused = $want" || bad "two channels, $n: refused = $got, wanted $want: $(printf %s "$out" | tail -3)"
 done
 
