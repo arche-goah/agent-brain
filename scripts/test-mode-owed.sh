@@ -54,11 +54,24 @@ cp "$T/t.jsonl" "$T/keep.jsonl"; user "fix the readme" 2099-01-01T00:00:00Z >> "
 held=0; for i in 1 2 3; do out=$(ev Bash ",\"tool_input\":{\"command\":\"n$i\"}" | node "$AG"); case "$out" in *MODE-OWED*) held=$((held+1));; esac; done
 [ "$held" = 0 ] && ok "a newer operator prompt ends the debt" || bad "held $held after a newer prompt"
 mv "$T/keep.jsonl" "$T/t.jsonl"; rm -f "$T/brain/.claude-state/mode-owed.json"
-# the newer prompt asks again what is open: its first lookup is not held, and a turn end without a call owes nothing
+ev AskUserQuestion ",$Q" | node "$MO" post
+cp "$T/t.jsonl" "$T/keep.jsonl"; user "fix the readme" 2099-01-01T00:00:00Z >> "$T/t.jsonl"
+out=$(printf '{"session_id":"s1","transcript_path":"%s","cwd":"%s","stop_hook_active":false}' "$TP" "$B" | node "$MO" stop)
+[ -z "$out" ] && ok "a newer plain prompt answered without a call owes nothing at the turn end" || bad "turn end held after a newer prompt: $out"
+mv "$T/keep.jsonl" "$T/t.jsonl"; rm -f "$T/brain/.claude-state/mode-owed.json"
+# a debt left from an earlier prompt is not renewed by an ordinary question of a newer one
+ev AskUserQuestion ",$Q" | node "$MO" post
+cp "$T/t.jsonl" "$T/keep.jsonl"; user "fix the readme" 2099-01-01T00:00:00Z >> "$T/t.jsonl"
+ev AskUserQuestion ",$Q" | node "$MO" post
+grep -qs '"owed":true' "$T/brain/.claude-state/mode-owed.json" && bad "an ordinary question renewed the old debt" || ok "an ordinary question of a newer prompt does not renew the old debt"
+mv "$T/keep.jsonl" "$T/t.jsonl"; rm -f "$T/brain/.claude-state/mode-owed.json"
+# the newer prompt asks again what is open: its lookups are not held, and with nothing more open the turn still owes the question
 ev AskUserQuestion ",$Q" | node "$MO" post
 cp "$T/t.jsonl" "$T/keep.jsonl"; user "what is open for me?" 2099-01-01T00:00:00Z >> "$T/t.jsonl"
+held=0; for i in 1 2 3; do out=$(ev Bash ",\"tool_input\":{\"command\":\"look$i\"}" | node "$AG"); case "$out" in *MODE-OWED*) held=$((held+1));; esac; done
+[ "$held" = 0 ] && ok "asked again what is open: the lookups are not held" || bad "asked again: $held lookups held"
 out=$(printf '{"session_id":"s1","transcript_path":"%s","cwd":"%s","stop_hook_active":false}' "$TP" "$B" | node "$MO" stop)
-[ -z "$out" ] && ok "a newer prompt answered without a call owes nothing at the turn end" || bad "turn end held after a newer prompt: $out"
+case "$out" in *MODE-OWED*) ok "asked again, nothing more open: the turn end still owes the mode question";; *) bad "the closing mode question was lost: '$out'";; esac
 ev AskUserQuestion ",$Q" | node "$MO" post; grep -qs '"owed":true' "$T/brain/.claude-state/mode-owed.json" && ok "its answers owe the mode question anew" || bad "the second dialog owes nothing"
 mv "$T/keep.jsonl" "$T/t.jsonl"; rm -f "$T/brain/.claude-state/mode-owed.json"
 # "stay interactive" answered: one more question in the same turn owes no second mode question
@@ -66,6 +79,9 @@ cp "$T/t.jsonl" "$T/keep.jsonl"
 node -e 'const q="Continue autonomously?",t="2026-11-23T10:0";const a={type:"assistant",timestamp:t+"6:00Z",message:{role:"assistant",content:[{type:"tool_use",id:"m1",name:"AskUserQuestion",input:{questions:[{question:q,header:"mode-confirm",options:[{label:"Go on autonomously"},{label:"Stay interactive"}]}]}}]}};const u={type:"user",timestamp:t+"7:00Z",toolUseResult:{answers:{[q]:"Stay interactive"}},message:{role:"user",content:[{type:"tool_result",tool_use_id:"m1",content:"Your questions have been answered: \""+q+"\"=\"Stay interactive\"."}]}};console.log(JSON.stringify(a)+"\n"+JSON.stringify(u))' >> "$T/t.jsonl"
 ev AskUserQuestion ",$Q" | node "$MO" post
 grep -qs '"owed":true' "$T/brain/.claude-state/mode-owed.json" && bad "owed again after 'stay interactive'" || ok "after 'stay interactive' nothing is owed"
+rm -f "$T/brain/.claude-state/mode-owed.json"; user "what is open for me?" 2026-11-23T10:08:00Z >> "$T/t.jsonl"
+ev AskUserQuestion ",$Q" | node "$MO" post
+grep -qs '"owed":true' "$T/brain/.claude-state/mode-owed.json" && bad "the next prompt owed it after 'stay interactive'" || ok "... nor does the next prompt that asks what is open"
 mv "$T/keep.jsonl" "$T/t.jsonl"; rm -f "$T/brain/.claude-state/mode-owed.json"
 # a dialog the operator did not open: no "what is open" prompt
 user "fix the readme" 2026-11-23T11:00:00Z > "$T/t2.jsonl"

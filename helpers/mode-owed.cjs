@@ -74,7 +74,11 @@ function post(input) {
   const qs = (input.tool_input && input.tool_input.questions) || [];
   if (asksModeQ(r, qs)) { delete st[sid(input)]; save(r, st); return; }
   const prev = st[sid(input)];
-  if (!prev && !dialogOpened(input.transcript_path || '', r)) return;
+  // a debt left from an earlier prompt is not renewed by an ordinary question of a newer one (deep read of #1360)
+  if (!(prev && !released(input, r, prev)) && !dialogOpened(input.transcript_path || '', r)) {
+    if (prev) { delete st[sid(input)]; save(r, st); }
+    return;
+  }
   st[sid(input)] = { owed: true, round: String(input.tool_use_id || Date.now()), calls: 0, heldCalls: [], stopHeld: false,
     at: new Date().toISOString() };
   save(r, st);
@@ -87,11 +91,18 @@ const HOLD = 'MODE-OWED: the operator opened a question dialog and a question ro
   + 'question (header mode-confirm, interactive option last, with the short explanation of the modes). Everything else the answers '
   + 'set off - edits, tests, commits, PRs - comes after its answer. (Measured 2027-01-01: the operator waited 3 min 20 s for it.)';
 
-/** Any newer operator prompt ends the dialog the debt belonged to; one that asks again what is open owes it anew with its answers. */
+/** Any newer operator prompt frees the calls. The debt itself ends with it only when that prompt does not ask again what is
+ *  open: "anything else open?" with nothing more open still closes with the mode question (settle; deep read of #1360). */
 function released(input, r, s) {
   let rows = []; try { rows = require('./autonomous-mode.cjs').promptModes(input.transcript_path || '', r); } catch (e) { rows = []; }
   const last = rows.filter((x) => !x.answer).pop();
   return Boolean(last && last.at && Date.parse(s.at) < last.at);
+}
+
+function settle(input, r, st) {
+  if (dialogOpened(input.transcript_path || '', r) !== false) return false;
+  delete st[sid(input)];
+  return true;
 }
 
 /** @param {() => boolean} [opensDialog] does this call open a permission dialog? (autonomous-gate.cjs knows the rules) */
@@ -106,7 +117,7 @@ function pre(input, r, opensDialog) {
   s.calls += 1;
   const id = crypto.createHash('sha1').update(`${tool}\n${JSON.stringify({ ...(input.tool_input || {}), description: undefined })}`).digest('hex');
   if (s.calls <= BUDGET || (s.heldCalls || []).includes(id)) { save(rt, st); return null; }
-  if (released(input, rt, s)) { delete st[sid(input)]; save(rt, st); return null; }
+  if (released(input, rt, s)) { settle(input, rt, st); save(rt, st); return null; }
   s.heldCalls = [...(s.heldCalls || []), id];
   save(rt, st);
   return HOLD;
@@ -117,7 +128,7 @@ function stop(input) {
   const st = load(r);
   const s = st[sid(input)];
   if (!s || !s.owed || input.stop_hook_active || s.stopHeld) return null;
-  if (released(input, r, s)) { delete st[sid(input)]; save(r, st); return null; }
+  if (released(input, r, s) && settle(input, r, st)) { save(r, st); return null; }
   s.stopHeld = true;
   save(r, st);
   return 'MODE-OWED: this turn ends with the mode question owed - the operator opened a question dialog and answered a round, '
