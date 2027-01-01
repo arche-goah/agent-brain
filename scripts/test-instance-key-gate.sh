@@ -282,6 +282,24 @@ lvprobe "the target's default branch is master" "$FK" "gh pr create -R o/market 
 git -C "$FK" remote add aaa https://github.com/o/market.git; git -C "$FK" remote set-url origin https://github.com/o/market.git
 git -C "$FK" update-ref refs/remotes/origin/main refs/remotes/upstream/master
 lvprobe "two remotes are the target: the base is read on origin" "$FK" "gh pr create -R o/market --head good --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+# A core PR opened from the brain folder with its branch named (2026-12-29, 56 of 101 holds since 12-14): the submodule's
+# clone holds the branch, its fragments are read there; a branch it does not know and another repo keep the hold.
+BR="$T/subbrain"; git init -q -b main "$BR"; git -C "$BR" remote add origin https://github.com/o/brain.git
+printf '[submodule "core"]\n\tpath = core\n\turl = https://github.com/o/core.git\n' > "$BR/.gitmodules"
+SC="$BR/core"; git init -q -b main "$SC"; git -C "$SC" remote add origin https://github.com/o/core.git; mkdir "$SC/changelog.d"
+sc() { git -C "$SC" -c user.email=t@t -c user.name=t "$@"; }
+sc commit -q --allow-empty -m base; sc update-ref refs/remotes/origin/main HEAD
+printf '%s\n' '- **f.** (test: T0) (level: writer; higher: design — not needed yet; debt: none)' > "$SC/changelog.d/f.md"
+sc add -A; sc commit -qm good; sc update-ref refs/remotes/origin/good HEAD
+printf '%s\n' '- **f.** (test: T0)' > "$SC/changelog.d/f.md"; sc commit -qam bad; sc update-ref refs/remotes/origin/bad HEAD
+sc reset -q --hard refs/remotes/origin/main
+subpr() { lvprobe "$1" "$BR" "gh pr create -R $2 --base main $3 --title t --body \"b <!-- instance-key: $KEY -->\"" "$4"; }
+subpr "a core PR from the brain folder, fragment on the named branch fine," o/core "--head good" allow
+subpr "a core PR from the brain folder, fragment on the named branch without level," o/core "--head bad" block
+case "$out" in *"read at refs/remotes/origin/bad"*) ok "the hold names the submodule's ref" ;; *) bad "the hold does not name the ref: ${out:0:300}" ;; esac
+subpr "a branch the submodule does not know" o/core "--head nowhere" block
+subpr "no branch named" o/core "" block
+subpr "a repo that is no submodule here" o/suite "--head good" block
 # The PR's own fragments, not the base's (2026-11-06, macOS instance, pin v2.1.3: a one-file suite PR
 # was held for eleven fragments already on the suite's main). Base = origin/HEAD, else origin/main.
 SU="$T/suite"; git init -q -b main "$SU"; mkdir -p "$SU/changelog.d"
