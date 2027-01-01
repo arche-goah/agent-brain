@@ -134,7 +134,7 @@ out=$(env SHARED_MEMORY_REPO="$(native "$T/sm")" SHARED_MEMORY_SELF=win REVIEW_P
 case "$out" in *"shared-memory-post.py"*) bad "a review without --answers prints a closing line";; *) ok "  ... and without --answers no closing line";; esac
 # a quoted path in front is no call in PowerShell: plain where it can be, else the line says what to add (review of #1321)
 for exe in "C:/py/python.exe" "C:/a b/python.exe"; do
-  out=$(env SHARED_MEMORY_REPO="$(native "$T/sm")" SHARED_MEMORY_SELF=win REVIEW_POST_LIVE_HEAD=$H REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" -c "import sys, runpy; sys.executable = '$exe'; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')" "$(native "$WRITER")" o/r 5 --head $H "${C[@]}" --answers request-review-5 2>&1)
+  out=$(env SHARED_MEMORY_REPO="$(native "$T/sm")" SHARED_MEMORY_SELF=win REVIEW_POST_LIVE_HEAD=$H REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" -c "import sys, runpy; sys.executable = '$exe'; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')" "$(native "$WRITER")" o/r 5 --head $H "${C[@]}" --answers request-review-5 2>&1 | tr -d '\r')   # Python ends its lines with CRLF on Windows
   case "$exe" in *" "*) want="in PowerShell put \`& \` in front):
 \"$exe\" \"";; *) want="leaves them open):
 $exe \"";; esac

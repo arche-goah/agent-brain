@@ -86,8 +86,10 @@ plain "-o'x>' '>core' \"2>x\" a\\> 'm>'in" "-ox>|>core|2>x|a>|m>in"
 plain "'2'>log '>'log x'>'>log 12>log" "2|>log|x>"
 # a folder from a substitution keeps the last one that can be read (`known`); a plain or variable folder has none (review of #1304)
 known() { # $1 command, $2 want
+  local want="$2"   # Git Bash: `/work/a` lies under the MSYS root, and the reader names it there (Windows review of #1333)
+  case "${OSTYPE:-}" in msys*|cygwin*) case "$2" in /cwd|undefined) ;; *) want="$(cygpath -m "$2" | sed 's/^[A-Za-z]://; s:/$::')" ;; esac ;; esac
   out=$(node -e 'const {gitCalls}=require(process.argv[1]);const c=gitCalls(process.argv[2],"/cwd",false).pop();process.stdout.write(String(c.known).replace(/\\/g,"/").replace(/^[A-Za-z]:/,""))' "$GT" "$1")
-  [ "$out" = "$2" ] && ok "known: $1" || bad "known: $1 - got '$out', want '$2'"
+  [ "$out" = "$want" ] && ok "known: $1" || bad "known: $1 - got '$out', want '$want'"
 }
 known 'cd "$(git rev-parse --show-toplevel)" && git status' "/cwd"
 known 'cd /work/a && cd `pwd` && git status' "/work/a"

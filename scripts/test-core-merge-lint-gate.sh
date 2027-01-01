@@ -403,7 +403,8 @@ ${e##*:}" allow; done
 # the index and the joined forms follow from them
 for w in "[string] \$o = $P origin HEAD:main" "\${o} = $P origin HEAD:main" "\$a, \$b = $P origin HEAD:main" "\$a,\$b=$P origin HEAD:main" "[string]\$a, [int] \$b = $P origin HEAD:main" "\$h['a'] = $P origin HEAD:main" \
   "<# c #> $P origin HEAD:main" "<# c #> \$o = \$($P origin HEAD:main)" "Write-Host 'a' <# x #>; \$o = \$($P origin HEAD:main)" "<# a #><# b #> \$o = \$($P origin HEAD:main)" "<#
-it's a note #> $P origin HEAD:main" "git <# x #> -C $RN push origin HEAD:main"; do
+it's a note #> $P origin HEAD:main" "git <# x #> -C $RN push origin HEAD:main" \
+  "if (\$x) { \$o = $P origin HEAD:main }" "if (\$x) {\$o = $P origin HEAD:main}"; do
   pverdict "an assignment or a block comment in front: $w" "$w" block
 done
 for w in "[string] \$o = $P origin HEAD:fix/m" "\$a, \$b = $P origin HEAD:fix/m" "<# c #> $P origin HEAD:fix/m" "<# \$($P origin HEAD:main) #> ls" "<#
@@ -469,6 +470,28 @@ o=\$($P origin HEAD:main)
 EOF" "git -c alias.r='!bash' r <<'EOF'
 $P origin HEAD:main
 EOF" "gh codespace ssh <<'EOF'
+$P origin HEAD:main
+EOF" "git submodule foreach 'bash' <<'EOF'
+$P origin HEAD:main
+EOF" "git bisect run bash <<'EOF'
+$P origin HEAD:main
+EOF" "git rebase -x 'bash' main <<'EOF'
+$P origin HEAD:main
+EOF" "git difftool -x bash <<'EOF'
+$P origin HEAD:main
+EOF" "git -c core.editor=bash commit <<'EOF'
+$P origin HEAD:main
+EOF" "git -c core.pager=bash log <<'EOF'
+$P origin HEAD:main
+EOF" "GIT_EDITOR=bash git commit <<'EOF'
+$P origin HEAD:main
+EOF" "GIT_SSH_COMMAND=bash git fetch <<'EOF'
+$P origin HEAD:main
+EOF" "gh alias set --shell x - <<'EOF'
+$P origin HEAD:main
+EOF" "cat >> ~/.bashrc <<'EOF'
+$P origin HEAD:main
+EOF" "git config core.hooksPath h && cat > h/pre-commit <<'EOF'
 $P origin HEAD:main
 EOF" "cat > .git/hooks/post-commit <<'EOF'
 $P origin HEAD:main

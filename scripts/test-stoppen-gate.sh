@@ -333,6 +333,9 @@ run_gate handoff-can-be '"The branch is ready. Let me know if this can be merged
 run_gate handoff-yours-on-event '"Both ways work. Yours to decide when you are back."' block "$CWD" "" false
 run_gate handoff-waiting-on-event '"All is pushed. Waiting for your word before the merge."' block "$CWD" "" false
 run_gate handoff-i-once '"All is pushed. Once you let me know, I merge it."' block "$CWD" "" false
+n=0; for s in "Let me know once you have had a look at the two drafts." "Let me know when you have made a choice." "Let me know as soon as you picked a colour." "Let me know after you read the plan." "Let me know when there is a go." "Let me know once the wording is settled." "Let me know if the merge shouldn't wait." "Tell me if the wall shouldn't be white." "Let me know if the second version isn't better." "Let me know if the price is wrong for you."; do
+  n=$((n+1)); run_gate "handoff-reading-or-verdict-$n" "\"Both are built. $s\"" block "$CWD" "" false
+done
 run_gate handoff-plugged-in '"The reader is ready. Let me know when it is plugged in."' allow "$CWD" "" false
 run_gate handoff-if-it-fails '"The reader is ready. Let me know if the light stays red."' allow "$CWD" "" false
 # Another language brings its own words: without them every hold stays (handoff-bescheid above), with them the same reading.

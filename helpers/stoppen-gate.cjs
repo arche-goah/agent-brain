@@ -196,7 +196,9 @@ const BUILTIN_AFTER = ['\\b(after that|after which|afterwards|then)\\b'];
 // (Windows review of #1339: six such sentences had passed on a list of wishes alone).
 const BUILTIN_DECISION = ['\\b(i|we) (should|shall|may|can)\\b', "\\byou(?:'d|’d| would)? (want|like|prefer|rather|decide|choose|approve|agree|confirm|accept)\\b",
   '\\byou(?:\\x27ve|’ve| have)? (decided|chosen|approved|agreed|confirmed)\\b', '\\bwhich (one|option|version|way)\\b', '\\byour (call|ok|okay|go|approval|decision|choice)\\b',
-  '\\bsay the word\\b', '\\bme to\\b', '\\b(ok|okay|happy|fine|go-ahead|green light|good to go|works for you|suits you|approved|wanted|all ?right|blessing|made up your mind)\\b', "\\b(?:i|we)(?:\\b|(?='|’))", '\\bwhich\\b', '\\b(when|whether) to\\b', '\\b(should|can|may) (be|go)\\b', '\\blooks? (good|right)\\b', '\\bbefore the (merge|push|tag|release)\\b'];
+  '\\bsay the word\\b', '\\bme to\\b', '\\b(ok|okay|happy|fine|go-ahead|green light|good to go|works for you|suits you|approved|wanted|all ?right|blessing|made up your mind)\\b', "\\b(?:i|we)(?:\\b|(?='|’))", '\\bwhich\\b', '\\b(when|whether) to\\b', '\\b(should|can|may) (be|go)\\b', '\\blooks? (good|right)\\b', '\\bbefore the (merge|push|tag|release)\\b',
+  // an event the operator brings about by reading or choosing is a decision, and so is a verdict (Windows second look at #1339)
+  '\\byou\\b[^.!?\\n]{0,40}\\b(?:look|looked|read|pick|picked|choice|chose|seen)\\b', "\\bshould(?:n['’]t)?\\b", '\\ba go\\b', '\\bsettled\\b', '\\bbetter\\b', '\\bfor you\\b'];
 const BUILTIN_EVENT = ['\\b(once|when|after|as soon as)\\b', "\\bif\\b[^.!?\\n]{0,60}?(?:\\bnot\\b|n['’]t\\b|\\b(?:wrong|fails?|stays?|breaks?|broken|missing)\\b)"];
 // Only a request for a NOTICE can wait for an event; "yours to decide when you are back" hands over, event or not. What passes
 // is named, never what is held (deep read of #1339). Data key: `handoff_notice_patterns`; a language without it keeps every hold.

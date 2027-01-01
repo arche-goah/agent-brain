@@ -126,7 +126,11 @@ function textReadings(text, ps) {
 /** Does no program of this Bash command, nor of a substitution in it, run a text it is handed? Then a heredoc with a quoted end
  *  word is only written or sent. Any other program (`bash`, `ssh`, a script just written) may run it, and its body stays judged. */
 const RUNS_NO_TEXT = /^(?:cat|tee|cd|echo|printf|git|gh|ls|mkdir|rm|head|tail|wc|grep|sleep|true)$/;
-const RUNS_IT_AFTER_ALL = /\balias\.|\bhooks[\\/]|\bgh(?:\.exe)?\s+(?:codespace|cs)\b/i;
+// git and gh start a program too, and a text written to a shell start file runs later (Windows review of #1333, 11 forms)
+const RUNS_IT_AFTER_ALL = new RegExp(['\\balias\\.', '\\bhooks[\\\\/]', '\\bgh(?:\\.exe)?\\s+(?:codespace|cs|alias)\\b', '\\bforeach\\b', '\\bbisect\\s+run\\b',
+  '(?:^|\\s)(?:-x|--exec|--extcmd)', '\\b(?:core|sequence|credential|diff|filter)\\.\\S*(?:editor|pager|sshcommand|hookspath|helper|external|command|clean|smudge)\\b',
+  '\\b(?:GIT_\\w*)?(?:EDITOR|PAGER|SSH|SSH_COMMAND|ASKPASS|EXTERNAL_DIFF|VISUAL)=',
+  '\\.(?:bash_profile|bash_login|bash_logout|bashrc|profile|zshrc|zprofile|zshenv|zlogin)\\b'].join('|'), 'i');
 function runsNoText(cmd) {
   const { shellSegments, substitutionSpans } = require('./published-text.cjs');
   const segs = RUNS_IT_AFTER_ALL.test(cmd) ? null : shellSegments(cmd);

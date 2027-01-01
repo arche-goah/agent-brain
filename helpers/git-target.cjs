@@ -91,7 +91,9 @@ const PS_ASSIGNS = /^(?:[-+*/%]|\?\?)?=/;
 /** The index of the first word behind a PowerShell assignment, 0 without one; a call glued to the `=` is cut free in place. */
 function behindAssignment(w) {
   let named = false;
-  for (let k = 0; k < w.length; k++) {
+  let from = 0;
+  while (/^[({]+$/.test(w[from] || '')) from++;   // `if ($x) { $o = git push }`: the block's bracket stands in front (Windows review of #1333)
+  for (let k = from; k < w.length; k++) {
     const t = (PS_TARGET.exec(w[k]) || [''])[0];
     const rest = w[k].slice(t.length);
     named = named || t.includes('$');
