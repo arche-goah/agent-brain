@@ -195,6 +195,18 @@ check "the turn before ended on a measured BLOCKED list, nothing changed since: 
 # Windows review 2026-11-12: with two quiet events the "Noted" turn in between must not hide the list that still stands.
 f="$T/4v.jsonl"; { user "work through the open points autonomously"; tsbash "$MEAS"; asst "BLOCKED: item-c — the operator's word on the deploy"; user "<task-notification>PR 12 comment by a peer</task-notification>"; asst "Noted, the list is unchanged."; user "<task-notification>PR 13 comment by a peer</task-notification>"; asst "Noted, the list is unchanged."; } > "$f"
 check "two quiet events after a measured BLOCKED list: it still stands" "$f" allow
+# 2027-01-01: the note for a background turn reads from this record how long the end lines stand (inbox-hint.cjs).
+E="$T/ends"; mkdir -p "$E/.claude-state"
+ends() { printf '{"session_id":"s-ends","transcript_path":"%s","cwd":"%s"}' "$(native "$1")" "$(native "$E")" | CLAUDE_PROJECT_DIR="$(native "$E")" LOOP_WATCHDOG_AUTO=0 node "$(native "$G")" > /dev/null 2>&1
+  node -e 'let v;try{v=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))["s-ends"]}catch(e){}process.stdout.write(v?String(Math.round((v-Date.now())/60000)):"none")' "$(native "$E/.claude-state/idle-ends.json")"; }
+f="$T/4r.jsonl"; { user "work through the open points autonomously"; tsbash "$MEAS"; asst "Working on item C."; } > "$f"
+v="$(ends "$f")"; [ "$v" = none ] && ok "ends record: a held turn without an end line records nothing" || bad "ends record after a held turn: $v"
+v="$(ends "$T/4s.jsonl")"; [ "$v" = none ] && ok "ends record: a quiet turn adds none of its own" || bad "ends record after a quiet turn: $v"
+f="$T/4r.jsonl"; { user "work through the open points autonomously"; tsbash "$MEAS"; asst "BLOCKED: item-c — the operator's word on the deploy"; } > "$f"
+v="$(ends "$f")"; case "$v" in 28|29) ok "ends record: measured end lines stand 30 minutes from their reading";; *) bad "ends record after measured end lines: $v";; esac
+v="$(ends "$T/4s.jsonl")"; case "$v" in 28|29) ok "ends record: a quiet turn leaves it";; *) bad "ends record after a quiet turn on top: $v";; esac
+f="$T/4r.jsonl"; { user "fix the parser"; asst "Done, tests green."; } > "$f"
+v="$(ends "$f")"; [ "$v" = none ] && ok "ends record: no own work open, the record goes" || bad "ends record with no own work: $v"
 f="$T/4t.jsonl"; { user "work through the open points autonomously"; tsbash "$MEAS"; asst "BLOCKED: item-c — the operator's word on the deploy"; user "<task-notification>PR 12 comment by a peer</task-notification>"; tsbash "git commit -m 'x' -- a.md"; asst "Committed a fix."; } > "$f"
 check "a commit since the measured list adds no own item: the list still stands (friction report 2026-12-14)" "$f" allow
 f="$T/4u.jsonl"; { user "work through the open points autonomously"; tsbash "$MEAS"; asst "BLOCKED: item-c — the operator's word on the deploy"; user "<task-notification>PR 12 comment by a peer</task-notification>"; tsbash "gh pr create --title x --body-file b.md"; asst "Opened a PR."; } > "$f"

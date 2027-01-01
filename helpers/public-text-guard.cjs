@@ -93,7 +93,7 @@ function partiesList() {
 // account every PR shows, and a person name inside a login ("<name>-lights") is no leak of the name - masked before
 // matching, as leak-scan does (2026-12-14, Windows MA3 instance: its login holds a watch-list name and every core commit
 // of that side was refused as "the commit author").
-const AUTHOR_IN_CMD = /(?:--author[=\s]+|-c\s+["']?(?:user|author|committer)\.(?:name|email)=|\bGIT_(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL)=|\$env:GIT_(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL)\s*=\s*)("[^"]*"|'[^']*'|[^\s;&|]+)/gi;
+const AUTHOR_IN_CMD = /(?:--author[=\s]+|-c\s+["']?(?:user|author|committer)\.(?:name|email)=|\bGIT_(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL)=|\$env:GIT_(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL)\s*=\s*)("[^"]*"|'[^']*'|[^\s;&|)]+)/gi;
 function accountsOf(root) {
   try {
     const d = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'leak-names.json'), 'utf8'));
@@ -208,10 +208,12 @@ function resolveFrom(cwd, p) {
 // for a public repo an unreadable file is refused — unsure means stricter.
 function referencedFiles(cmd) {
   const out = [];
+  // An unquoted name ends where the shell ends the word: `-F msg.txt; git push` hands over msg.txt, not `msg.txt;`
+  // (2027-01-01, macOS instance: two calls held as a text the guard cannot read, over the semicolon).
   const rxs = [
-    /--(?:body-file|notes-file|file|input)[=\s]+("[^"]+"|'[^']+'|\S+)/g,
-    /\s-F\s+("[^"]+"|'[^']+'|[^\s=]+)(?=\s|$)/g, // git commit -F <file>
-    /=@("[^"]+"|'[^']+'|\S+)/g, // gh api -F key=@file
+    /--(?:body-file|notes-file|file|input)[=\s]+("[^"]+"|'[^']+'|[^\s;&|)]+)/g,
+    /\s-F\s+("[^"]+"|'[^']+'|[^\s=;&|)]+)(?=[\s;&|)]|$)/g, // git commit -F <file>
+    /=@("[^"]+"|'[^']+'|[^\s;&|)]+)/g, // gh api -F key=@file
     /\$\(\s*cat\s+("[^"]+"|'[^']+'|[^)\s]+)\s*\)/g,
   ];
   for (const rx of rxs) for (const m of cmd.matchAll(rx)) out.push(unquote(m[1]));
