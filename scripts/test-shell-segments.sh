@@ -86,6 +86,25 @@ te "python: arguments moved along name none" "python3 -c 'import sys; sys.argv.p
 te "python: a heredoc behind pushd names no relative argument" "$(printf "pushd other && $NAME - cl/a.md <<'X'\nimport sys\nopen(sys.argv[1],'w')\nX")" '[]'
 te "python: a folder change in the body moves no argument" "$(printf "$NAME - cl/a.md <<'X'\nimport sys\n# then cd back\nopen(sys.argv[1],'w')\nX")" '["cl/a.md"]'
 te "python: a folder change behind the heredoc moves no argument" "$(printf "$NAME - cl/a.md <<'X'\nimport sys\nopen(sys.argv[1],'w')\nX\ncd elsewhere && ls")" '["cl/a.md"]'
+# 2027-01-02: behind a `cd` the script stands in that folder. A write in a scratch folder was held as one into a claimed path of the
+# same name, and the other way round a write behind `cd <claimed folder>` named a file elsewhere
+# (folders of more than one letter: `/s/x` is a drive for Git Bash)
+wc() { node -e 'const {writeTargets}=require(process.argv[1]);const p=require("path");process.stdout.write(JSON.stringify(writeTargets(process.argv[2],p.resolve("/r")).map((t)=>t.replace(p.resolve("/"),"/").replace(/\\/g,"/"))))' "$S" "$1"; }
+tc() { local got; got=$(wc "$2"); [ "$got" = "$3" ] && ok "$1" || bad "$1: $got, expected $3"; }
+NL=$'\n'; PW="p='c/a.md'; s=open(p).read(); open(p,'w').write(s)"
+hd() { printf "%s$NAME - <<'X'\n%s\nX" "$1" "${2:-$PW}"; }
+tc "cd in front of a heredoc: its folder" "$(hd 'cd /srv/x; ')" '["/srv/x/c/a.md"]'
+tc "... with &&, and a relative folder" "$(hd 'mkdir -p x && cd x && ')" '["/r/x","/r/x/c/a.md"]'
+tc "... on the line above" "$(hd "cd /srv/x${NL}ls${NL}")" '["/srv/x/c/a.md"]'
+tc "... two in a row" "$(hd 'cd /srv; cd x; ')" '["/srv/x/c/a.md"]'
+tc "... through a name set in the line" "$(hd 'W=/srv; D="$W/x"; cd "${W}/x" && ')" '["/srv/x/c/a.md"]'
+tc "... before an earlier heredoc" "$(hd "cd /srv/x; cat > n.txt <<E${NL}text${NL}E${NL}")" '["/srv/x/n.txt","/srv/x/c/a.md"]'
+for f in 'cd "$W"; ' 'W=/srv; W=/tst; cd $W; ' 'W=/srv; export W=/tst; cd $W; ' 'W=$(pwd); cd $W; ' '(cd /srv/x; ls); ' '(ls; cd /srv/x); ' 'cd /srv/x | cat; ' 'true || cd /srv/x; ' \
+         'cd /srv/x & ' 'pushd /srv/x; ' 'cd /srv/x; popd; ' 'cd -; ' 'if t; then cd /srv/x; fi; ' 'if t; then ls; cd /srv/x; fi; ' 'cd /srv x; '; do
+  case "$(wc "$(hd "$f")")" in *'"/r/c/a.md"'*) ok "the folder is not known, the script counts from the cwd: $f";; *) bad "unknown folder guessed: $f $(wc "$(hd "$f")")";; esac
+done
+case "$(wc "$(hd "cat <<E${NL}cd /srv/x${NL}E${NL}")")" in *'"/r/c/a.md"'*) ok "a cd in the text of an earlier heredoc moves nothing";; *) bad "a cd in a heredoc text moved the folder";; esac
+tc "a number with dots is no file" "$(hd '' "p='c/a.md'; v='79.5'; n='192.0.2.1'; s=open(p).read(); q=p if v else n; open(q,'w').write(s)")" '["/r/c/a.md"]'
 te "python: a call only printed is no target" "$(printf 'python3 - <<E\nprint(\047open("cl/a.md","w")\047)\nE')" '[]'
 te "python: a call in a comment is no target" "$(printf 'python3 - <<E\n# open("cl/a.md","w")\nprint(1)\nE')" '[]'
 te "python: a call in a written text is no target" "$(printf 'python3 - <<E\nopen("out/t.py","w").write(\047x = open("cl/a.md","w")\047)\nE')" '["out/t.py"]'

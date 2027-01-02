@@ -56,6 +56,13 @@ for c in "d='$S/'; open(d+'my list~1.md','w').write('1')" "d='$S/'; open(d+'my l
   out="$(runb "$(py "$c")")"
   [[ "$out" == *'"deny"'* ]] && ok "still a write into the claim, deny: ${c//$NL/ }" || bad "python write into the claim passed: $c"
 done
+# 2027-01-02: a script behind `cd <scratch>` writes there, not into the claimed path of the same name below the root
+W="p='docs/business/einkauf/list.md'; s=open(p).read(); open(p,'w').write(s)"
+case "$S" in "$ROOT/docs/business/einkauf") ok "the claim the next cases name";; *) bad "the claim is $S, the next cases prove nothing";; esac
+[[ "$(runb "$(py "$W")")" == *'"deny"'* ]] && ok "control: the relative path from the root lies in the claim: deny" || bad "relative path into the claim passes"
+out="$(runb "cd $T/out; $(py "$W")")"
+[ -z "$out" ] && ok "the same script behind cd <scratch>: pass" || bad "a write in the scratch folder held ($out)"
+[[ "$(runb "cd docs/business; $(py "p='einkauf/list.md'; s=open(p).read(); open(p,'w').write(s)")")" == *'"deny"'* ]] && ok "a script behind cd into the claim's folder: deny" || bad "cd towards the claim passes"
 # Paths every closing session writes by construction (working-rules #12: session log, handoff, memory snapshot) stay
 # writable inside a peer's claim (2026-12-14: a project session's close was held from appending its session-log lines
 # because the main session had claimed docs/maintenance - session-close step 4 says every closing session commits them)

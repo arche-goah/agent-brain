@@ -74,7 +74,7 @@ function words(seg) {
 const SKIP_TARGET = /^(\/dev\/(null|stdout|stderr|tty)|&\d*|-)$/;
 // a path-like word: has a slash or a file extension, no shell expansion we cannot resolve
 const PATHLIKE = /^[^\s$`*?{}]+$/;
-const looksPath = (w) => PATHLIKE.test(w) && (w.includes('/') || /\.[A-Za-z0-9]{1,6}$/.test(w));
+const looksPath = (w) => PATHLIKE.test(w) && !/^[\d.]+$/.test(w) && (w.includes('/') || /\.[A-Za-z0-9]{1,6}$/.test(w));
 // inline code that writes a file (python -c / node -e): the literal paths in it are its targets
 const CODE_WRITES = /open\s*\([^)]*,\s*["'][wax]b?\+?["']|\.write_text\s*\(|\.write_bytes\s*\(|writeFileSync\s*\(|appendFileSync\s*\(|shutil\.(copy|move)|os\.(remove|rename|replace)\s*\(/;
 // open("x", "r+") and every other mode that writes, for the path written there alone: in CODE_WRITES these modes would make
@@ -90,8 +90,6 @@ const INTERP = /^(?:py|python[\d.]*|node|perl|ruby)(?:\.exe)?$/i;
 function interpHeredocs(cmd) {
   const lines = String(cmd).split('\n'), ends = new Map(), out = [];
   lines.forEach((l, i) => { const w = (/^[ \t]*(\w+)/.exec(l) || [])[1]; if (w) ends.has(w) ? ends.get(w).push(i) : ends.set(w, [i]); });
-  // `moved`: a folder change in front of the interpreter; one in the body or behind it moves nothing (review of #1317)
-  const CD = /(?:^|[\s;&|(])(?:cd|pushd)\s/, cdLine = lines.findIndex((l) => CD.test(l));
   for (let i = 0; i < lines.length; i++) {
     const at = /(?:^|[\s;&|(\/])(?:py|python[\d.]*|node)(?:\.exe)?\s/.exec(lines[i]);
     if (!at) continue;
@@ -101,12 +99,36 @@ function interpHeredocs(cmd) {
       if (end === undefined) continue;
       const ws = words(segments(rest.replace(/^[\s;&|(\/]/, '').replace(m[0], ' '))[0] || ''), args = [];
       for (let k = 0; k < ws.length; k++) { if (ws[k].redirect) { k++; continue; } args.push(ws[k].w); }
-      const moved = cdLine >= 0 && (cdLine < i || (cdLine === i && CD.test(lines[i].slice(0, at.index + 1))));
-      out.push({ moved, args: args.includes('-') ? args.slice(args.indexOf('-') + 1) : [], node: /(?:^|[\s;&|(\/])node(?:\.exe)?\s/.test(rest.slice(0, m.index)), body: lines.slice(i + 1, end).join('\n') });
+      // `before`: where a folder change counts; one in the body or behind it moves nothing (review of #1317)
+      out.push({ before: lines.slice(0, i).concat(lines[i].slice(0, at.index + 1)).join('\n'), args: args.includes('-') ? args.slice(args.indexOf('-') + 1) : [], node: /(?:^|[\s;&|(\/])node(?:\.exe)?\s/.test(rest.slice(0, m.index)), body: lines.slice(i + 1, end).join('\n') });
       i = end - 1; break;   // the end line may open the next one
     }
   }
   return out;
+}
+
+// The folder a shell stands in behind `before`, or null when the text alone does not say: a folder change in a bracket, a
+// pipe, behind `||` or `&`, in a loop, a test or a block, by pushd/popd, in the body of an earlier heredoc, or to a name that
+// is not written in this line (`W=/tmp/x; cd $W` is).
+function folderBehind(before, cwd) {
+  const CD = /(?:^|[\s;&|({])(?:cd|pushd|popd)(?:\s|$)/, at = before.indexOf('<<');
+  if (!CD.test(before)) return cwd;
+  if (!cwd || (at >= 0 && CD.test(before.slice(at)))) return null;
+  const seps = [], segs = segments(at >= 0 ? before.slice(0, at) : before, seps), vars = new Map();
+  let base = cwd;
+  for (let i = 0; i < segs.length; i++) {
+    const ws = words(segs[i]), set = ws.length === 1 && /^([A-Za-z_]\w*)=(.*)$/.exec(ws[0].w);
+    // a name set twice, or set by anything but a plain word, is not known
+    if (set) { vars.set(set[1], vars.has(set[1]) ? '$' : set[2]); continue; }
+    for (const x of ws) { const n = /^([A-Za-z_]\w*)=/.exec(x.w); if (n) vars.set(n[1], '$'); }
+    if (!CD.test(segs[i])) continue;
+    const to = (ws[1] ? ws[1].w : '').replace(/\$(?:(\w+)|\{(\w+)\})/g, (m, a, b) => vars.get(a || b) || m).replace(/^~(?=\/|$)/, () => require('os').homedir().replace(/\\/g, '/'));
+    if (ws.length !== 2 || ws[0].w !== 'cd' || !/^[^\s$`*?{}()~-][^\s$`*?{}()]*$/.test(to)) return null;
+    if (segs.slice(0, i).some((x) => /^\s*(?:do|then|else|elif|case|\{)(?:\s|$)/.test(x))) return null;
+    if (seps.slice(0, i).some((x) => x === '(' || x === '$(') || /^(\|\|?|&)$/.test(seps[i - 1] || '') || /^(\|\|?|&)$/.test(seps[i] || '')) return null;
+    base = require('path').resolve(base, fromShellPath(to));
+  }
+  return base;
 }
 
 /**
@@ -322,9 +344,11 @@ function writeTargets(cmd, cwd) {
   // an interpreter reading its script from a heredoc (`python3 - <<X`, allowed since 2026-12-06) writes what that script
   // writes; the body lines above were split into segments of their own and read as nothing (2026-12-15)
   for (const d of interpHeredocs(cmd)) {
-    base = cwd || '';
-    // the folder of a `cd` in front is not known here: a relative argument then names nothing
-    codeTargets(d.body, add, !d.node, d.moved ? d.args.map((a) => (path.isAbsolute(a) ? a : '')) : d.args);
+    // behind a `cd` the script stands in that folder (2027-01-02: a write in a scratch folder was held as one into a claimed
+    // path of the same name). Folder not known: a relative argument names nothing, a literal counts from the cwd as before
+    const folder = folderBehind(d.before, cwd || '');
+    base = folder || cwd || '';
+    codeTargets(d.body, add, !d.node, folder === null ? d.args.map((a) => (path.isAbsolute(a) ? a : '')) : d.args);
   }
   return [...out];
 }
