@@ -210,13 +210,24 @@ function commitHasPathspec(args) {
   return false;
 }
 
+/** `git commit -am x` is `-a -m x`: short options written together, taken apart up to the first one with a value (deep read
+ *  of #1375: `-am` and `-qm` passed where `-a` and a commit without a path are refused). Behind `--` stand paths. */
+function splitShort(args) {
+  const end = args.indexOf('--');
+  return args.flatMap((a, i) => {
+    const m = end >= 0 && i > end ? null : /^-([aeinopqsvz]+)([mFCctuS].*)?$/.exec(a);
+    return m ? [...m[1]].map((c) => `-${c}`).concat(m[2] ? `-${m[2]}` : []) : [a];
+  });
+}
+
 function hasOpt(args, ...names) {
   return args.some((a) => names.includes(a) || names.some((n) => n.startsWith('--') && a.startsWith(n + '=')));
 }
 
 // What a git call does to a shared checkout. Returns null (fine), or {was, instead, starts}.
 function judge(call) {
-  const { sub, args } = call;
+  const { sub } = call;
+  const args = sub === 'commit' ? splitShort(call.args) : call.args;
   const pos = args.filter((a) => !a.startsWith('-'));
   switch (sub) {
     case 'commit':

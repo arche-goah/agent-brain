@@ -193,6 +193,9 @@ def claim(argv):
     if errs:
         die(errs)
     me = re.sub(r"[^\w-]", "", os.environ.get("CLAUDE_CODE_SESSION_ID", ""))[:8] or "unknown"
+    live = (os.environ.get("REVIEW_POST_LIVE_HEAD") or live_head(a.repo, a.pr)).lower()
+    if live and not live.startswith(head):   # unreadable = not checked: the review itself is refused on a moved head
+        errs.append(f"--head {head[:12]} is not the head of {a.repo}#{a.pr} (that is {live[:12]} now) - read and claim that one")
     _, mine = own_thread(a.repo, a.pr, key)
     for kind, verdict, c in own_reviews(mine, head):
         errs.append(f"this instance has reviewed {head[:7]} already: {kind}, {verdict}, {c.get('url')}")

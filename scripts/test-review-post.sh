@@ -133,6 +133,7 @@ CLT=$(thread claim.json OPEN "$CLB" true 5)
 out=$(cl "$CLT" bbbb2222-x); [ "$(cat "$T/rc")" = 2 ] && case "$out" in *"another session of this instance reads 0123456"*) true;; *) false;; esac && ok "  ... another session's claim is refused and named" || bad "  ... second claim: ${out:0:300}"
 out=$(cl "$CLT" aaaa1111-x); [ "$(cat "$T/rc")" = 0 ] && ok "  ... the same session's own claim holds nothing" || bad "  ... own claim: ${out:0:300}"
 out=$(cl "$(thread stale.json OPEN "$CLB" true 200)" bbbb2222-x); [ "$(cat "$T/rc")" = 0 ] && ok "  ... nor does a claim older than two hours" || bad "  ... stale claim: ${out:0:300}"
+out=$(lw REVIEW_POST_LIVE_HEAD=fedcba9876543210fedcba9876543210fedcba98 CLAUDE_CODE_SESSION_ID=cccc3333-x "$PY" "$(native "$WRITER")" o/r 5 --head $H --claim); [ "$(cat "$T/rc")" = 2 ] && case "$out" in *"is not the head of"*) true;; *) false;; esac && ok "  ... nor is a head claimed that has moved" || bad "  ... moved head claimed: ${out:0:300}"
 out=$(cl "$BLK" bbbb2222-x); [ "$(cat "$T/rc")" = 2 ] && case "$out" in *"has reviewed 0123456 already"*) true;; *) false;; esac && ok "  ... a head this instance has reviewed is not claimed again" || bad "  ... reviewed head: ${out:0:300}"
 # --- the head is the one the reviewer READ (2026-12-22: 3 of 72 reviews named a head nobody had read - the writer took
 # the PR's head of the moment, and a merge of the base had landed between the read and the post)
