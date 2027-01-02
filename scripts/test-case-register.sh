@@ -218,8 +218,18 @@ printf '%s\n' '{"at":"2026-11-28T10:00:00Z","session":"aaaaaaaa-1","would_block"
 out=$(CRR list)
 [[ $out == *"1 session(s) of the last 7 days"*"aaaaaaaa"* && $out != *bbbbbbbb* && $out != *cccccccc* && $out != *dddddddd* ]] \
   && ok "list: only held sessions of the last 7 days without an entry are named" || bad "list holds: $out"
-printf '\n## note\nid: h1\nincident: session aaaaaaaa\n' >> "$REG"
+printf '%s\n' '{"at":"2026-11-28T10:00:00Z","session":"eeeeeeee-1","would_block":true,"reason":"ROOT-CAUSE-GATE: this turn names a cause - no mechanism written"}' \
+  '{"at":"2026-11-28T10:00:00Z","session":"ffffffff-1","would_block":true,"reason":"ROOT-CAUSE-GATE: an operator message in this turn reads as a correction. The reply names no cause."}' \
+  >> "$B/.claude-state/root-cause-gate.jsonl"
+out=$(CRR list)
+[[ $out == *"2 session(s) of the last 7 days"*"eeeeeeee"* && $out != *ffffffff* ]] \
+  && ok "list: a named cause counts, a remark answered without a cause does not" || bad "list named cause: $out"
+printf '\n## note\nid: h1\nincident: sessions aaaaaaaa, eeeeeeee\n' >> "$REG"
 out=$(CRR list); [[ $out != *"session(s) of the last 7 days"* ]] && ok "list: an entry that names the session settles it" || bad "list settled: $out"
+
+named="$(sed -n 's/^NAMED_CAUSE = "\(.*\)"$/\1/p' "$HERE/case-register.py")"
+[[ -n $named ]] && grep -qF "$named" "$HERE/../helpers/root-cause-gate.cjs" \
+  && ok "list: root-cause-gate.cjs still writes the words the list looks for" || bad "the words of a named cause moved: $named"
 
 # --- one id on two entries, several cases under one heading (review of #1148)
 B2="$T/twins"; REG2="$B2/docs/maintenance/carrier-register.md"

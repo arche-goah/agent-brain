@@ -85,6 +85,10 @@ DEFAULT_REGISTER = os.path.join("docs", "maintenance", "carrier-register.md")
 DEFAULT_RUNS = "docs/maintenance/case-audit-runs"
 # the recorders of the cause and derived-claim checks, with their rotated file
 HOLD_RECORDS = ("root-cause-gate.jsonl", "root-cause-gate.1.jsonl", "derived-carry.jsonl", "derived-carry.1.jsonl")
+# root-cause-gate.cjs records four findings; only this one means "a cause was named, no entry followed". Its other three (a
+# correction answered without a cause, an unclassified refusal, an entry with gaps) are no missing entry: 13 of 17 sessions
+# the start named on 2027-01-02 were those, most of them the operator's remarks on a picture or a text (macOS instance).
+NAMED_CAUSE = "ROOT-CAUSE-GATE: this turn names a cause"
 WEAKNESS_DOC = os.path.join(CORE, "docs", "check-weakness-classes.md")
 # A refusal is no reason to drop the case: on the instance that proved this tool, one case was tried three times,
 # refused three times, and never reached the register. A behaviour no command can show is entered as `audit: ...`.
@@ -634,7 +638,12 @@ def unregistered_holds(root, today, register):
                 r = json.loads(line)
             except ValueError:
                 continue
-            if isinstance(r, dict) and r.get("would_block") and r.get("session") and start <= str(r.get("at", ""))[:10] < today:
+            if not isinstance(r, dict):
+                continue
+            reason = str(r.get("reason") or "")
+            if reason.startswith("ROOT-CAUSE-GATE:") and not reason.startswith(NAMED_CAUSE):
+                continue
+            if r.get("would_block") and r.get("session") and start <= str(r.get("at", ""))[:10] < today:
                 seen.add(str(r["session"])[:8])
     return sorted(x for x in seen if x not in register)
 
