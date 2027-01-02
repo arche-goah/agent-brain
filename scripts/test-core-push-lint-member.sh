@@ -39,6 +39,20 @@ out=$(run --fast); rc=$?
 git -C "$W" checkout -q -b fix/plain main; git -C "$W" commit -q --allow-empty -m p1
 out=$(run --fast); rc=$?
 [[ $rc == 0 && $out == *"GREEN"* && $(ran) == 3 ]] && ok "a branch built on main is linted as before" || bad "main: rc=$rc ran=$(ran) $out"
+# 2027-01-02 (#1365): right after the release merge main has every commit of train/next
+git clone -q "$T/origin.git" "$T/r" 2>/dev/null; R="$T/r"
+git -C "$R" checkout -q main; git -C "$R" merge -q --no-ff -m "release merge" origin/train/next
+git -C "$R" push -q origin HEAD:refs/heads/main
+member() { node -e 'process.exit(require(process.argv[1]).releaseMember(process.argv[2],process.argv[3],"origin HEAD:fix/x")?0:1)' "$(nat "$HERE/../helpers/core-merge-lint-gate.cjs")" "$(nat "$R")" "$(git -C "$R" rev-parse HEAD)"; }
+git -C "$R" checkout -q -b fix/after origin/train/next; git -C "$R" commit -q --allow-empty -m a1
+member && ok "a branch cut from the train right after its release is a member" || bad "after the release: no member"
+git -C "$R" checkout -q -b fix/hot origin/main; git -C "$R" commit -q --allow-empty -m h1
+member && bad "a hotfix cut from main passes as a member" || ok "control: a hotfix cut from main is none"
+git -C "$R" checkout -q -b next origin/train/next; git -C "$R" commit -q --allow-empty -m "next member"; git -C "$R" push -q origin HEAD:refs/heads/after-train
+git -C "$R" update-ref refs/remotes/origin/train/next HEAD; git -C "$R" checkout -q fix/after
+member && ok "... and stays one when the next train has its first member" || bad "first member merged: no member"
+git -C "$R" checkout -q fix/hot
+member && bad "the hotfix passes once the next train has a member" || ok "control: the hotfix stays none"
 # release 2.2.0, 2026-12-23: the release commit stood on a local branch of its own and was pushed to the release branch. The
 # lint said "owes no stamp: push it", the push gate asked for the stamp. Both answer for the target now.
 git -C "$W" checkout -q -b train/release-1.0.0 train/next; git -C "$W" commit -q --allow-empty -m release; mark="$T/stamps/$(git -C "$W" rev-parse HEAD)"

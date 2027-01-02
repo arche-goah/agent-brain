@@ -145,17 +145,6 @@ if [ "$FAST" -eq 1 ]; then
   # touched fixtures each, the queue held 29 runs; the PR CI and train/next's push matrix run the rest anyway).
   tn="$(git -C "$DIR" merge-base HEAD origin/train/next 2>/dev/null)"
   if [ -n "$tn" ] && { [ -z "$base" ] || git -C "$DIR" merge-base --is-ancestor "$base" "$tn" 2>/dev/null; }; then base="$tn"; fi
-  # A correction on a commit of this branch that is stamped green owes the fixtures of the CORRECTION: what the commits
-  # below it touched ran there, and a suite that reads none of the files changed since cannot end otherwise (2027-01-02, #1365:
-  # a few lines after each review ran the same 176 suites again, three times, about 10 min each). Nearest such stamp counts.
-  from=""; far=""
-  for s in $(find "$STAMPS" -maxdepth 1 -mtime -2 -name '*.ok' 2>/dev/null | sed -nE 's#.*/([0-9a-f]{40})(\.fast)?\.ok$#\1#p' | sort -u); do
-    [ -n "$base" ] && [ "$s" != "$head" ] && git -C "$DIR" merge-base --is-ancestor "$base" "$s" 2>/dev/null \
-      && git -C "$DIR" merge-base --is-ancestor "$s" HEAD 2>/dev/null || continue
-    d="$(git -C "$DIR" rev-list --count "$s..HEAD")"
-    if [ -z "$far" ] || [ "$d" -lt "$far" ]; then from="$s"; far="$d"; fi
-  done
-  [ -n "$from" ] && [ "$from" != "$base" ] && base="$from" || from=""
   # A release-only commit (helpers/release-only.cjs) on a commit stamped in the last two days owes no touched fixture:
   # its diff is changelog text and a version line, no reader of code (2026-12-09, release 2.1.10: the wagon on a stamped
   # train head cost ~15 min of fixtures for identical code). The leak scan, lint and commit scan above still run - the
@@ -259,7 +248,7 @@ $(printf '%s\n' "$fc" | grep -a 'FAIL' | sed 's/^ */  FAIL fixture-counts: /; s/
   fi
   if [ -n "$inh_ci" ]; then summary="$summary; release-only on ${inh:0:7} with a green full CI run ($inh_ci, three OS), touched fixtures inherited"
   elif [ -n "$inh" ]; then summary="$summary; release-only on stamped ${inh:0:7}, touched fixtures inherited"
-  else summary="$summary; $n touched fixture(s)${from:+ since ${from:0:7}, green itself}"; [ "$base" = "$(git -C "$DIR" rev-parse HEAD)" ] && summary="$summary (base = HEAD: the head is already in train/next or main, 0 owed)"; fi
+  else summary="$summary; $n touched fixture(s)"; [ "$base" = "$(git -C "$DIR" rev-parse HEAD)" ] && summary="$summary (base = HEAD: the head is already in train/next or main, 0 owed)"; fi
   summary="$summary, $extra contract/workflow/selftest/os-trap check(s)"
   stamp="$STAMPS/$head.fast.ok"
 else

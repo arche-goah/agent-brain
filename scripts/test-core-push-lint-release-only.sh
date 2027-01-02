@@ -74,22 +74,4 @@ rm -f "$T"/stamps/*.ok; : > "$GHLOG"
 echo 'x' > "$W/helpers/code2.cjs"; git -C "$W" add -A; c commit -qm "code"
 GH_JOBS=3 bash "$S" --fast "$W" > "$T/o10" 2>&1
 [ ! -s "$GHLOG" ] && ! grep -q "inherited" "$T/o10" && ok "a commit that is not release-only asks GitHub nothing" || bad "gh asked: $(cat "$GHLOG")"
-# 11-14 (2027-01-02, #1365) a correction on a green commit of the branch owes the fixtures of the correction only
-export CORE_PUSH_LINT_GH=false; rm -f "$T"/stamps/*.ok; git -C "$W" update-ref refs/remotes/origin/main HEAD
-printf '{\n  "version": "1.0.5",\n  "x": 1\n}\n' > "$W/.claude-plugin/plugin.json"; c commit -qam "code the fixture reads"; A="$(git -C "$W" rev-parse HEAD)"
-: > "$FXLOG"; bash "$S" --fast "$W" > "$T/o11" 2>&1; r=$?
-[ "$r" -eq 0 ] && [ -s "$FXLOG" ] && [ -f "$T/stamps/$A.fast.ok" ] && ok "the first run of the branch owes its fixture" || bad "first run: rc=$r $(cat "$T/o11")"
-echo 'y' > "$W/helpers/code2.cjs"; c commit -qam "a correction elsewhere"
-: > "$FXLOG"; bash "$S" --fast "$W" > "$T/o12" 2>&1; r=$?
-[ "$r" -eq 0 ] && [ ! -s "$FXLOG" ] && grep -q "since ${A:0:7}, green itself" "$T/o12" && ok "a correction no fixture reads: none runs again" || bad "correction: rc=$r fx=$(wc -l < "$FXLOG") $(cat "$T/o12")"
-printf '{\n  "version": "1.0.5",\n  "x": 2\n}\n' > "$W/.claude-plugin/plugin.json"; c commit -qam "a correction the fixture reads"
-: > "$FXLOG"; bash "$S" --fast "$W" > "$T/o13" 2>&1; r=$?
-[ "$r" -eq 0 ] && [ -s "$FXLOG" ] && ok "a correction the fixture reads: it runs" || bad "read correction: rc=$r $(cat "$T/o13")"
-rm -f "$T"/stamps/*.ok; : > "$T/stamps/$A.red"; echo 'z' > "$W/helpers/code2.cjs"; c commit -qam "a correction on a red commit"
-: > "$FXLOG"; bash "$S" --fast "$W" > "$T/o14" 2>&1; r=$?
-[ "$r" -eq 0 ] && [ -s "$FXLOG" ] && ok "control: no green commit below, the whole change owes" || bad "red below: rc=$r fx=$(wc -l < "$FXLOG") $(cat "$T/o14")"
-# a green commit of the base (main itself) is no start: the change of the branch counts from the base as before
-: > "$T/stamps/$(git -C "$W" rev-parse refs/remotes/origin/main).fast.ok"; rm -f "$T/stamps/$(git -C "$W" rev-parse HEAD)".*
-: > "$FXLOG"; bash "$S" --fast "$W" > "$T/o15" 2>&1
-[ -s "$FXLOG" ] && ! grep -q "green itself" "$T/o15" && ok "control: a stamp at the base changes nothing" || bad "base stamp: $(cat "$T/o15")"
 fixture_end

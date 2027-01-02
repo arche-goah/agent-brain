@@ -282,7 +282,7 @@ def report(args):
     # They ride along whenever the report is written anyway (a real change, or the refresh age).
     # what counts is what was sent: a card whose commit failed once (another session wrote at that moment) lay staged, every
     # later start read it from the disk as unchanged, and every `--push` of an entry was refused over it (2027-01-02)
-    _, lying = run(["git", "-C", repo, "status", "--porcelain", "--", f"devices/{dev}.json"])
+    _, lying = run(["git", "--no-optional-locks", "-C", repo, "status", "--porcelain", "--", f"devices/{dev}.json"])
     if old_state == state and age is not None and age < REFRESH_DAYS and not lying.strip():
         print(f"device-status: {dev} unchanged (reported {age} d ago) - nothing written")
         return 0
