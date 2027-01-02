@@ -339,7 +339,7 @@ def selftest():
                       b"env={**os.environ, 'N': str(n + 1)}, capture_output=True).returncode)")
     count = Path(d) / "count.txt"
     (rules / "acceptance.json").write_bytes(json.dumps({"opener": [sys.executable, str(again), os.path.abspath(__file__), str(count)]}).encode())
-    assert not open_result(p)[0] and count.read_text() == "x", "an opener that asks again is called once and named"
+    assert not open_result(p)[0] and count.read_bytes() == b"x", "an opener that asks again is called once and named"
     assert len(opened) == 1, "with an opener set the default browser stays closed"
     webbrowser.open = real
     Path(p).write_bytes(b"changed")
