@@ -123,6 +123,9 @@ try:
     check(git("rev-list", "--count", "HEAD", cwd=bare) == str(commits()), "report pushed")
     rc, out = ds("report")
     check(rc == 0 and commits() == n0 + 1 and "unchanged" in out, "NEGATIVE: unchanged state does not commit again")
+    git("reset", "-q", "--soft", "HEAD~1", cwd=shared)   # the card is written and staged, its commit never came
+    rc, out = ds("report")
+    check(rc == 0 and commits() == n0 + 1 and not git("status", "--porcelain", cwd=shared), "a card left without its commit is committed by the next report")
     rc, out = ds("report", "--dry-run")
     check(commits() == n0 + 1, "NEGATIVE: --dry-run writes nothing")
     # a brain whose core/ is a copied folder, not a checkout of its own (a fixture brain run with the real

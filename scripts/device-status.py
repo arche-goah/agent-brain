@@ -280,7 +280,10 @@ def report(args):
     age = days_since(old.get("reported"))
     # The decision numbers change every session; compared, they would rewrite the file at every start.
     # They ride along whenever the report is written anyway (a real change, or the refresh age).
-    if old_state == state and age is not None and age < REFRESH_DAYS:
+    # what counts is what was sent: a card whose commit failed once (another session wrote at that moment) lay staged, every
+    # later start read it from the disk as unchanged, and every `--push` of an entry was refused over it (2027-01-02)
+    _, lying = run(["git", "-C", repo, "status", "--porcelain", "--", f"devices/{dev}.json"])
+    if old_state == state and age is not None and age < REFRESH_DAYS and not lying.strip():
         print(f"device-status: {dev} unchanged (reported {age} d ago) - nothing written")
         return 0
     doc = {"device": dev, "reported": today, **state}
