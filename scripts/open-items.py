@@ -120,6 +120,12 @@ GH_CACHE = {"file": None, "ttl": 300}
 GH_CACHE_LOCK = threading.Lock()   # main() reads GitHub on several threads; one cache file, read and written whole
 
 
+def cache_ttl(ttl, fresh, hook_input):
+    """A long TTL is for the start alone, which hands over its hook record. A hand run is somebody measuring now: with a day
+    set, a turn end still listed four merged PRs as open an hour later (2027-01-02, macOS instance)."""
+    return 0 if fresh else ttl if hook_input.strip() else min(ttl, 300)
+
+
 def run(cmd, cwd=None, timeout=25):
     cached = GH_CACHE["file"] and cmd and cmd[0] == "gh"     # --fresh still writes: the next run reads the new answer
     if cached:
@@ -1226,7 +1232,7 @@ def main():
     except ValueError:
         print("open-items: OPEN_ITEMS_GH_CACHE_TTL is not a whole number of seconds - using 300", file=sys.stderr)
         ttl = 300
-    GH_CACHE["ttl"] = 0 if a.fresh else ttl
+    GH_CACHE["ttl"] = cache_ttl(ttl, a.fresh, a.hook_input)
     # The default shared memory, then every further channel this instance is a member of
     # (scripts/shared_channels.py). A broken channel file reads the default alone and says so.
     try:

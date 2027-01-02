@@ -78,6 +78,10 @@ with tempfile.TemporaryDirectory() as empty:
     check("a TTL typo falls back to 300 and says so, no ValueError",
           "ValueError" not in err and "not a whole number of seconds" in err, (err or out)[-300:])
 
+# a day in the env is for the start (2027-01-02): start, hand run, hand run with a shorter value, --fresh
+got = [oi.cache_ttl(86400, False, '{"session_id":"s"}'), oi.cache_ttl(86400, False, ""), oi.cache_ttl(0, False, ""), oi.cache_ttl(86400, True, "{}")]
+check("a long TTL holds for the start, never for a hand run", got == [86400, 300, 0, 0], str(got))
+
 # STALE CACHE (2026-12-08, macOS instance: #866/#867 read as "no open PR any more" from a cache older than both):
 # stale_for() names an in-pr exit the cached list cannot know yet
 if hasattr(oi, "stale_for"):
