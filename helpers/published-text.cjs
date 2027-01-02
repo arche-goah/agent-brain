@@ -129,13 +129,15 @@ function shellSegments(cmd, ps, here, glued) {
   const tokenEnded = () => {
     const raw = cmd.slice(start, i);
     if (/^(?:'(?:[^']|'')*'|"(?:[^"`]|`[^]|"")*"|\{[^]*\}|\})$/.test(raw)) return true;
+    // a comment that holds a git or gh call of its own is never dropped on a guess about the statement (deep read of #1366)
+    if (/[;&|\n({][^]*\b(?:git|gh)\b/.test((/^<#[^]*?#>/.exec(cmd.slice(i)) || [''])[0])) return false;
     const k = cur().findIndex((w) => /[^{(]/.test(w));
     const at = k < 0 ? start : cur().spans[k][0];
-    if (/(?:^|[^&])&\s*$/.test(cmd.slice(Math.max(0, at - 20), at))) return false;   // `& $tool<#b`: a call, and letters behind it
+    if (cmd[at] !== '{' && /(?:^|[^&])&\s*$/.test(cmd.slice(Math.max(0, at - 20), at))) return false;   // `& $tool<#b`: a call, and letters behind it
     // behind `$o =` the statement is what follows the sign: a value or a call (Windows review of #1366: 784 of 19,376 pushes)
     const said = cmd.slice(at, i).replace(/<#[^]*?#>/g, ' ')
       .replace(/^[{(]*(?:(?:\[[^\]=]+\])*\$(?:[\w:.]+|\{[^}]+\})(?:\[[^\]]*\])*\s*[-+*\/%?]{0,2}=(?!=)\s*)+/, '');
-    return said === '' || /^[{(]*[$\d@['"]/.test(said);
+    return said === '' || /^[{(\s]*[$\d@['"]/.test(said);
   };
   const done = () => here && cur().length > 0;
   const next = () => segs.push(Object.assign([], { spans: [], redirects: [] }));

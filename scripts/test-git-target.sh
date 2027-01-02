@@ -128,6 +128,16 @@ for t in 'echo a' 'Write-Host $x' '& $tool $x' '{ echo $x' '& $tool' '$o = echo'
 pscalls 'echo a<# x #>; git push origin b' ''
 pscalls '$o = $x<# x #>; git push origin b' 'push origin b'
 pscalls '$o=git status<#b; git push origin b #>' 'status<#b; push origin b'
+for t in '$a, $b = echo' '$o[0].x = echo' '[int[]]$o = echo' '@{ a = echo b' '7z a $x' 'if ($a) { $b } else { echo c'; do pscalls "$t<# a; git push origin b #>" 'push origin b'; done
+pscalls '$f = { $y<# c #>; git push origin b }' 'push origin b'
+pscalls 'git commit -m "}" -- a.txt' 'commit -m } -- a.txt'
+pscalls 'git commit -m "end{document}" -- a.tex' 'commit -m end{document} -- a.tex'
+pscalls 'git push -o "}" origin b' 'push -o } origin b'
+pscalls "git -C 'end{1}' push origin b" 'push origin b'
+pscalls 'try {git push} catch {b}' 'push'
+pscalls 'if ($x) {git push origin main} else {b}' 'push origin main'
+pscalls '1..3 | %{ git push }' 'push'
+pscalls 'do { git push origin b }while($x)' 'push origin b'
 for t in 'try { a } finally' 'if ($x) { a } else' '1..3 | %' 'function f' '$f ='; do pscalls "$t {git push}" 'push'; done
 pscalls "'a'<# git push origin b #>; git status" 'status'
 psdir 'cd /other; try { git push } finally { cd /work }' "/other"

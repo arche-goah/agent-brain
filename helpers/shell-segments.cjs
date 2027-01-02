@@ -353,7 +353,7 @@ function commandWords(cmd) {
       if (a) { vars[a[1]] = a[2]; afterWrapper = false; continue; }
       // `bash -n <file>` reads the file and runs none of it (2027-01-02: a syntax check of a lint wrapper was held as a run);
       // any further switch may take that back (`+n`), so only the plain form counts
-      if (!ws[i].q && /^(?:ba|z)?sh$/.test(ws[i].w) && ws[i + 1] && ws[i + 1].w === '-n' && ws[i + 2] && !/^[-+$]/.test(ws[i + 2].w)) { i = ws.length; break; }
+      if (!ws[i].q && /^(?:ba|z)?sh$/.test(ws[i].w) && ws[i + 1] && ws[i + 1].w === '-n' && ws[i + 2] && !/^[-+$`]/.test(ws[i + 2].w)) { i = ws.length; break; }
       if (!ws[i].q && WRAPPER_WORDS.has(ws[i].w)) { afterWrapper = true; continue; }
       if (afterWrapper && !ws[i].q && /^[-+]/.test(ws[i].w)) continue;   // env -i, bash -x, bash +n
       break;

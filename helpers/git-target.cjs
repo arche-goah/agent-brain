@@ -92,32 +92,38 @@ const PS_ASSIGNS = /^(?:[-+*/%]|\?\?)?=/;
  *  Glued ones hid the program and turned `main}` into another branch (Windows review of #1333). `stash@{0}` stays whole. */
 function unblocked(seg) {
   const w = Object.assign([...seg], { redirects: [...(seg.redirects || [])] });   // one redirect entry per word, moved with it
-  while (w.length && /^[({]/.test(w[0])) { w[0] = w[0].replace(/^[({]+/, ''); if (!w[0]) { w.shift(); w.redirects.shift(); } }
+  const shut = [...(seg.shut || [])];   // does the word end in a bracket outside its quotes? `-m "}"` does not
+  while (w.length && /^[({]/.test(w[0])) { w[0] = w[0].replace(/^[({]+/, ''); if (!w[0]) { w.shift(); w.redirects.shift(); shut.shift(); } }
   const count = (t, rx) => (t.match(rx) || []).length;
   for (let k = w.length - 1; k >= 0; k = w.length - 1) {
-    if (w.redirects[k] || !/[)}]$/.test(w[k]) || count(w[k], /[)}]/g) <= count(w[k], /[({]/g)) break;
+    if (w.redirects[k] || shut[k] === false || !/[)}]$/.test(w[k]) || count(w[k], /[)}]/g) <= count(w[k], /[({]/g)) break;
     w[k] = w[k].slice(0, -1);
     if (!w[k]) { w.pop(); w.redirects.pop(); }
   }
   return w;
 }
 // A block word with its bracket glued on: `try{git`, `push}finally{git`. A word with a blank in it is a text, never one.
-const PS_BLOCK = /^([^\s]*\})?(try|catch|finally|else|do|begin|process|end)\{(\S*)$/i;
+const PS_BLOCK = /^([^\s]*\})?(try|catch|finally|else|do|begin|process|end|%|\?)\{(\S*)$/i;
 /** One PowerShell segment as the blocks it holds: the splitter ends a segment at `;`, `(` and a line end, not at a bracket,
  *  so `try { .. } finally { git push }` and `if (..) { a } else { git push }` were read as the one call in front (Windows
  *  review of #1333). The opening bracket stays in front of its block: a `cd` behind one may not run or goes back.
- *  Known limit: a push in `$(git push)` at the start of a statement or inside a double-quoted text is not seen. */
+ *  Known limits: a push in `$(git push)` at the start of a statement or inside a double-quoted text, and one in
+ *  `function f{ git push }` with the bracket glued to the name, are not seen. */
 function psBlocks(seg, cmd) {
-  const out = []; let cur = [], red = [];
-  const put = (w, r) => { cur.push(w); red.push(r); };
-  const end = () => { if (cur.length) out.push(Object.assign(cur, { redirects: red })); cur = []; red = []; };
+  const out = []; let cur = [], red = [], shut = [];
+  const put = (w, r, s = true) => { cur.push(w); red.push(r); shut.push(s); };
+  const end = () => { if (cur.length) out.push(Object.assign(cur, { redirects: red, shut })); cur = []; red = []; shut = []; };
+  const count = (t, rx) => (t.match(rx) || []).length;
   seg.forEach((w, k) => {
     const r = (seg.redirects || [])[k];
-    const m = r ? null : PS_BLOCK.exec(w);
+    const raw = seg.spans && seg.spans[k] ? cmd.slice(...seg.spans[k]) : w;
+    const bare = !r && raw === w;   // a quoted word is a text: `-m "}"`, `-C 'end{1}'` (deep read of #1366)
+    const m = bare ? PS_BLOCK.exec(w) : null;
     if (m) { if (m[1]) put(m[1]); end(); put(m[2]); end(); put(`{${m[3]}`); return; }
-    if (!r && w[0] === '{' && cmd[((seg.spans || [])[k] || [])[0]] === '{') end();   // `{` and `{git`, not a quoted "{.."
-    put(w, r);
-    if (!r && w === '}') end();
+    if (bare && /^\}\w/.test(w)) { put('}'); end(); put(w.slice(1)); return; }   // `}while(`
+    if (!r && raw[0] === '{') end();   // `{` and `{git`, not a quoted "{.."
+    put(w, r, /[)}]$/.test(raw));
+    if (!r && /\}$/.test(raw) && count(w, /\}/g) > count(w, /\{/g)) end();   // `}` and `{git push}`, not `stash@{0}`
   });
   end();
   return out;
