@@ -122,6 +122,23 @@ function shellSegments(cmd, ps, here, glued) {
     if (word === cmd.slice(start, i) && /^(?:\d*|[&*]|\{\w+\})$/.test(word)) return /^(?:\d+|\*)$/.test(word) && (cmd[i] === '<' || !/^[1-6*]$/.test(word)) ? 3 : 0;   // streams are 1 to 6 and `*`, in front of `>`
     return !/['")}]/.test(cmd[i - 1]) ? 1 : /['"]/.test(cmd[start]) ? 0 : 2;
   };
+  // PowerShell: a `<#` glued behind a word opens a comment where a token has just ended: behind a whole quoted text or a script
+  // block, and behind anything in an expression (`$x<# c #>; git push`, `$o=<# c #> git push`); in a bare argument (`echo a<#b`,
+  // `Write-Host $x<#b`) it is letters. Read as letters everywhere, the `#` of the closing sign then hid the rest of the line:
+  // 13 pushes that run (measured on Windows PowerShell 5.1, review of #1333).
+  const tokenEnded = () => {
+    const raw = cmd.slice(start, i);
+    if (/^(?:'(?:[^']|'')*'|"(?:[^"`]|`[^]|"")*"|\{[^]*\}|\})$/.test(raw)) return true;
+    // a comment that holds a git or gh call of its own is never dropped on a guess about the statement (deep read of #1366)
+    if (/[;&|\n({][^]*\b(?:git|gh)\b/.test((/^<#[^]*?#>/.exec(cmd.slice(i)) || [''])[0])) return false;
+    const k = cur().findIndex((w) => /[^{(]/.test(w));
+    const at = k < 0 ? start : cur().spans[k][0];
+    if (cmd[at] !== '{' && /(?:^|[^&])&\s*$/.test(cmd.slice(Math.max(0, at - 20), at))) return false;   // `& $tool<#b`: a call, and letters behind it
+    // behind `$o =` the statement is what follows the sign: a value or a call (Windows review of #1366: 784 of 19,376 pushes)
+    const said = cmd.slice(at, i).replace(/<#[^]*?#>/g, ' ')
+      .replace(/^[{(]*(?:(?:\[[^\]=]+\])*\$(?:[\w:.]+|\{[^}]+\})(?:\[[^\]]*\])*\s*[-+*\/%?]{0,2}=(?!=)\s*)+/, '');
+    return said === '' || /^[{(\s]*[$\d@['"]/.test(said);
+  };
   const done = () => here && cur().length > 0;
   const next = () => segs.push(Object.assign([], { spans: [], redirects: [] }));
   for (; i < cmd.length; i++) {
@@ -153,7 +170,7 @@ function shellSegments(cmd, ps, here, glued) {
     }
     if (q === '"') { if (c === '"') q = ''; else word += c; continue; }
     if (c === "'" || c === '"') { begin(i); q = c; if (redirect) redirect.opEnd = -1; continue; }   // `<<<""`: an empty file word is one
-    if (ps && word === null && blockComment(cmd, i) && !verbatim()) { i = blockComment(cmd, i) - 1; continue; }
+    if (ps && blockComment(cmd, i) && (word === null || tokenEnded()) && !verbatim()) { push(i); i = blockComment(cmd, i) - 1; continue; }
     if (c === '<' && cmd[i + 1] === '<' && !here && !(glued && (letter() || lit()))) return null; // heredoc / here-string
     if (c === '#' && word === null) {
       if (done()) return [cur()];

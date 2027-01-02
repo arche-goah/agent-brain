@@ -211,6 +211,10 @@ f="$T/4t.jsonl"; { user "work through the open points autonomously"; tsbash "$ME
 check "a commit since the measured list adds no own item: the list still stands (friction report 2026-12-14)" "$f" allow
 f="$T/4u.jsonl"; { user "work through the open points autonomously"; tsbash "$MEAS"; asst "BLOCKED: item-c — the operator's word on the deploy"; user "<task-notification>PR 12 comment by a peer</task-notification>"; tsbash "gh pr create --title x --body-file b.md"; asst "Opened a PR."; } > "$f"
 check "a new PR since the measured list: the list is asked again" "$f" block
+for l in "BLOCKED: item-c — the operator's word on the deploy|allow" "LIST EMPTY: the ordered items are merged|block"; do
+  f="$T/4w.jsonl"; { user "work through the open points autonomously"; tsbash "$MEAS"; tsbash "gh pr create --title x --body-file b.md"; asst "${l%|*}"; user "<task-notification>PR 12 comment by a peer</task-notification>"; asst "Noted, the list is unchanged."; } > "$f"
+  check "a new PR before the line, a quiet event after it: ${l%%:*}" "$f" "${l##*|}"
+done
 f="$T/4u.jsonl"; { user "work through the open points autonomously"; tsbash "$MEAS"; asst "Working on item C."; user "<task-notification>PR 12 comment by a peer</task-notification>"; asst "Noted."; } > "$f"
 check "the turn before ended without an end line: nothing stands" "$f" block
 IN="$T/inst"; mkdir -p "$IN/.claude/rules"

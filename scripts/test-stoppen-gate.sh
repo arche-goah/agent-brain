@@ -357,6 +357,11 @@ run_gate de-handoff-no-notice '"Das liegt bei dir, wenn du wieder da bist."' blo
 run_gate de-handoff-permission '"Sag Bescheid, wenn ich das machen soll."' block "$DE2" "" false
 run_gate de-after-waiting '"WAITING: die andere Session\nDanach rechne ich weiter."' allow "$DE2" "" false
 run_gate de-after-nothing '"Der Lint ist fertig. Danach pushe ich den Branch."' block "$DE2" "" false
+# a "not" names an event only with the thing that fails to happen (second look at #1333, six of ten sentences passed)
+n=0; for t in "the merge isn't urgent" "that isn't your taste" "you're not convinced" "the name doesn't fit" "the first version is missing something" "nothing is wrong with the draft" "you don't want it on" "you would not like it there" "you'd rather not run it" "you don't see it that way"; do
+  n=$((n+1)); run_gate "handoff-if-not-$n" "\"The branch is ready. Let me know if $t.\"" block "$CWD" "" false; done
+n=0; for t in "the lamp does not come on" "it doesn't start" "the reader isn't connected" "the picture is not there" "a cable is missing" "anything is wrong" "the second light doesn't turn off" "the print breaks" "it isn't working" "the desk is not responding" "you can't connect" "you don't see a picture"; do
+  n=$((n+1)); run_gate "handoff-if-it-fails-$n" "\"The reader is ready. Let me know if $t.\"" allow "$CWD" "" false; done
 run_gate handoff-without-hand-step '"The fix is ready. Let me know when you want it merged."' block "$CWD" "" false
 # the tool is missing here and the reply says so in its one line
 run_gate ask-no-tool-line '"⚙ no question tool: this run is headless.\nThe fix is ready. Should I proceed with the merge?"' allow "$CWD" "" false

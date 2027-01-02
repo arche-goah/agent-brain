@@ -202,7 +202,9 @@ const BUILTIN_DECISION = ['\\b(i|we) (should|shall|may|can)\\b', "\\byou(?:'d|�
 // The event is a STATE of a thing. A bare "once / when / after" stands in nearly every hand-over, and each word of reading,
 // choosing or consenting the list above lacks let one pass (two second looks at #1339: 10 of 14 and 14 of 16).
 const BUILTIN_EVENT = ['\\b(?:once|when|after|as soon as)\\b[^.!?\\n]{0,60}?\\b(?:(?:un)?plugged|connected|attached|powered|(?:switched|turned) (?:(?:it|them) )?(?:on|off)|online|restarted|(?:re)?booted|installed|logged in|arrived(?! at)|in place|back (?:up|on)|up again)\\b',
-  "\\bif\\b[^.!?\\n]{0,60}?(?:\\bnot\\b|n['’]t\\b|\\b(?:wrong|fails?|stays?|breaks?|broken|missing)\\b)"];
+  // a failure is a state too: a "not" alone is no event ("if it isn't your taste", second look at #1333: 6 of 10 passed)
+  // and a "not" that belongs to "you" is a wish ("if you don't want it on")
+  "\\bif\\b(?!\\s+you\\b(?!\\s+(?:can(?:not|['’]t)|(?:don['’]t|do not)\\s+(?:see|hear))\\b)[^.!?\\n]{0,12}(?:\\bnot\\b|n['’]t\\b|\\brather\\b))[^.!?\\n]{0,60}?(?:(?:\\b(?:can)?not|n['’]t)\\s+(?:\\w+\\s+){0,2}?(?:(?:start|work|light|connect|respond|answer|react|turn|open|load|play|boot|show|appear|print|see|hear)(?:ing)?(?!\\s+(?:it|this|that)\\b)|lit|come|connected|plugged|on|close|run|running|move|stop|arrived?|charge|there|visible|reachable|online|correct|true)\\b|(?<!\\bnothing (?:is )?)\\bwrong\\b|\\b(?:fails?|stays?|breaks?|broken)\\b|\\bmissing\\b(?!\\s+(?:something|anything)\\b))"];
 // Only a request for a NOTICE can wait for an event; "yours to decide when you are back" hands over, event or not. What passes
 // is named, never what is held (deep read of #1339). Data key: `handoff_notice_patterns`; a language without it keeps every hold.
 const BUILTIN_NOTICE = ['\\blet me know\\b', '\\btell me (if|whether)\\b'];
