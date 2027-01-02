@@ -62,9 +62,11 @@ fi
 # a brain that works on the core keeps the line; one outside the group does not get it
 mkdir -p "$SM"
 printf '{"people":{"alpha":{"devices":{"alpha-mac":{}}},"beta":{"devices":{"beta-win":{}}}},"groups":{"core-contributors":["person:alpha"]}}\n' > "$SM/parties.json"
+mine="$(start sixth-1 SHARED_MEMORY_SELF=alpha-mac)"
+has   "with a shared memory the untouched watch file is a finding" "template placeholders" "$mine"
 debts="$(node "$(native "$CORE/helpers/change-level.cjs")" debts --root "$(native "$CORE")" --brief 2>/dev/null)"
 if [ -z "$debts" ]; then ok "no old level debt in this checkout: nothing to show either way"; else
-  has   "a core contributor still gets the level debts"         "open level debts" "$(start sixth-1 SHARED_MEMORY_SELF=alpha-mac)"
+  has   "a core contributor still gets the level debts"         "open level debts" "$mine"
   hasnt "a party outside the group does not"                    "open level debts" "$(start seventh-1 SHARED_MEMORY_SELF=beta-win)"
 fi
 
