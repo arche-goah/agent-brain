@@ -6,7 +6,7 @@
 # writing its heartbeat.
 #
 # Contract (deliberately simple, file-based like the rig):
-#   Loop on:    scripts/loop-watchdog.sh arm "<name>" <max-silence-minutes>
+#   Loop on:    scripts/loop-watchdog.sh arm "<name>" <max-silence-minutes>   (at least MIN_SILENCE)
 #   Heartbeat:  scripts/loop-watchdog.sh beat      (on every loop step)
 #   Loop off:   scripts/loop-watchdog.sh disarm
 #   BLOCKED:    scripts/loop-watchdog.sh disarm --blocked "<reason>"   (the reason goes out on the alarm channel)
@@ -35,6 +35,10 @@ else
   if [ "$CMD" != arm ] && [ ! -f "$own" ] && [ ! -f "$own.stale" ] && { [ -f "$bare" ] || [ -f "$bare.stale" ]; }; then SID=""; fi
 fi
 STATE="$(state_of "$SID")"
+# A waiting session beats only when something wakes it: a Monitor ends after at most 30 minutes, a ScheduleWakeup comes after
+# at most 60. A limit inside that rhythm calls a living session dead (2027-01-02, macOS instance: limit 30, the wake-up came
+# at 30 minutes and some seconds, the operator got a mail). So `arm` lifts a shorter limit to the longest wake-up plus 15.
+MIN_SILENCE=75
 # Point SID, STATE and LABEL at one state file (the loops of `check` and `status --brief`).
 use_state() {
   STATE="$1"; SID="${1##*/loop-watchdog}"; SID="${SID%.state}"; SID="${SID#.}"
@@ -128,13 +132,15 @@ case "$CMD" in
   arm)
     drop_stale
     dur="${3:-0}"                      # minimum runtime in minutes, 0 = no deadline
+    max="${2:-$MIN_SILENCE}"; raised_from=""
+    if [ "$max" -lt "$MIN_SILENCE" ] 2>/dev/null; then raised_from=", ${max} is inside the wake-up rhythm of a waiting session"; max=$MIN_SILENCE; fi
     now=$(date +%s)
     dl=0; [ "$dur" -gt 0 ] 2>/dev/null && dl=$(( now + dur * 60 ))
-    printf '%s\n%s\n%s\n%s\n%s\n%s\n' "${1:?name missing}" "${2:-30}" "$now" "$now" "$dl" "0" > "$STATE"
+    printf '%s\n%s\n%s\n%s\n%s\n%s\n' "${1:?name missing}" "$max" "$now" "$now" "$dl" "0" > "$STATE"
     if [ "$dl" -gt 0 ]; then
-      echo "armed: ${1} (max ${2:-30} min silence, runtime ${dur} min, end $(hm "$dl"))"
+      echo "armed: ${1} (max ${max} min silence${raised_from}, runtime ${dur} min, end $(hm "$dl"))"
     else
-      echo "armed: ${1} (max ${2:-30} min silence, NO deadline)"
+      echo "armed: ${1} (max ${max} min silence${raised_from}, NO deadline)"
     fi ;;
   beat)
     [ -f "$STATE" ] || { echo "no armed loop — beat ignored"; exit 0; }

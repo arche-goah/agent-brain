@@ -666,7 +666,7 @@ function exemptWords(root) {
 // Back in interactive mode a watchdog this gate armed itself (name `auto-…`) is disarmed; one the agent armed by hand
 // (a time-boxed run with its deadline) is left alone. No turn is held for it. LOOP_WATCHDOG_AUTO=0 switches it off.
 // A clean end is no life sign (coherence register 2026-12-17: BLOCKED, `disarm --blocked`, the same Stop armed it again;
-// left alone, that guard reports the cleanly ended session as presumably dead after 45 minutes):
+// left alone, that guard reports the cleanly ended session as presumably dead after 75 minutes):
 //   - an accepted end line ends the guard this gate armed; RUNNING does not - that run goes on and can still die. Over
 //     watchers alone (observes()) it does: the session waits for others, its silence is no death (2026-12-22, macOS
 //     instance: a RUNNING line over the collaboration watch armed the guard at every turn end, over the session's own
@@ -693,7 +693,7 @@ function keepWatchdog(root, input, autonomous, t, accepted) {
   try {
     if (name.startsWith(AUTO_PREFIX) && (!autonomous || ended)) run('disarm');
     else if (autonomous && name) run('beat');
-    else if (autonomous && goesOn && !disarmed) run('arm', AUTO_PREFIX + 'autonomous-run', process.env.LOOP_WATCHDOG_AUTO_MINUTES || '45');
+    else if (autonomous && goesOn && !disarmed) run('arm', AUTO_PREFIX + 'autonomous-run', process.env.LOOP_WATCHDOG_AUTO_MINUTES || '75');
   } catch (_) { /* fail open: the watchdog never holds a turn */ }
 }
 

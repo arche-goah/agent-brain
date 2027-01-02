@@ -72,8 +72,9 @@ there. `remaining` in that case explicitly says "CORE STILL OPEN: KEEP WORKING
 
 ### 2. Start
 ```
-core/scripts/loop-watchdog.sh arm <name> 30 <runtime-minutes>
+core/scripts/loop-watchdog.sh arm <name> 75 <runtime-minutes>
 ```
+75 = minutes of silence before the alarm: above the longest wake-up of a waiting session (60); `arm` lifts a smaller number.
 The third number is new and is the core: **without it, nobody knows when the time is up.**
 
 ### 3. After EVERY work step (phase, task, tool)
