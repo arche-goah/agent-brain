@@ -160,8 +160,11 @@ const { segments } = require('./shell-segments.cjs');
 function gitCalls(cmd, project, ps) {
   // The shared reader of the git target (`cd <dir> &&`, `env -C`, quoted `-C`, `~`, Git Bash drive form); the local
   // split below stays only for a line the shell parser cannot read to its end (a heredoc, an open quote).
-  const shared = require('./git-target.cjs').gitCalls(cmd, project, ps);
-  if (shared) return shared.map((c) => ({ repo: c.dir, sub: c.sub, args: c.args }));
+  // `plain`: without redirects and their files, a `2>&1` is no path; a heredoc whose end word is quoted is the message, no
+  // command (deep read of #1379: 27 of 800 real commits passed for the redirect alone)
+  const read = require('./git-target.cjs').gitCalls;
+  const shared = read(cmd, project, ps) || (ps ? null : read(require('./published-text.cjs').withoutQuotedHeredocs(cmd), project, ps));
+  if (shared) return shared.map((c) => ({ repo: c.dir, sub: c.sub, args: c.plain }));
   const calls = [];
   for (const seg of segments(cmd)) {
     const m = /^\s*(?:(?:sudo|env)\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:\S*[\\/])?git\s+(.*)$/.exec(seg);
@@ -213,11 +216,15 @@ function commitHasPathspec(args) {
 /** `git commit -am x` is `-a -m x`: short options written together, taken apart up to the first one with a value (deep read
  *  of #1375: `-am` and `-qm` passed where `-a` and a commit without a path are refused). Behind `--` stand paths. */
 function splitShort(args) {
-  const end = args.indexOf('--');
-  return args.flatMap((a, i) => {
-    const m = end >= 0 && i > end ? null : /^-([aeinopqsvz]+)([mFCctuS].*)?$/.exec(a);
-    return m ? [...m[1]].map((c) => `-${c}`).concat(m[2] ? `-${m[2]}` : []) : [a];
-  });
+  const out = []; let value = false, paths = false;
+  for (const a of args) {
+    if (value) { out.push('value'); value = false; continue; }   // the word behind -m, -F, ... is a text, never an option
+    if (a === '--') paths = true;
+    const m = paths ? null : /^-([aeinopqsvz]+)([mFCctuS][^]*)?$/.exec(a);
+    const parts = m ? [...m[1]].map((c) => `-${c}`).concat(m[2] ? `-${m[2]}` : []) : [a];
+    out.push(...parts); value = !paths && COMMIT_VALUE_OPTS.has(parts[parts.length - 1]);
+  }
+  return out;
 }
 
 function hasOpt(args, ...names) {
@@ -235,8 +242,9 @@ function judge(call) {
         instead: 'a new commit by path: `git commit <paths> -m "…"`; what is wrong in an old commit gets a follow-up commit' };
       if (hasOpt(args, '-a', '--all')) return { was: '`git commit -a` commits every modified file — including the other session\'s',
         instead: 'commit by path: `git commit <paths> -m "…"`' };
-      // `-i` takes the whole index along beside its path (review of #1375)
-      if (!commitHasPathspec(args) || hasOpt(args, '-i', '--include')) return { was: '`git commit` without a pathspec takes the WHOLE index — the other session\'s staged files go out under your message (measured 2026-10-13)',
+      if (args.some((a) => /^(?:\.\/?|\*)$/.test(a) || a.startsWith(':'))) return { was: '`git commit .` commits every modified file — including the other session\'s', instead: 'commit by path: `git commit <paths> -m "…"`' };
+      // `-i`, `-p` and `--interactive` take the whole index along beside their path (reviews of #1375 and #1379, run with git)
+      if (!commitHasPathspec(args) || hasOpt(args, '-i', '--include', '-p', '--patch', '--interactive')) return { was: '`git commit` without a pathspec takes the WHOLE index — the other session\'s staged files go out under your message (measured 2026-10-13)',
         instead: 'commit by path: `git commit <paths> -m "…"` — only those files, whatever else is staged' };
       return null;
     case 'add':
