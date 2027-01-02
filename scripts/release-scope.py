@@ -433,6 +433,10 @@ def queue(root, clone, repo, branch):
         else:
             print(f"        gh pr merge {nr} -R {repo} --merge --match-head-commit {head}")
         first = False
+    # what is merged already is in no open PR: a member without the other side's review is missing before the cut too
+    # (release 2.2.1: three reports named two open PRs, 23 of 81 members had no counting review)
+    rc, out = run(["node", str(HERE / "train-review-coverage.cjs"), "--core", str(clone), "--repo", repo, "--branch", branch])
+    print(out.rstrip() if out.strip() else f"review coverage of {branch}: NOT read (rc {rc})")
     return 0
 
 
