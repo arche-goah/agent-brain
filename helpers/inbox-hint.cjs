@@ -42,12 +42,15 @@ const BACKGROUND_TURN = '-> Claude: this message is a background event or anothe
   + 'only what changed for the operator - one line, "nothing new" is enough, no report and no end lines a second time. A full message '
   + 'is for a finished result, a decision, a hand step, or an operator message not answered yet.';
 // The reading behind the end lines has run out (autonomous-idle-gate.cjs endsUntil): the one line would be held, so the note asks for both.
+const TURN_MS = 5 * 60000;   // what a background turn may take until its end is judged
 const ENDS_RUN_OUT = BACKGROUND_TURN.replace(', its BLOCKED / RUNNING lines too', '').replace(' and no end lines a second time.', '.')
   + ' The reading behind its BLOCKED / RUNNING lines has run out: measure the open items again (core/scripts/open-items.py, a command of its own) and repeat '
   + 'those lines under the one line.';
 function backgroundNote(root, session) {
   const until = require('./autonomous-idle-gate.cjs').endsUntil(root, session);
-  return until && until < Date.now() ? ENDS_RUN_OUT : BACKGROUND_TURN;
+  // The check judges when the turn ENDS. 2027-01-02, macOS instance: note 4 s before the edge, turn end 3 s behind it, the
+  // one-line reply was held. A watch that wakes every 30 minutes meets a reading that lasts 30 minutes again and again.
+  return until && until < Date.now() + TURN_MS ? ENDS_RUN_OUT : BACKGROUND_TURN;
 }
 const PEER = /^\s*<(?:cross-session-message|agent-message)\b/;
 /** A prompt of the harness or of another session, without a word of the operator. The harness can put its own lead before the frame. */
@@ -252,8 +255,10 @@ function selftest() {
   assert.strictEqual(run(`[SYSTEM NOTIFICATION - NOT USER INPUT]\nautomated\n\n${event}`).trim(), BACKGROUND_TURN, "with the harness's lead before the frame");
   assert.strictEqual(run('<cross-session-message from="a">done</cross-session-message>').trim(), BACKGROUND_TURN, "another session's message");
   const ends = (ms) => fs.writeFileSync(path.join(root, '.claude-state', 'idle-ends.json'), JSON.stringify({ bg: Date.now() + ms }));
-  ends(60000);
+  ends(600000);
   assert.strictEqual(run(event).trim(), BACKGROUND_TURN, 'end lines whose reading still stands: one line is enough');
+  ends(4000);
+  assert.strictEqual(run(event).trim(), ENDS_RUN_OUT, 'a reading that runs out before this turn can end counts as run out');
   ends(-60000);
   assert.strictEqual(run(event).trim(), ENDS_RUN_OUT, 'the reading has run out: the note asks for it and for the lines');
   assert.ok(!/still stands, its|no end lines/.test(ENDS_RUN_OUT) && ENDS_RUN_OUT.includes('open-items.py'), 'and promises nothing the turn end refuses');
@@ -271,7 +276,7 @@ function selftest() {
   fs.writeFileSync(path.join(root, '.claude-state', 'open-questions.json'), '{broken');
   assert.strictEqual(run('go on'), '', 'an unreadable record adds nothing');
   fs.rmSync(root, { recursive: true, force: true });
-  console.log('inbox-hint selftest: 38 ok');
+  console.log('inbox-hint selftest: 39 ok');
 }
 
 if (require.main === module) {
