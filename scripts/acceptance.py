@@ -31,6 +31,9 @@ The record is bound to the result's bytes (sha256 and size, so a copied record d
                moving heads" on a technical plan, a sentence nobody had said): one statement per line as
                `statement || source`; the source names the operator's word with its date, a measurement or a file
                path. A statement without a source fails.
+  unopened     files that facts or claims name and this session never opened (a read, or a command that names them): a
+               note for the reader of the record, never a hold - an agent may have read them. Measured 2026-12-31 on a macOS
+               instance: a plan was accepted against a file of which only the search hits had been seen.
 
 Usage:
   acceptance.py write <result> --inventory TEXT --facts TEXT --fresh-eyes-report FILE [--answer "N: done|rejected: why"]...
@@ -52,6 +55,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import webbrowser
 from pathlib import Path
 
@@ -61,6 +65,7 @@ import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is
 MIN_LEN = 25  # fewer characters is a phrase, not a check
 WHY_LEN = 10  # a reason per fresh-eyes point
 ANSWER_RE = re.compile(r"^\s*(\d+)\s*:\s*(done|rejected)\s*:\s*(.+)$", re.S)
+FILE_RE = re.compile(r"[\w.~/\\-]*\w\.(?:md|txt|pdf|json|csv|html?|docx?|xlsx?|pptx?|py|toe|tox|mvr|png|jpe?g|svg)\b", re.I)
 SOURCE_RE = re.compile(r"\b20\d\d-\d\d-\d\d\b|/|\bmeasured\b|\bgemessen\b", re.I)
 
 
@@ -162,6 +167,58 @@ def reused(path):
             "get a new reader; otherwise tell the operator that nobody has read this version." % (src["name"], src["time"])) if src else ""
 
 
+def plain(text):
+    return unicodedata.normalize("NFC", text).casefold()   # Plan.PDF is plan.pdf, and macOS writes an umlaut as two signs
+
+
+def opened_here():
+    """What the tool calls of this session and of its agents opened or named, as one text; None when no transcript can be
+    read. The call that writes an acceptance names the files itself: what stands from there on is left out."""
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CLAUDE_SESSION_ID") or ""
+    root = Path(os.environ.get("CLAUDE_CONFIG_DIR") or (Path.home() / ".claude")) / "projects"
+    found = sorted(root.glob("*/%s.jsonl" % sid))[:1] if re.fullmatch(r"[\w-]+", sid) else []
+    if not found:
+        return None
+    seen = []
+    for log in found + sorted(found[0].with_suffix("").glob("subagents/*.jsonl")):
+        try:
+            with open(log, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    if '"tool_use"' not in line:
+                        continue
+                    try:
+                        content = (json.loads(line).get("message") or {}).get("content")
+                    except (ValueError, AttributeError):
+                        continue  # CHECK-OK: one broken line hides at most a read: the note says "not opened" too often, never too rarely
+                    for b in content if isinstance(content, list) else ():
+                        i = b.get("input") if isinstance(b, dict) and b.get("type") == "tool_use" else None
+                        if isinstance(i, dict):
+                            seen += [str(i.get(k, "")) for k in ("file_path", "filepath", "path", "url")]
+                            seen.append(str(i.get("command", "")).split("acceptance.py")[0])
+        except OSError:
+            return None  # CHECK-OK: a log that cannot be read proves nothing about a file; no note is claimed
+    return plain("\n".join(seen))
+
+
+def unopened(facts, claims, result=""):
+    """The files named as a source that this session never opened, by file name; [] when there is no transcript to ask."""
+    named = {re.split(r"[/\\]", m)[-1] for t in [facts] + [c.get("source", "") for c in claims or []] for m in FILE_RE.findall(t)}
+    named = {n for n in named if plain(n) != plain(os.path.basename(result))}
+    seen = opened_here() if named else None
+    return [] if seen is None else sorted(n for n in named if not re.search(r"(?<![\w.-])%s(?![\w-])" % re.escape(plain(n)), seen))
+
+
+def unopened_note(path):
+    """The note for named and never opened sources, "" = none."""
+    try:
+        d = json_file.load(store() / (digest(path)[0] + ".json"), {}) if os.path.exists(path) else {}
+    except json_file.Unreadable:
+        return ""  # CHECK-OK: check() has already refused this record
+    names = d.get("unopened") if isinstance(d, dict) else None
+    return ("NOTE: named as a source and not opened in this session: %s. Open it and compare, or say who read it."
+            % ", ".join(names)) if names else ""
+
+
 def parse_answers(lines):
     out = {}
     for l in lines:
@@ -192,6 +249,9 @@ def write(path, inventory, facts, report, answers, claims=None):
          "inventory": inventory, "facts": facts, "fresh_eyes": {"report": report, "answers": ans}}
     if claims is not None:
         d["claims"] = claims
+    names = unopened(facts, claims, path)
+    if names:
+        d["unopened"] = names
     src = report_from(report, sha)
     if src:
         d["report_from"] = src
@@ -293,6 +353,27 @@ def selftest():
     assert not reused(v1) and "v1.png" in reused(v2), "written again after the other took the report over, both keep their answer"
     write(v2, "i" * 30, "f" * 30, "The second reader:\n- the title is cut", ["1: done: title in two lines"])
     assert check(v2)[0] and not reused(v2), "a new reader ends the note"
+    cfg = Path(d) / "cfg" / "projects" / "x"
+    cfg.mkdir(parents=True)
+    os.environ.update(CLAUDE_CONFIG_DIR=str(Path(d) / "cfg"), CLAUDE_CODE_SESSION_ID="s-1")
+    facts = "facts.md says the wall is 3.2 m, plan.pdf shows the door"
+    write(v1, "i" * 30, facts, first, one)
+    assert not unopened_note(v1), "no transcript: nothing is claimed"
+    call = lambda **i: json.dumps({"message": {"content": [{"type": "tool_use", "input": i}]}}) + "\n"
+    (cfg / "s-1.jsonl").write_bytes((call(file_path="/p/facts.md") + call(command="acceptance.py write x --facts 'plan.pdf'")).encode())
+    write(v1, "i" * 30, facts, first, one)
+    assert check(v1)[0] and "plan.pdf" in unopened_note(v1) and "facts.md" not in unopened_note(v1), "a named file nobody opened is said, and passes"
+    with open(cfg / "s-1.jsonl", "ab") as f:
+        f.write(call(command="pdftotext docs/plan.pdf -").encode())
+    write(v1, "i" * 30, facts, first, one)
+    assert not unopened_note(v1), "opened by a command: no note"
+    with open(cfg / "s-1.jsonl", "ab") as f:
+        f.write(call(command="cat Notes.MD && acceptance.py write x").encode())
+    (cfg / "s-1" / "subagents").mkdir(parents=True)
+    (cfg / "s-1" / "subagents" / "agent-1.jsonl").write_bytes(call(file_path="/p/rig.json").encode())
+    facts = "notes.md and rig.json were checked against v1.png, and cts.md too"
+    write(v1, "i" * 30, facts, first, one)
+    assert json_file.load(store() / (digest(v1)[0] + ".json"))["unopened"] == ["cts.md"], "an agent's read, a command before the write and another case count; the result itself is no source; facts.md is not cts.md"
     print("acceptance selftest ok")
 
 
@@ -328,8 +409,9 @@ def main():
     else:
         ok, why = check(target)
     print(("ACCEPTED: " if ok else "NOT ACCEPTED: ") + why)
-    if ok and reused(target):
-        print(reused(target))
+    for note in (reused(target), unopened_note(target)) if ok else ():
+        if note:
+            print(note)
     return 0 if ok else 1
 
 

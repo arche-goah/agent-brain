@@ -227,7 +227,14 @@ function cutRan(pr, os) {
   const own = (pr.statusCheckRollup || []).filter((c) => String(c.name || '') === name);
   return own.length > 0 && own.every((c) => String(c.conclusion || '').toUpperCase() === 'SUCCESS');
 }
-const RELEASE_TEXT = /^(?:CHANGELOG\.md|changelog\.d\/.+|\.claude-plugin\/(?:plugin|marketplace)\.json)$/;
+/** A commit's file list as the diff release-only.cjs judges, so a file moved into changelog.d/ and a line of plugin.json beside
+ *  the version are seen here as there (second look of #1365). A JSON file without its patch is not read, so no text. */
+function textCommit(c) {
+  const files = c.files || [];
+  if (!files.length || files.length >= 300 /* GitHub's page: a longer list is cut */ || (c.parents || []).length !== 1) return false;
+  if (files.some((f) => /\.json$/.test(f.filename) && !f.patch)) return false;
+  return require('./release-only.cjs').judgeDiff(files.map((f) => `diff --git a/${f.previous_filename || f.filename} b/${f.filename}\n${f.patch || ''}`).join('\n')).ok;
+}
 /** The names above are what the PR's own ci.yml reports, and a commit on top of the cut could rewrite that file. So the full
  *  run itself is asked for, as release-preflight check 8 does: started on the release branch, green, at the head - or at its one parent
  *  when the head commit touches the release texts only (deep read of #1365). Not readable = no shortcut, the OK by hand is asked. */
@@ -235,7 +242,7 @@ function cutRecord(repo, head) {
   const { RELEASE_BRANCH } = require('./content-review-gate.cjs');
   try {
     const c = api(`repos/${repo}/commits/${head}`);
-    const text = (c.files || []).length > 0 && c.files.length < 300 /* GitHub's page: a longer list is cut */ && c.files.every((f) => RELEASE_TEXT.test(f.filename)) && (c.parents || []).length === 1;
+    const text = textCommit(c);
     return [head, ...(text ? [c.parents[0].sha] : [])].some((sha) => (api(
       `repos/${repo}/actions/workflows/ci.yml/runs?event=workflow_dispatch&status=success&head_sha=${sha}`).workflow_runs || [])
       .some((r) => r.head_branch === RELEASE_BRANCH && r.head_sha === sha));

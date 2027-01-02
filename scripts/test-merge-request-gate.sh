@@ -175,9 +175,9 @@ rpr() { # $1 head branch, $2 from a fork (true|false), then "<check name>=<concl
     headRefName: h, isCrossRepository: x === "true", body: "chore: release", comments: [],
     statusCheckRollup: c.map((s) => ({name: s.split("=")[0], conclusion: s.split("=")[1]}))}))' "$@" > "$T/pr.json"; }
 MACOK="portability (macos-latest)=SUCCESS"; WINOK="portability (windows-latest)=SUCCESS"
-rec() { # $1 file the head commit touches, $2 sha the full run stands at, $3 its branch: what GitHub holds about the cut
+rec() { # $1 file the head commit touches (a name, or GitHub's entry as JSON), $2 sha the full run stands at, $3 its branch: what GitHub holds about the cut
   node -e 'const [f, at, b] = process.argv.slice(1), run = (s) => `repos/o/r/actions/workflows/ci.yml/runs?event=workflow_dispatch&status=success&head_sha=${s}`;
-    const o = {"repos/o/r/commits/abc1234def5678": {files: [{filename: f}], parents: [{sha: "cut0000"}]}};
+    const o = {"repos/o/r/commits/abc1234def5678": {files: [f[0] === "{" ? JSON.parse(f) : {filename: f}], parents: [{sha: "cut0000"}]}};
     for (const s of ["abc1234def5678", "cut0000"]) o[run(s)] = {workflow_runs: s === at ? [{head_branch: b, head_sha: s}] : []};
     process.stdout.write(JSON.stringify(o))' "$@" > "$T/api.json"; }
 rec CHANGELOG.md cut0000 train/next
@@ -185,6 +185,15 @@ rpr train/next false "$MACOK" "$WINOK"
 sprobe "the release PR, its run green on both systems" "$M" allow "$D"
 rec .github/workflows/ci.yml cut0000 train/next
 sprobe "control: a commit on top of the cut rewrites the workflow, the names alone are green" "$M" block "$D"
+# second look of #1365: what a file name alone does not show
+rec '{"filename": "changelog.d/x.md", "previous_filename": "helpers/x.cjs", "status": "renamed"}' cut0000 train/next
+sprobe "control: a commit on top of the cut moves a helper into changelog.d/" "$M" block "$D"
+rec '{"filename": ".claude-plugin/plugin.json", "patch": "@@ -1,3 +1,3 @@\n-  \"hooks\": \"a\"\n+  \"hooks\": \"b\""}' cut0000 train/next
+sprobe "control: a commit on top of the cut changes the hooks line of plugin.json" "$M" block "$D"
+rec '{"filename": ".claude-plugin/plugin.json"}' cut0000 train/next
+sprobe "control: plugin.json without a readable patch" "$M" block "$D"
+rec '{"filename": ".claude-plugin/plugin.json", "patch": "@@ -1,3 +1,3 @@\n-  \"version\": \"1.0.0\",\n+  \"version\": \"1.0.1\","}' cut0000 train/next
+sprobe "the version line of plugin.json alone" "$M" allow "$D"
 rec .github/workflows/ci.yml abc1234def5678 train/next
 sprobe "the full run stands at that very head" "$M" allow "$D"
 rec CHANGELOG.md none train/next

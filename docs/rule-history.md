@@ -240,6 +240,9 @@ field; a reader never rebuilds it from prose. **Every change declares its level*
 feature — symptom · reader · writer · design, why not the next higher one, the debt left —
 in its changelog fragment (`core/helpers/change-level.cjs`; open debts return at session start).
 
+**A file whose path went to another session keeps its name** (2026-12-31, two sessions of one brain): the other session released
+a build it had looked at, the file had been written again under the same name meanwhile, so the release stood on a version
+nobody had seen. A release counts for the version its reader saw.
 **Files the operator opens are versioned, never overwritten under the same name**
 (operator decision 2026-10-04): every output the operator opens, loads or prints carries
 a version and a timestamp in its name; a new iteration is a new file. **An operated

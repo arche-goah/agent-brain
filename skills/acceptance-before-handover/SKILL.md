@@ -55,7 +55,9 @@ core brain"; and: "find out why you do not really follow my word".
 7. **Sheet for third parties** (a plan, a list, a rider someone else acts on): every statement on it gets its source -
    the operator's word with its date, a measurement, or a file. A statement nobody said does not go on the sheet; a
    correction from the chat is applied to the sheet, never copied onto it as a remark (2026-12-04: "the house provides
-   the moving heads" was invented on a technical plan).
+   the moving heads" was invented on a technical plan). A file named as a source is opened in this session; the tool notes one
+   that was not. A comparison with "today" names the source and the day of that side (2026-12-31: a picture nine days old
+   stood there as today's state).
 8. **Write the acceptance.** `python3 core/scripts/acceptance.py write <result> --inventory ... --facts ...
    --fresh-eyes-report <file> --answer "1: done: ..." --answer "2: rejected: ..." [--claims <file>]` (claims: one
    `statement || source` per line), then `python3 core/scripts/acceptance.py open <result>` (opens only when accepted;

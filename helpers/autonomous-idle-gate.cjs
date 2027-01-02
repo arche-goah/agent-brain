@@ -213,7 +213,7 @@ function turnOf(tp) {
   try { lines = transcriptLines(tp); } catch (e) { return null; }
   let text = ''; let wake = false; let asked = false; let ans = ''; let cmds = []; let prev = null; let lastUserIsNotification = false; let since = '';
   let opener = '';   // the user record that opened the turn (see ownEventsOnly)
-  let lastEndText = ''; let lastEndAt = 0;   // its text, and how many calls of the session it already knew
+  let lastEndText = ''; let lastEndAt = 0; let said = 0;   // its text, and how many calls of the session it already knew
   const askIds = new Set();
   const watchers = new Set();   // ids of calls that only observe
   const agentIds = new Set();   // ids of Agent calls: only their result can report an async launch (Windows review of #1016)
@@ -254,7 +254,7 @@ function turnOf(tp) {
         // The newest end line of an earlier turn, carried across quiet turns (see judge: a BLOCKED list that still
         // stands). Windows review 2026-11-12: keeping only the turn before let the "Noted" turn of the first quiet
         // event hide the list, so every second event asked for it again; standingMeasurement still ends it on a change.
-        if (text && END_LINE.test(effective(text, started))) { lastEndText = effective(text, started); lastEndAt = all.length; }
+        if (text && END_LINE.test(effective(text, started))) { lastEndText = effective(text, started); lastEndAt = said; }
         text = ''; wake = false; asked = false; ans = ''; cmds = []; since = d.timestamp || ''; opener = t;
       } else if (t === null) {
         for (const [, a] of answers(msg, askIds)) ans += '\n' + squash(a); // the operator's answers in this turn
@@ -289,7 +289,7 @@ function turnOf(tp) {
     }
     if (msg.role === 'assistant' && Array.isArray(msg.content)) {
       for (const b of msg.content) {
-        if (b && b.type === 'text' && b.text) { text = b.text; textAt = i; }
+        if (b && b.type === 'text' && b.text) { text = b.text; textAt = i; said = all.length; }
         if (b && b.type === 'tool_use' && b.name === 'ScheduleWakeup') wake = true;
         if (b && b.type === 'tool_use' && b.name === 'AskUserQuestion') { asked = true; askIds.add(b.id); }
         if (b && b.type === 'tool_use' && b.name === 'Agent') agentIds.add(b.id);
