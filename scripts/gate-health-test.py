@@ -290,6 +290,30 @@ with tempfile.TemporaryDirectory() as d:
     ok("public-text-guard | 21 | 0 | 0 % | - | - | 21 | 0" in before,
        "control: without the entry the same 21 count as passed in another form (the measured miscount)", before)
 
+# --- 2027-01-02 (macOS instance): two gates that read a state outside the call (GitHub, the PRs read in the turn) were named as
+# "bypassed often" at every session start; the calls that passed were the same step once the state was there.
+with tempfile.TemporaryDirectory() as d:
+    d = Path(d)
+    (d / "bare").mkdir()
+    lines, n = [], 0
+    for k in range(21):
+        for gate_text, call in (("BLOCKED (merge-request-gate): o/r#1 - no comment says OK at the head on: macOS.", f"gh pr merge {k} -R o/r --merge --match-head-commit abc{k}"),
+                                ("PRS-FIRST: o/r has 2 open PR(s) - read them before building on a new branch.", f"git -C /w{k} worktree add -b fix/a{k} /tmp/a{k} origin/main")):
+            lines += [use(n, call), res(n, True, "PreToolUse:Bash hook error: " + gate_text), use(n + 1, call + "; git status"), res(n + 1, False, "ok")]
+            n += 2
+    (d / "p.jsonl").write_text("".join(lines), encoding="utf-8")
+    raw = json.loads((HERE.parent / "gate-markers.json").read_text(encoding="utf-8"))
+    for g in ("merge-request-gate", "PRS-FIRST"):
+        raw["gates"][g].pop("changed_call_is_way_on", None)
+    (d / "markers.json").write_text(json.dumps(raw), encoding="utf-8")
+    out = {}
+    for name, extra in (("shipped", []), ("without", ["--markers", str(d / "markers.json")])):
+        out[name] = subprocess.run([sys.executable, str(HERE / "gate-health.py"), "--dir", str(d), "--no-cache", *extra],
+                                   capture_output=True, text=True, encoding="utf-8", env={**os.environ, "CLAUDE_PROJECT_DIR": str(d / "bare")}).stdout
+    for g in ("merge-request-gate", "PRS-FIRST"):
+        ok(f"{g} is bypassed often" not in out["shipped"], f"{g}: the same step once its state is there is no bypass (shipped gate-markers.json)", out["shipped"])
+        ok(f"{g} is bypassed often - 21 of 21" in out["without"], f"control: {g} without the entry is named (the measured miscount)", out["without"])
+
 # --- Stop holds per check and session (measured 2026-12-05 on the macOS instance: a suite's Stop hook held 82 turn ends of
 # one session, each answered with text). More than --stop-holds (10) in ONE session is named; the check is the dispatcher
 # label the hold names, else the hook's script name.
