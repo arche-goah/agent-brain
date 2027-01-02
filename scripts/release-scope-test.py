@@ -291,5 +291,35 @@ with tempfile.TemporaryDirectory() as tmp:
     check("the CI reader fails: CI is not read, so no PR is ready", "READY" not in r.stdout
           and "CI not read" in r.stdout, r.stdout)
 
+    # what is merged into train/next and has no review by another instance is named beside the open PRs (release 2.2.1)
+    git(clone, "push", "-q", "origin", "HEAD:refs/heads/main")
+    git(clone, "switch", "-q", "-c", "cover")
+    heads = {}
+    for nr in (41, 42):
+        git(clone, "switch", "-q", "-c", f"m{nr}")
+        (clone / f"m{nr}.txt").write_text("x\n", encoding="utf-8")
+        git(clone, "add", "-A")
+        git(clone, "commit", "-q", "-m", f"member {nr}")
+        heads[nr] = git(clone, "rev-parse", "HEAD").strip()
+        git(clone, "switch", "-q", "cover")
+        git(clone, "merge", "-q", "--no-ff", "-m", f"Merge pull request #{nr} from o/m{nr}", f"m{nr}")
+    git(clone, "push", "-q", "origin", "HEAD:refs/heads/train/next")
+    review = (f"Read.\nFit: Yes, it belongs into the one reader.\nDesign: The right level, one reader and no hold.\n"
+              "Cost: None that a user would notice.\nGaps: Fed it three broken inputs, all three were held.\nModel: claude-opus-5-6\n"
+              f"Verdict: approve at {heads[41]}\n<!-- review: kind=content verdict=approve head={heads[41]} "
+              "model=claude-opus-5-6 findings=0 members=- -->\n<!-- instance-key: bbbbbbbbbb -->")
+    fake = t / "gh-members.cjs"
+    fake.write_text("const d = " + json.dumps({str(n): {
+        "number": n, "headRefOid": heads[n], "body": "Risk: low - fixture reason\n<!-- instance-key: aaaaaaaaaa -->",
+        "files": [{"path": "docs/x.md"}], "changedFiles": 1, "commits": [], "reviews": [], "author": {"login": "o"},
+        "comments": [{"body": review, "author": {"login": "p"}, "createdAt": "2027-01-01T00:00:00Z", "url": "u"}] if n == 41 else []}
+        for n in heads}) + ";\nprocess.stdout.write(JSON.stringify(d[process.argv[4]]));\n", encoding="utf-8")
+    r = q({**qenv, "CONTENT_REVIEW_GATE_GH": str(fake)})
+    check("a merged member without a review is named beside the open PRs",
+          "review coverage of train/next: 1 of 2 merged member(s)" in r.stdout and "no review: #42 (low)" in r.stdout, r.stdout[-700:])
+    r = q({**qenv, "CONTENT_REVIEW_GATE_GH": str(t / "no-gh.cjs")})
+    check("members that cannot be read are said, never counted as reviewed",
+          "0 of 2 merged member(s)" in r.stdout and "not readable: #41 #42" in r.stdout, r.stdout[-700:])
+
 print(f"\n{total - fails}/{total} passed")
 sys.exit(1 if fails else 0)
