@@ -372,6 +372,8 @@ known:     scripts/test-core-push-lint-member.sh=1
 known:     scripts/test-bootstrap-brain.sh=1
 known:     scripts/test-bootup-compact.sh=1
 note-2026-12-27: scripts/test-bootup-compact.sh +1 - read: the temp folder reaches bash and its stub script only, no native process
+known:     scripts/test-first-start.sh=1
+note-2027-01-01: scripts/test-first-start.sh +1 - read: every folder that reaches node or python (HOME, the brain, the shared memory, the stub files) goes through native()
 known:     scripts/test-bootup-deadlines.sh=1
 known:     scripts/test-bootup-auto-update.sh=1
 known:     scripts/test-bootup-declared-alpha.sh=1

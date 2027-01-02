@@ -49,7 +49,7 @@ const target = (cmd, ps, cwd) => targets(cmd, ps, cwd)[0] || null;
 
 function readPr(t) {
   const fake = process.env.MERGE_REQUEST_GATE_GH;
-  const args = ['pr', 'view', t.nr, '-R', t.repo, '--json', 'author,body,comments,reviews,headRefOid,commits,statusCheckRollup,files,changedFiles,baseRefName,headRefName'];
+  const args = ['pr', 'view', t.nr, '-R', t.repo, '--json', 'author,body,comments,reviews,headRefOid,commits,statusCheckRollup,files,changedFiles,baseRefName,headRefName,isCrossRepository'];
   const out = execFileSync(fake ? process.execPath : 'gh', fake ? [fake, ...args] : args,
     { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
   return JSON.parse(out);
@@ -221,6 +221,26 @@ function ciProof(repo) {
 }
 
 /** A green CI check at the head whose name names the OS (`windows-latest`, `portability (windows-latest)`). */
+/** The newest `portability (<os>-latest)` check of the PR's head, each of that name green. */
+function cutRan(pr, os) {
+  const name = `portability (${os.toLowerCase()}-latest)`;
+  const own = (pr.statusCheckRollup || []).filter((c) => String(c.name || '') === name);
+  return own.length > 0 && own.every((c) => String(c.conclusion || '').toUpperCase() === 'SUCCESS');
+}
+const RELEASE_TEXT = /^(?:CHANGELOG\.md|changelog\.d\/.+|\.claude-plugin\/(?:plugin|marketplace)\.json)$/;
+/** The names above are what the PR's own ci.yml reports, and a commit on top of the cut could rewrite that file. So the full
+ *  run itself is asked for, as release-preflight check 8 does: started on the release branch, green, at the head - or at its one parent
+ *  when the head commit touches the release texts only (deep read of #1365). Not readable = no shortcut, the OK by hand is asked. */
+function cutRecord(repo, head) {
+  const { RELEASE_BRANCH } = require('./content-review-gate.cjs');
+  try {
+    const c = api(`repos/${repo}/commits/${head}`);
+    const text = (c.files || []).length > 0 && c.files.length < 300 /* GitHub's page: a longer list is cut */ && c.files.every((f) => RELEASE_TEXT.test(f.filename)) && (c.parents || []).length === 1;
+    return [head, ...(text ? [c.parents[0].sha] : [])].some((sha) => (api(
+      `repos/${repo}/actions/workflows/ci.yml/runs?event=workflow_dispatch&status=success&head_sha=${sha}`).workflow_runs || [])
+      .some((r) => r.head_branch === RELEASE_BRANCH && r.head_sha === sha));
+  } catch (e) { return false; }  // CHECK-OK: no record read = the way without the shortcut, which asks for the OK
+}
 function ciGreenFor(pr, os) {
   const rx = NAME_RX[os];
   if (!rx) return false;
@@ -318,6 +338,14 @@ function uncovered(pr, deps, repo, nr) {
   const body = String(pr.body || '');
   const texts = [{ x: body, prose: !/<!--\s*os-review:/i.test(body), ctx: null },
     ...(pr.comments || []).map((c) => ({ x: String(c.body || ''), prose: RB.proseCounts(c), ctx: RB.ctxOf(c, pr) }))];
+  // The release PR train/next -> main: its `portability (<os>)` checks are green only when the full run of the cut ran on
+  // that system (ci.yml, job `proven`), and that run is the OS check of a release (operator 2026-12-10, above). Measured
+  // 2027-01-02, release 2.2.1: a macOS OK by hand was still asked, and 306 suites ran a second time on identical code.
+  if (String(pr.headRefName || '') === RELEASE_BRANCH && pr.isCrossRepository === false && want.every((os) => cutRan(pr, os))
+      && cutRecord(repo, String(pr.headRefOid || ''))) {
+    console.error(`merge-request-gate: ${repo}#${nr} is the release of ${RELEASE_BRANCH} - the cut's full run on ${want.join(' and ')} is its OS check`);
+    return [];
+  }
   const byCi = ciProof(repo);
   let gone = want.filter((os) => !(byCi.includes(os) && ciGreenFor(pr, os)));
   const shas = [];

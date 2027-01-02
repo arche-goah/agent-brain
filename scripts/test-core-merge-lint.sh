@@ -200,4 +200,39 @@ for c in "26 tabfail" "27 bare3"; do
   else bad "$2: rc=$r out=$o"; fi
 done
 
+# 2027-01-02 (release 2.2.1): main had moved by ONE pin line since the head left it, and the lint ran every fixture of the
+# release again. A base that moved only by text, version or pin lines is judged by a clean merge alone; its lint would fail
+# here, so a full run shows itself as RED.
+git init -q --bare -b main "$T/up5.git"
+git clone -q "$T/up5.git" "$T/seed5" 2>/dev/null
+mkdir -p "$T/seed5/scripts" "$T/seed5/.claude-plugin"
+printf '%s\n' '#!/usr/bin/env bash' 'echo "FAIL lint / the full path ran"; exit 1' > "$T/seed5/scripts/ci-lint-local.sh"
+printf '{\n  "a": 1,\n  "b": 2,\n  "c": 3,\n  "d": 4,\n  "ref": "v1.0.0"\n}\n' > "$T/seed5/.claude-plugin/marketplace.json"
+printf 'x\n' > "$T/seed5/code"
+git -C "$T/seed5" add -A; git -C "$T/seed5" commit -q -m base
+git -C "$T/seed5" checkout -q -b feat/rel; printf 'y\n' > "$T/seed5/code"; git -C "$T/seed5" commit -q -am work
+git -C "$T/seed5" push -q origin main feat/rel
+git -C "$T/seed5" checkout -q -b feat/clash main; printf '{\n  "a": 1,\n  "b": 2,\n  "c": 3,\n  "d": 4,\n  "ref": "v3.0.0"\n}\n' > "$T/seed5/.claude-plugin/marketplace.json"
+git -C "$T/seed5" commit -q -am clash; git -C "$T/seed5" push -q origin feat/clash
+git -C "$T/seed5" checkout -q main
+printf '{\n  "a": 1,\n  "b": 2,\n  "c": 3,\n  "d": 4,\n  "ref": "v2.0.0"\n}\n' > "$T/seed5/.claude-plugin/marketplace.json"
+git -C "$T/seed5" commit -q -am "pin"; git -C "$T/seed5" push -q origin main
+git clone -q "$T/up5.git" "$T/clone5" 2>/dev/null
+L5() { PATH="$T/bin:$PATH" CORE_LINT_REPO=o/core CORE_MERGE_LINT_CLONE="$T/clone5" CORE_MERGE_LINT_STAMPS="$T/stamps5" \
+  CLAUDE_PROJECT_DIR="$T" GH_OUT="$2|main" bash "$S" "$1" 2>&1; }
+m5="$(git -C "$T/up5.git" rev-parse main)"; h5="$(git -C "$T/up5.git" rev-parse feat/rel)"
+o="$(L5 31 feat/rel)"; r=$?
+if [ "$r" = 0 ] && [ -f "$T/stamps5/$h5-$m5.ok" ] && case "$o" in *"moved only by text, version or pin lines"*) true;; *) false;; esac; then
+  ok "the base moved by one pin line: stamped on a clean merge, no second run of the suites"
+else bad "pin-only base: rc=$r out=$o"; fi
+o="$(L5 32 feat/clash)"; r=$?
+if [ "$r" = 1 ] && case "$o" in *"does not merge cleanly"*) true;; *) false;; esac; then
+  ok "control: the same pin line changed on both sides does not merge cleanly, no stamp"
+else bad "pin clash: rc=$r out=$o"; fi
+printf 'z\n' > "$T/seed5/other"; git -C "$T/seed5" add other; git -C "$T/seed5" commit -q -m "code on main"; git -C "$T/seed5" push -q origin main
+o="$(L5 33 feat/rel)"; r=$?
+if [ "$r" = 1 ] && case "$o" in *"the full path ran"*) true;; *) false;; esac; then
+  ok "control: code came to the base since - the full path runs"
+else bad "code on the base: rc=$r out=$o"; fi
+
 fixture_end

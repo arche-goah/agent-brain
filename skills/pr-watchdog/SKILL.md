@@ -63,7 +63,8 @@ at the tag and says so.
    member of the train, before its one review round** (why: Evidence, 2026-12-05): where
    the marketplace lives in the same repo, the release commit also moves the beta channel's
    `ref` to the new tag. The train head then carries everything that ships; its one
-   Windows + macOS review and its CI cover it; `scripts/release-preflight.sh vX.Y.Z` green
+   review round and the one full run on all three systems cover it - the release commit is never
+   tested a second time, by hand or by lint; `scripts/release-preflight.sh vX.Y.Z` green
    (check 1b: the pin names the tag); after the OK come only the merge and the tag, in one
    step - no second PR, no second review round, no second question to the operator.
 3. **No pin PR anywhere: version, tag and pin are one step** (why: Evidence, 2026-12-05 and

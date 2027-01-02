@@ -106,9 +106,10 @@ function settle(input, r) {
   clear(r, input);
   return true;
 }
-/** Does the turn of the operator's asking prompt still run? An event inside it leaves it open, a turn of its own closes it. */
-function asking(input, r) {
-  try { return require('./autonomous-mode.cjs').askWindow(input.transcript_path || '', r) === 'turn'; } catch (e) { return false; }   // CHECK-OK: fails open, the turn end still holds
+/** Does the turn of the operator's asking prompt still run? An event inside it leaves it open, a turn of its own closes it.
+ *  `unread` = the answer when the transcript cannot be read: no for a call (it runs on), yes for the turn end (held once). */
+function asking(input, r, unread) {
+  try { fs.accessSync(input.transcript_path || '', fs.constants.R_OK); return require('./autonomous-mode.cjs').askWindow(input.transcript_path, r) === 'turn'; } catch (e) { return unread; }   // CHECK-OK: the caller says which way it fails
 }
 
 /** @param {() => boolean} [opensDialog] does this call open a permission dialog? (autonomous-gate.cjs knows the rules) */
@@ -124,7 +125,7 @@ function pre(input, r, opensDialog) {
   if (before.includes(id)) return null;
   if (before.length >= BUDGET) {
     if (released(input, rt, s)) { settle(input, rt); return null; }
-    if (!asking(input, rt)) return null;
+    if (!asking(input, rt, false)) return null;
   }
   try { fs.appendFileSync(stateFile(rt, input, 'calls'), id + '\n'); } catch (e) { return null; }   // CHECK-OK: an id that cannot be kept would be held for ever
   if (before.length < BUDGET) return null;
@@ -139,7 +140,7 @@ function stop(input) {
   if (newer && settle(input, r)) return null;
   if (s.stopHeld && !newer) return null;   // once per prompt that asked; asked again, its turn end owes the question again
   // answered in other words ("go on autonomously"), or a turn a background task opened: as in pre (third read of #1360)
-  if (!asking(input, r)) return null;
+  if (!asking(input, r, true)) return null;
   save(r, input, { ...s, stopHeld: true, at: new Date().toISOString() });
   return 'MODE-OWED: this turn ends with the mode question owed - the operator opened a question dialog and answered a round, '
     + 'and "continue autonomously?" was never asked. Ask the remaining collected questions (all at once), then the mode '

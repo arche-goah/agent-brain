@@ -159,7 +159,20 @@ jobs:
           if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" != "refs/heads/train/next" ] && git rev-parse -q --verify HEAD^2 >/dev/null; then
             head_tree=$(git rev-parse HEAD^{tree}); side_tree=$(git rev-parse HEAD^2^{tree})
             msg=$(git log -1 --format=%s HEAD)
-            case "$msg" in *"from arche-goah/train/"*) [ "$head_tree" = "$side_tree" ] && same=true ;; esac
+            case "$msg" in *"from arche-goah/train/"*)
+              [ "$head_tree" = "$side_tree" ] && same=true
+              # main had moved by text, a version line or a pin ref only: no code the train run has not seen. The side main
+              # had before and the train's side each bring their reader, never the merged state, and both must say so: a
+              # change of the reader itself on main would else judge itself (review of #1365). Measured 2027-01-02, release
+              # 2.2.1: one pin line on main started all three systems twice more, for the push to main and for the tag.
+              if [ "$same" = false ]; then
+                same=true
+                for side in 1 2; do
+                  reader="$RUNNER_TEMP/release-only-$side.cjs"
+                  git show "HEAD^$side:helpers/release-only.cjs" > "$reader" && node "$reader" . HEAD^2 HEAD || same=false
+                done
+              fi ;;
+            esac
           fi
           echo "same=$same" >> "$GITHUB_OUTPUT"
           echo "proven by a train run: $same"

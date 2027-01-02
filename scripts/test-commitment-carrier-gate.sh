@@ -227,6 +227,14 @@ turn "$tmp/u4.jsonl" "x" "$(txt 'Done.')" "$(sh_ "cat >> $wmem/not-there.md <<'E
 expect "a rule written into memory by a heredoc still blocks (control)" block "$(run "$tmp/u4.jsonl")"
 turn "$tmp/u5.jsonl" "x" "$(txt 'Done.')" "$(sh_ "cat <<'E' | bash$nl$body${nl}E")"
 expect "a heredoc piped into a shell still blocks (control)" block "$(run "$tmp/u5.jsonl")"
+# Windows review of #1306: CRLF line ends, a file started by its own path, eval
+cr=$'\r'
+turn "$tmp/u6.jsonl" "x" "$(txt 'Done.')" "$(sh_ "cat > /tmp/p.cjs <<'E'$cr$nl$body$cr${nl}E$cr${nl}node /tmp/p.cjs")"
+expect "the same text with CRLF line ends passes" pass "$(run "$tmp/u6.jsonl")"
+turn "$tmp/u7.jsonl" "x" "$(txt 'Done.')" "$(sh_ "cat > /tmp/p.sh <<'E'$nl$body${nl}E${nl}/tmp/p.sh")"
+expect "a written file started by its own path still blocks (control)" block "$(run "$tmp/u7.jsonl")"
+turn "$tmp/u8.jsonl" "x" "$(txt 'Done.')" "$(sh_ "cat > /tmp/p.sh <<'E'$nl$body${nl}E${nl}eval \"\$(cat /tmp/p.sh)\"")"
+expect "a written file read by eval still blocks (control)" block "$(run "$tmp/u8.jsonl")"
 
 [ $fail -eq 0 ] && echo "test-commitment-carrier-gate: all passed" || echo "test-commitment-carrier-gate: FAILED"
 exit $fail

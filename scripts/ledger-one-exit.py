@@ -18,7 +18,8 @@ stages, by their STAGED content, and never writes. Measured 2026-11-08 on the ma
 convention; the operator the same day, translated: "exit vs was-exit apparently needs a mechanical safeguard".
 
 `--staged` also asks for the `open:` line: a commit that adds a dated state line to an open entry and leaves the entry's older
-`open: ...` line as it is, is held until that line is rewritten (what is done goes out of it). Measured 2027-01-01 on the
+`open: ...` line as it is, is held until that line is rewritten (what is done goes out of it) or says by a date in front of its colon that it
+still holds (`open 2027-01-31: ...`, good for every state of that day; Windows review of #1361: 11 of 12 held lines were still true). Measured 2027-01-01 on the
 macOS instance: an entry said "open: first session in a fresh brain" and, four lines further down, that the operator had
 done it; the agent read the first line and asked the operator for it again. Only an entry this commit touches is judged.
 Words of another language: `open_line_patterns` in ledgers.json (regular expressions for the word in front of the colon).
@@ -93,7 +94,8 @@ def added_lines(root, rel):
 
 
 def stale_open(lines, added, rx):
-    """[(line of the open line, its text)]: the entry got a dated state line in this commit, its open line stayed as it was."""
+    """[(line of the open line, its text)]: the entry got a dated state line in this commit, its open line stayed as it was and
+    carries no date of its own from that day or later - such a date says it still holds."""
     out = []
     for a, b in entries(lines):
         if a + 1 in added:   # the entry itself is new or reworded
@@ -101,8 +103,11 @@ def stale_open(lines, added, rx):
         opens = [k for k in range(a + 1, b) if rx.match(lines[k])]
         if not opens or any(k + 1 in added for k in opens):
             continue
-        if any(k + 1 in added and DATE.search(lines[k][:60]) and not FIELD.match(lines[k]) for k in range(a + 1, b)):
-            out += [(k + 1, lines[k].strip()[:100]) for k in opens]
+        new = [DATE.search(lines[k][:60]).group(0) for k in range(a + 1, b)
+               if k + 1 in added and DATE.search(lines[k][:60]) and not FIELD.match(lines[k])]
+        if new:
+            said = {k: DATE.search(rx.match(lines[k]).group(0)) for k in opens}
+            out += [(k + 1, lines[k].strip()[:100]) for k in opens if not said[k] or said[k].group(0) < max(new)]
     return out
 
 
@@ -200,7 +205,7 @@ def main(argv=None):
     for rel, n, k in bad_kinds:
         print(f"{rel}:{n}: unknown exit kind '{k}' - write one of {', '.join(sorted(kinds))} (skill backlog-catch-up)")
     for rel, n, t in stale:
-        print(f"{rel}:{n}: the entry got a newer state, its open line stayed: \"{t}\" - rewrite it to what is open NOW and stage again")
+        print(f"{rel}:{n}: the entry got a newer state, its open line stayed: \"{t}\" - rewrite it to what is open NOW, or, if it still holds as it stands, put the day in front of its colon (open 2027-01-31: ...), and stage again")
     if bad_kinds or stale:
         return 1
     return 0 if (a.write or not total_lines) else 1

@@ -132,5 +132,18 @@ echo $(( $(date +%s) + 100 )) > "$G/.claude-state/brain-check.stamp.epoch"
 out=$(gcached)
 case "$out" in *'since that result'*) bad "named commits although none is newer: '$out'";; *) ok "--cached: no note when nothing is newer";; esac
 
+# the guard suites of a start outside the core do not overwrite a red full run made by hand (deep read of #1365)
+G="$T/gbrain"; mkdir -p "$G"; printf 'fixtures (effect proof):\n  !!  test-zz FAILED\n\nFAILURE\n' > "$T/red.txt"; printf 'fixtures (effect proof):\n  ok  test-a\n\nOK\n' > "$T/green.txt"
+bc() { ( cd "$G" && CLAUDE_PROJECT_DIR="$(native "$G")" BRAIN_CHECK_STUB_SELF="$(native "$T/$1.txt")" BRAIN_CHECK_STUB_RC="$2" BRAIN_SELFTEST_SET="$3" bash "$S" --brief "$(native "$G")" >/dev/null 2>&1; cat "$G/.claude-state/brain-check.brief" ); }
+bc red 1 "" >/dev/null
+case "$(bc green 0 guards)" in *"test-zz FAILED"*) ok "a red full run stays behind green guard suites";; *) bad "the red full run was overwritten by the guard suites";; esac
+case "$(bc green 0 "")" in *"test-zz"*) bad "a green full run does not clear the red";; *"fixture(s) green,"*) ok "a green full run clears it";; *) bad "no brief after the full run";; esac
+case "$(bc green 0 guards)" in *"green (guards only)"*) ok "the brief says that only the guard suites ran";; *) bad "the brief does not name the set";; esac
+case "$(bc red 1 guards)" in *"test-zz FAILED"*) ok "a red guard suite is stored";; *) bad "a red guard suite is lost";; esac
+printf 'fixtures (effect proof):\n  ok  test-zz\n\nOK\n' > "$T/zz-green.txt"
+bc red 1 "" >/dev/null; bc red 1 guards >/dev/null
+case "$(bc green 0 guards)" in *"test-zz FAILED"*) ok "a red guard run in between does not lose it";; *) bad "the red full run is lost after a red guard run";; esac
+case "$(bc zz-green 0 guards)" in *"test-zz FAILED"*) bad "a repaired check is still called red";; *) ok "a check this run measured green is no longer called red";; esac
+
 [ "$fail" = 0 ] && echo "brain-check-brief: all checks passed" || echo "brain-check-brief: FAILURES"
 exit "$fail"

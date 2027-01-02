@@ -203,6 +203,22 @@ rm -rf "$TMP/brain/scripts/hooks" "$TMP/brain"/scripts/*by-*-gate* "$TMP/brain/s
 # this same change — but a checker that cries wolf on every comment gets switched off and
 # takes the four checks above with it. Left as a note until it can be stated precisely.
 
+# --- the small set of a brain that does not work on the core (session-bootup.sh, 2027-01-01) ---
+S="$TMP/small"; mkdir -p "$S/scripts" "$S/core/scripts"
+for f in scripts/test-own.sh core/scripts/test-secret-guard.sh core/scripts/test-some-suite.sh; do
+  printf '#!/usr/bin/env bash\n[ -z "${BRAIN_SELFTEST_SET:-}" ] || { echo "FAIL the set reached a fixture"; exit 1; }\n' > "$S/$f"
+done
+printf 'process.exit(0);\n' > "$S/core/scripts/test-some-node.cjs"; printf 'print("ok")\n' > "$S/core/scripts/some-python-test.py"
+small() { BRAIN_SELFTEST_SET="$1" CACHED_VERDICT_STATE="$TMP/small-state" bash "$HERE/brain-selftest.sh" "$S" 2>&1; }
+few="$(small guards)"; all="$(small "")"
+for want in "ok  test-own" "ok  test-secret-guard" "only the guards' run here"; do
+  case "$few" in *"$want"*) ok "small set: '$want'";; *) bad "small set: '$want' is missing";; esac
+done
+for not in test-some-suite test-some-node some-python-test; do
+  grep -qE "(ok|!!)  $not" <<< "$few" && bad "small set ran $not" || ok "small set leaves $not out"
+  grep -qE "ok  $not" <<< "$all" && ok "a full run after it runs $not (the sets share no cached answer)" || bad "the full run left $not out"
+done
+
 echo
 if (( fails )); then echo "brain-selftest-test: $fails FAILURE(S)"; exit 1; fi
-echo "brain-selftest-test: all 13 checks passed"
+echo "brain-selftest-test: all checks passed"
