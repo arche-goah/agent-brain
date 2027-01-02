@@ -177,6 +177,16 @@ expect "a name only in a shell comment passes"              allow "$T" 'gh pr co
 # cannot - measured on a Windows brain with a Git Bash path), free in private; the name in the PATH
 # is still not what blocks (the message names the unreadable file, not a watch-list word).
 expect "an unreadable --body-file blocks in public (unsure)"   block "$T" "gh pr create -R o/pub --title fix --body-file $NT/no-such-zorbalina/x.md"
+# An unquoted name ends where the shell ends the word (2027-01-01: the semicolon was read as part of it, two calls held)
+for sep in '; git status' '&& git status' '| cat'; do
+  expect "a clean -F file right in front of '$sep' passes"     allow "$T" "git -C $NT/pubclone commit -q -F $NT/clean.md$sep"
+  expect "... a clean --body-file too"                         allow "$T" "gh pr comment 1 -R o/pub --body-file $NT/clean.md$sep"
+  expect "... a clean body=@ file too"                         allow "$T" "gh api repos/o/pub/issues/1/comments -F body=@$NT/clean.md$sep"
+  expect "... a name inside the -F file still blocks"          block "$T" "git -C $NT/pubclone commit -q -F $NT/named.md$sep"
+  expect "... a name inside the --body-file still blocks"      block "$T" "gh pr comment 1 -R o/pub --body-file $NT/named.md$sep"
+  expect "... an unreadable -F file still blocks"              block "$T" "git -C $NT/pubclone commit -q -F $NT/no-such-folder/x.md$sep"
+done
+expect "-F from a process substitution blocks as unreadable"   block "$T" "git -C $NT/pubclone commit -q -F <(cat $NT/named.md)"
 expect "an unreadable --body-file passes in private"           allow "$T" "gh pr create -R o/priv --title fix --body-file $NT/no-such-folder/x.md"
 expect "an unreadable -F body=@file blocks in public"          block "$T" "gh api repos/o/pub/issues/1/comments -F body=@$NT/no-such-folder/x.md"
 expect "a name in the git -C path, clean message, passes"   allow "$T" "git -C $NT/pubclone/../zorbalina-gone/../pubclone commit -m \"clean message\""

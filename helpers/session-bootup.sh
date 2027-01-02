@@ -83,6 +83,11 @@ BOOT_T0=$(date +%s)
 # written only at the end, so a start the harness killed at its limit left no trace). A `started` line that is still
 # there at the next start is a start that never finished; the closing block names it once and marks it `killed`.
 BOOT_LOG="$R/.claude-state/bootup-times.log"
+# The very first start of a brain: nothing is there to be read yet, and "NOT checked" about it is noise a new person has to
+# sort out (trial with a fresh brain, 2026-12-31). Handed to the single readers below, never exported: the background
+# self-test would inherit it. From the second start on a missing folder is loud again, so a wrong path never stays quiet.
+# Only where the log can be written: else every start would be the first one (deep read of #1365).
+FIRST_START=""; [[ -s "$BOOT_LOG" ]] || { mkdir -p "${BOOT_LOG%/*}" && : >> "$BOOT_LOG"; } 2>/dev/null && [[ ! -s "$BOOT_LOG" ]] && FIRST_START=1
 BOOT_START_LINE="$(date +%Y-%m-%dT%H:%M:%S) started $$"
 # Every write to the log (append, completion rewrite, trim) takes ONE lock: two starts at the same moment lost a line when
 # one's rewrite (read, awk, mv) ran over the other's append (release review 2.1.14, #983). A lock that stays (a start
@@ -535,7 +540,7 @@ fi
 # timed out 37x in 15 sessions, each session saw one retry that passed, no reply named a cause). Detection that does not
 # depend on the agent noticing; the form of a malfunction lives in gate-malfunction.json.
 if [[ -f "$HERE/../scripts/gate-health.py" ]]; then
-  gh_out=$("$PY" "$HERE/../scripts/gate-health.py" --root "$R" 2>/dev/null)
+  gh_out=$(BRAIN_FIRST_START="$FIRST_START" "$PY" "$HERE/../scripts/gate-health.py" --root "$R" 2>/dev/null)
   [[ -n "$gh_out" ]] && printf '!! %s\n' "$gh_out"
 fi
 # Hook run time: ONE line when the median hook run grew over 20 % in the last 7 days against the 7 before (audit-audit
@@ -566,6 +571,9 @@ if [[ -f "$M" ]]; then
   ml=$(wc -l < "$M" | tr -d ' '); mb=$(wc -c < "$M" | tr -d ' ')
   mwarn=""; (( ml > 180 || mb > 23000 )) && mwarn=" !! near limit"
   echo "memory: $ml/200 lines, $mb/25600 bytes$mwarn"
+  [[ -f "$R/.claude-state/memory-seen" ]] || { : > "$R/.claude-state/memory-seen"; } 2>/dev/null   # from now on its absence is a loss
+elif [[ -n "$FIRST_START" ]] || { [[ ! -f "$R/.claude-state/memory-seen" ]] && compgen -G "${M%/memory/MEMORY.md}/*.jsonl" >/dev/null && ! compgen -G "${M%/*}/*.md" >/dev/null && ! compgen -G "$R/docs/memory-snapshot/*.md" >/dev/null; }; then
+  :   # nothing remembered yet, here or in a snapshot; the transcripts beside it say that the folder is the right one
 else
   # Report the path along with it: "missing" used to mean either "there is none" or
   # "the check is looking in the wrong place" — without the path that was indistinguishable
@@ -599,8 +607,18 @@ fi
 
 # Level debts of the core (change-level.cjs): silent unless a change named a debt more than
 # 14 days ago and no later change settled it — what "you only notice it some time later"
-# looks like before it happens (operator decision 2026-10-19).
-if command -v node >/dev/null 2>&1 && [[ -f "$HERE/change-level.cjs" ]]; then
+# looks like before it happens (operator decision 2026-10-19). Only in a brain that works on the core: elsewhere nobody
+# can settle one (2026-12-31: a fresh brain opened with 1035 of them). The full core self-test below asks the same.
+WORKS_ON_CORE=""
+if [[ -n "${SHARED_MEMORY_SELF:-}" && -f "$HERE/../scripts/core-check.py" ]]; then
+  "$PY" "$HERE/../scripts/core-check.py" contributor "${SHARED_MEMORY_REPO:-$HOME/Projects/brain-shared-memory}" >/dev/null 2>&1
+  case $? in
+    0) WORKS_ON_CORE=1 ;;
+    1) ;;
+    *) echo "!! shared memory NOT read (${SHARED_MEMORY_REPO:-$HOME/Projects/brain-shared-memory}): whether this brain works on the core is unknown, so its level debts and the full self-test are left out" ;;
+  esac
+fi
+if [[ -n "$WORKS_ON_CORE" ]] && command -v node >/dev/null 2>&1 && [[ -f "$HERE/change-level.cjs" ]]; then
   node "$HERE/change-level.cjs" debts --root "$HERE/.." --brief 2>/dev/null
 fi
 
@@ -930,7 +948,7 @@ boot_mark shared-memory-check
 if [[ -f "$HERE/../scripts/open-items.py" ]]; then
   # --top: the N oldest per side, the counts stay whole (operator 2026-11-03; hook output past 10 000 characters is cut
   # silently). OPEN_ITEMS_TOP=0 shows everything.
-  CLAUDE_PROJECT_DIR="$R" "$PY" "$HERE/../scripts/open-items.py" --owner "$eco_owner" \
+  BRAIN_FIRST_START="$FIRST_START" CLAUDE_PROJECT_DIR="$R" "$PY" "$HERE/../scripts/open-items.py" --owner "$eco_owner" \
       --hook-input "$HOOK_INPUT" --top "${OPEN_ITEMS_TOP:-5}" 2>/dev/null \
     || echo "!! open for us: NOT checked — open-items.py failed; run: $PY core/scripts/open-items.py"
 fi
@@ -1099,7 +1117,10 @@ if [[ -f "$HERE/../scripts/brain-check.sh" ]]; then
   # A compaction is no start: it shows the stored result and starts no run. Every long session compacts several times,
   # and each time the full self-test began in the background, once in the middle of a timing measurement (2026-12-21).
   bc_no_run=""; [[ "$HOOK_INPUT" =~ \"source\"[[:space:]]*:[[:space:]]*\"compact\" ]] && bc_no_run=1
-  BRAIN_CHECK_NO_RUN="$bc_no_run" CLAUDE_PROJECT_DIR="$R" bash "$HERE/../scripts/brain-check.sh" --cached 2>/dev/null || true
+  # A brain that does not work on the core proves the guards on its machine, not all suites of the core: those ran on three
+  # systems before the release (2026-12-31: 45 minutes in the background of a fresh brain's first start).
+  bc_set=""; [[ -n "$WORKS_ON_CORE" ]] || bc_set=guards
+  BRAIN_SELFTEST_SET="$bc_set" BRAIN_CHECK_NO_RUN="$bc_no_run" CLAUDE_PROJECT_DIR="$R" bash "$HERE/../scripts/brain-check.sh" --cached 2>/dev/null || true
 fi
 
 boot_mark brain-check

@@ -69,6 +69,25 @@ probe() {
 TWO="$REPO_N;$TMP_N/other"
 ONE="$REPO_N"
 
+# The process list is asked only where the answer decides (2027-01-01: asked per git call, it ran the guard into its 10 s
+# limit on a loaded machine). Counted in a run without the fixture seam: every child but git is the process list.
+echo "the process list:"
+cat > "$TMP/count.cjs" <<'JS'
+const cp = require('child_process'), real = cp.spawnSync;
+cp.spawnSync = (c, a, o) => { if (!/(^|[\\/])git(\.exe)?$/.test(c)) { require('fs').appendFileSync(process.env.COUNT_FILE, c + '\n'); return { status: 1, stdout: '' }; } return real(c, a, o); };
+JS
+asked() { # <name> <command> <expected number of process lists>
+  : > "$TMP/count.txt"
+  node -e 'const a=process.argv;process.stdout.write(JSON.stringify({tool_name:"Bash",session_id:"sess-A",cwd:a[1],tool_input:{command:a[2]}}))' "$REPO_N" "$2" \
+    | env -u SHARED_COPY_FIXTURE_SESSIONS COUNT_FILE="$TMP_N/count.txt" CLAUDE_PROJECT_DIR="$TMP_N" CLAUDE_CONFIG_DIR="$TMP_N/nocfg" node -r "$TMP_N/count.cjs" "$HELPER" > /dev/null 2>&1
+  local n; n=$(grep -c . "$TMP/count.txt")
+  [ "$n" = "$3" ] && ok "$1: asked $n time(s)" || bad "$1: asked $n time(s), expected $3"
+}
+asked "git status in the shared checkout"            "git -C $REPO_N status"            0
+asked "a commit by path there"                       "git -C $REPO_N commit a.txt -m x" 0
+asked "a commit in the session's own scratchpad"     "git -C $PRIV_N commit -a -m x"    0
+asked "a commit without a path there (control)"      "git -C $REPO_N commit -m x"       1
+
 echo "shared working copy, two sessions:"
 probe "commit without pathspec"      "$TWO" "git -C $REPO_N commit -m \\\"x\\\""                    block
 probe "commit without pathspec, bare quotes (escaping)" "$TWO" "git -C $REPO_N commit -m \"x\""     block

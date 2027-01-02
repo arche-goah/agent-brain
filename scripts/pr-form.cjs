@@ -116,11 +116,13 @@ function greenRun(text) {
   const skipped = [...rest.matchAll(/\b(\d+)\s+(?:(?:tests?|cases?|checks?)\s+)?skipped\b|\bskipped\s*[:=]?\s*(\d+)/gi)].map((m) => Number(m[1] || m[2]));
   const tests = Math.max(0, ...[...rest.matchAll(/\b(\d+)\s+(?:tests?|cases?|checks?)\b(?!\s+skipped)/gi)].map((m) => Number(m[1])));
   const ran = pairs.some((m) => Number(m[1]) > 0) || passed.some((n) => n > 0);
-  if (/<!--/.test(text) || pairs.some((m) => m[1] !== m[2] || Number(m[2]) === 0) || codes.some((m) => Number(m[1]) !== 0) || passed.includes(0)
+  // "34 suites, 33 green": fewer green than there are ("34 suites, 184 passed" counts two things; Windows review of #1334)
+  const fewer = !skipped.some((n) => n > 0) && [...rest.matchAll(/\b(\d+)\s+(?:suites?|files?|scripts?|tests?|cases?|checks?)\s*[,:;(–—-]?\s*(\d+)\s+(?:green|pass(?:ed|ing)?)\b/gi)].some((m) => Number(m[2]) < Number(m[1]));
+  if (/<!--/.test(text) || fewer || pairs.some((m) => m[1] !== m[2] || Number(m[2]) === 0) || codes.some((m) => Number(m[1]) !== 0) || passed.includes(0)
     || /n['’]t\b|\b(?:not|never)\s+(?:yet\s+)?(?:run|ran|execut\w*|test\w*|check\w*|measur\w*|finish\w*|complet\w*)\b|\ball\s+(?:\d+\s+)?(?:\w+\s+)?skipped\b/i.test(rest)
     || /\b(?:no|none\s+of\s+the)\s+(?:tests?|cases?|checks?)\s+(?:were\s+)?(?:ran|run|executed|passed)\b|\bcancell?ed\s*[:=]?\s*[1-9]|(?<![\d.])[1-9]\d*\s+(?:(?:tests?|cases?|checks?)\s+)?cancell?ed\b(?!\s*[:=]?\s*0)/i.test(rest)
     || (!ran && skipped.some((n) => n > 0 && (tests ? n >= tests : !codes.length)))
-    || /\b(?:fail\w*|errors?|red|broken|abort\w*|crash\w*|interrupted|time(?:d\s+|-)?outs?)\b/i.test(rest)) return false;
+    || /\b(?:fail\w*|errors?|red|broken|abort\w*|crash\w*|hangs?|hung|interrupted|time(?:d\s+|-)?outs?)\b/i.test(rest)) return false;
   return ran || codes.length > 0 || zero !== t ? true : null;
 }
 function body(o) {

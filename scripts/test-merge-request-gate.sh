@@ -169,6 +169,43 @@ bpr main
 sprobe "control: the same PR into main without hand OS checks" "$M" block "$D"
 bpr train/next-old
 sprobe "control: a base that only starts like train/next" "$M" block "$D"
+# 2027-01-02 (release 2.2.1): the release PR train/next -> main. Its portability checks are the cut's full run: no OS OK by hand.
+rpr() { # $1 head branch, $2 from a fork (true|false), then "<check name>=<conclusion>" ...
+  node -e 'const [h, x, ...c] = process.argv.slice(1); process.stdout.write(JSON.stringify({headRefOid: "abc1234def5678", baseRefName: "main",
+    headRefName: h, isCrossRepository: x === "true", body: "chore: release", comments: [],
+    statusCheckRollup: c.map((s) => ({name: s.split("=")[0], conclusion: s.split("=")[1]}))}))' "$@" > "$T/pr.json"; }
+MACOK="portability (macos-latest)=SUCCESS"; WINOK="portability (windows-latest)=SUCCESS"
+rec() { # $1 file the head commit touches, $2 sha the full run stands at, $3 its branch: what GitHub holds about the cut
+  node -e 'const [f, at, b] = process.argv.slice(1), run = (s) => `repos/o/r/actions/workflows/ci.yml/runs?event=workflow_dispatch&status=success&head_sha=${s}`;
+    const o = {"repos/o/r/commits/abc1234def5678": {files: [{filename: f}], parents: [{sha: "cut0000"}]}};
+    for (const s of ["abc1234def5678", "cut0000"]) o[run(s)] = {workflow_runs: s === at ? [{head_branch: b, head_sha: s}] : []};
+    process.stdout.write(JSON.stringify(o))' "$@" > "$T/api.json"; }
+rec CHANGELOG.md cut0000 train/next
+rpr train/next false "$MACOK" "$WINOK"
+sprobe "the release PR, its run green on both systems" "$M" allow "$D"
+rec .github/workflows/ci.yml cut0000 train/next
+sprobe "control: a commit on top of the cut rewrites the workflow, the names alone are green" "$M" block "$D"
+rec .github/workflows/ci.yml abc1234def5678 train/next
+sprobe "the full run stands at that very head" "$M" allow "$D"
+rec CHANGELOG.md none train/next
+sprobe "control: green names, and GitHub holds no full run of the cut" "$M" block "$D"
+rec CHANGELOG.md cut0000 fix/other
+sprobe "control: the full run belongs to another branch" "$M" block "$D"
+rm -f "$T/api.json"
+sprobe "control: the record cannot be read" "$M" block "$D"
+rec CHANGELOG.md cut0000 train/next
+rpr train/next false "$WINOK"
+sprobe "control: the release PR without a macOS run" "$M" block "$D"
+rpr train/next false "portability (macos-latest)=SKIPPED" "$WINOK"
+sprobe "control: the release PR, its macOS run skipped" "$M" block "$D"
+rpr train/next false "$MACOK" "portability (macos-latest)=FAILURE" "$WINOK"
+sprobe "control: the release PR, one of two macOS runs red" "$M" block "$D"
+rpr train/next false "lint on macos-latest=SUCCESS" "$WINOK"
+sprobe "control: another green check that names macOS is not the run" "$M" block "$D"
+rpr train/next true "$MACOK" "$WINOK"
+sprobe "control: a fork's branch of that name" "$M" block "$D"
+rpr feat/x false "$MACOK" "$WINOK"
+sprobe "control: any other PR into main with the same green checks" "$M" block "$D"
 # 2026-12-09 (release 2.1.9, #902/#909): a release-only diff inherits the OS checks of its head.
 printf 'const f=process.env.REL_DIFF;process.stdout.write(f?require("fs").readFileSync(f,"utf8"):"")\n' > "$T/rel.js"
 printf 'diff --git a/CHANGELOG.md b/CHANGELOG.md\n+## 9.9.9\ndiff --git a/.claude-plugin/plugin.json b/.claude-plugin/plugin.json\n-  "version": "9.9.8",\n+  "version": "9.9.9",\n' > "$T/rel.diff"

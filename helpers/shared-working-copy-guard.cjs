@@ -61,10 +61,9 @@ const { spawnSync } = require('child_process');
 const OP_STATES = ['rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD'];
 
 // OS-15: a hook never starts a Git-Bash tool by bare name — on Windows the hook's PATH has no
-// Git\usr\bin. These two run only on macOS/Linux (the win32 branch uses PowerShell) and are
-// resolved to their absolute path; an unresolvable tool makes the count "unknown" (fail-open).
+// Git\usr\bin. `ps` runs only on macOS/Linux (the win32 branch uses PowerShell) and is
+// resolved to its absolute path; an unresolvable tool makes the count "unknown" (fail-open).
 const PS = ['/bin/ps', '/usr/bin/ps'].find((p) => fs.existsSync(p)) || null;
-const LSOF = ['/usr/sbin/lsof', '/usr/bin/lsof'].find((p) => fs.existsSync(p)) || null;
 
 // A command typed in Git Bash carries MSYS paths (`git -C /c/work/repo`); node resolves
 // `/c/...` against the drive of the cwd and lands in `C:\c\...`. Translate the drive form;
@@ -114,13 +113,7 @@ function sessions() {
   for (const line of (ps.stdout || '').split('\n')) {
     const m = /^\s*(\d+)\s+(\S+)\s+(.*)$/.exec(line);
     if (!m || !/(^|\/)claude$/.test(m[2]) || isCliCall(m[3])) continue;
-    let cwd = null;
-    const lsof = LSOF ? spawnSync(LSOF, ['-a', '-p', m[1], '-d', 'cwd', '-Fn'], { encoding: 'utf8', timeout: 5000 }) : null;
-    if (lsof && lsof.status === 0) {
-      const n = /^n(.*)$/m.exec(lsof.stdout || '');
-      if (n) cwd = n[1];
-    }
-    out.push({ pid: Number(m[1]), cwd });
+    out.push({ pid: Number(m[1]), cwd: null });   // only the count is read: one lsof per session bought nothing (2027-01-01)
   }
   return out;
 }
@@ -391,9 +384,12 @@ process.stdin.on('end', () => {
     const gd = gitDir(top);
     if (!gd) continue;
     const isPrivate = SCRATCHPAD_RE.test(top + path.sep);
-    const second = sessionCount() >= 2;
-    let shared = !isPrivate && second;
     const verdict = judge(call);
+    const op = openOperation(gd);
+    // Asked only where the answer decides: a process list per git call, also in the session's own scratchpad and for a plain
+    // `git status`, ran this guard into its 10 s limit three times on a loaded machine (2027-01-01, macOS instance).
+    const second = ((verdict && !isPrivate) || (op && WRITES.has(call.sub))) && sessionCount() >= 2;
+    let shared = !isPrivate && second;
     // Who works HERE, not only how many run (measured 2026-12-08: `git -C <brain>/core merge` refused while the only
     // peer worked in docs/ of the brain). A call that moves HEAD or starts an operation is held only when a live peer
     // has its session folder, a claim or a recent write in this checkout; this session's own claim on the checkout
@@ -407,7 +403,6 @@ process.stdin.on('end', () => {
         shared = presence.peers.length > 0 && !(presence.ownClaim && !presence.peers.some((p) => p.firm));
       } else presence = null;
     }
-    const op = openOperation(gd);
     const ownerPath = path.join(gd, OWNER_FILE);
 
     if (op && second && WRITES.has(call.sub)) {

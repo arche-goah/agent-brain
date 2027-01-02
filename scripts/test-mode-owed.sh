@@ -98,6 +98,12 @@ work wake; [ "$held" = 0 ] && ok "a turn a background task opened is not held" |
 turn_end() { printf '{"session_id":"s1","transcript_path":"%s","cwd":"%s","stop_hook_active":false}' "$TP" "$B" | node "$MO" stop; }
 out=$(turn_end); [ -z "$out" ] && ok "... nor is its turn end held" || bad "turn end of a background turn held: $out"
 mv "$T/keep.jsonl" "$T/t.jsonl"; rm -rf "$T/brain/.claude-state/mode-owed"
+# a transcript that cannot be read: the calls run on, the turn end still asks once (Windows second look at #1360)
+ev AskUserQuestion ",$Q" | node "$MO" post; keep="$TP"; TP="$keep.gone"
+held=0; for i in 1 2 3; do out=$(ev Bash ",\"tool_input\":{\"command\":\"blind$i\"}" | node "$AG"); case "$out" in *MODE-OWED*) held=$((held+1));; esac; done
+[ "$held" = 0 ] && ok "an unreadable transcript holds no call" || bad "unreadable transcript: $held calls held"
+out=$(turn_end); case "$out" in *MODE-OWED*) ok "... and the turn end still asks";; *) bad "unreadable transcript: the turn end asks nothing";; esac
+TP="$keep"; rm -rf "$T/brain/.claude-state/mode-owed"
 # eight calls of one message run their hooks at the same time: each held one passes when it is re-issued
 ev AskUserQuestion ",$Q" | node "$MO" post; ev Bash ',"tool_input":{"command":"free"}' | node "$AG" > /dev/null
 for i in 1 2 3 4 5 6 7 8; do ev Bash ",\"tool_input\":{\"command\":\"par$i\"}" | node "$AG" > "$T/par$i" & done; wait

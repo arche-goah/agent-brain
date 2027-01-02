@@ -41,6 +41,13 @@ fi
 # function. Not a user-facing mode: the full run calls it through the cache.
 FIXTURES_ONLY=0
 if [ "${1:-}" = "--fixtures-only" ]; then FIXTURES_ONLY=1; shift; fi
+# BRAIN_SELFTEST_SET=guards (the session start of a brain that does not work on the core, session-bootup.sh): of the core's
+# suites only those of the guards that stand in front of a call or a turn end - whether THEY hold on this machine is a
+# question of this machine. The brain's own fixtures run in full either way, and so does every run by hand.
+FIXTURE_SET="${BRAIN_SELFTEST_SET:-}"; unset BRAIN_SELFTEST_SET
+GUARD_SUITES=" test-guards.sh test-secret-guard.sh test-public-text-guard.sh test-shared-working-copy-guard.sh test-pretool-dispatcher.sh test-stop-dispatcher.sh "
+in_set() { [ "$FIXTURE_SET" != guards ] && return 0
+  case "$1" in core/scripts/*) case "$GUARD_SUITES" in *" $(basename "$1") "*) return 0;; *) return 1;; esac;; *) return 0;; esac; }
 
 ROOT="${1:-${CLAUDE_PROJECT_DIR:-$DEFAULT_ROOT}}"
 cd "$ROOT" || exit 1
@@ -127,10 +134,10 @@ BG_FLAG="--wait"
 # red verdict (measured 2026-09-13). BG_FLAG above already carries the decision.
 unset BRAIN_SELFTEST_BG
 if [ "$FIXTURES_ONLY" -eq 0 ] && [ -f "$SELFDIR/cached-verdict.sh" ]; then
-  fixture_key=$(FK_ROOT="$ROOT" "$PY" - <<'PY' 2>/dev/null
+  fixture_key=$(FK_SET="$FIXTURE_SET" FK_ROOT="$ROOT" "$PY" - <<'PY' 2>/dev/null
 import hashlib, os, subprocess
 from pathlib import Path
-h = hashlib.sha256()
+h = hashlib.sha256(os.environ.get("FK_SET", "").encode())   # the set that ran is part of the question
 # pathlib throughout, not os.path.join: every path here goes straight to the filesystem,
 # so separators would be fine either way — but the OS-1 ratchet in docs/os-traps.md
 # counts the FORM, and two new os.path.join sites turned four CI jobs red. Path objects
@@ -166,7 +173,7 @@ PY
   )
   if [ -n "$fixture_key" ]; then
     bash "$SELFDIR/cached-verdict.sh" fixtures --key "$fixture_key" $BG_FLAG \
-      -- bash "$0" --fixtures-only "$ROOT"
+      -- env BRAIN_SELFTEST_SET="$FIXTURE_SET" bash "$0" --fixtures-only "$ROOT"
     [ $? -ne 0 ] && fail=1
     shopt -u nullglob
     echo
@@ -219,8 +226,10 @@ PY
 # Nor is the brain this runs in: CI runs the fixtures without CLAUDE_PROJECT_DIR, and one that asks a gate for its default
 # took the real brain's switches (2026-12-23: test-content-review-gate red at session starts, green by hand, eight cases).
 unset CLAUDE_PROJECT_DIR
+[ "$FIXTURE_SET" = guards ] && echo "  --  of the core's suites only the guards' run here; all of them: bash core/scripts/brain-check.sh"
 for t in scripts/test-*.sh core/scripts/test-*.sh \
          scripts/*-test.sh core/scripts/*-test.sh; do
+  in_set "$t" || continue
   name=$(basename "$t" .sh)
   if is_manual "$t"; then
     echo "  --  $name — declared a hand tool, not executed (manual-tools.json)"
@@ -240,6 +249,7 @@ done
 # its proof never ran (audit-audit 2026-11-02: six instance `.cjs` fixtures). A live probe that calls a model
 # is declared in manual-tools.json like any hand tool.
 for t in scripts/test-*.cjs scripts/*-test.cjs scripts/hooks/test-*.cjs core/scripts/test-*.cjs core/scripts/*-test.cjs; do
+  in_set "$t" || continue
   name=$(basename "$t")
   if is_manual "$t"; then
     echo "  --  $name — declared a hand tool, not executed (manual-tools.json)"
@@ -254,6 +264,7 @@ for t in scripts/test-*.cjs scripts/*-test.cjs scripts/hooks/test-*.cjs core/scr
   fi
 done
 for t in scripts/*-test.py core/scripts/*-test.py scripts/test-*.py core/scripts/test-*.py; do
+  in_set "$t" || continue
   name=$(basename "$t")
   # Same guard as the shell loop: the python naming shape can just as easily match a
   # hand tool, and a rule that covers one of two loops is the defect it is fixing.
