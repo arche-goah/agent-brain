@@ -847,7 +847,9 @@ function judgeTurn(input, now, root, autonomous, seen) {
     const reasonOf = (l) => {
       const body = l.replace(/^[ \t>*_`-]*BLOCKED:\s*(?:\*\*)?\s*/, '');
       const sep = body.match(BLOCKED_SEP);
-      return sep ? body.slice(sep.index + sep[0].length) : body;
+      if (!sep) return body;
+      // only the item's handles are exempt, its prose is read: `#12 after the next beta tag - <who>` is a merge wait
+      return body.slice(0, sep.index).replace(new RegExp(HANDLE.source, 'g'), ' ') + sep[0] + body.slice(sep.index + sep[0].length);
     };
     const mergeOnly = blockedLines.filter((l) => /(beta-tag|beta tag|\bpin\b|windows)/i.test(reasonOf(l))
       && !exempt.test(l) && !quotesOperator(l));

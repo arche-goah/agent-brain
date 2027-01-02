@@ -486,12 +486,15 @@ process.stdin.on('end', () => {
     }
     if (verdict && shared && !marker) {
       const who = presence ? `\nWho works here: ${presence.peers.map((p) => `${p.name} (${p.why})`).join('; ')}.` : '';
-      // git refuses a partial commit while a merge is open, so "commit by path" is no form that passes there
-      const instead = call.sub === 'commit' && op === 'MERGE_HEAD'
-        ? 'no by-path form exists during a merge (git refuses a partial commit): finish the merge with the marker below,\n  after `git status` shows only your own changes staged'
+      // git refuses a partial commit while a merge or a cherry-pick is open, so "commit by path" is no form that passes
+      // there; `--continue` of an operation this session started does, without the marker (review of #1355)
+      const open = { MERGE_HEAD: 'merge', CHERRY_PICK_HEAD: 'cherry-pick' }[op];
+      const instead = call.sub === 'commit' && open && !hasOpt(call.args, '--amend')
+        ? `no by-path form exists during a ${open} (git refuses a partial commit): \`git ${open} --continue\`,\n  after \`git status\` shows only your own changes staged`
         : verdict.instead;
-      // a claim is named only where it lifts the refusal: `commit` and `add` keep the count rule (see above)
-      const claim = ['commit', 'add'].includes(call.sub) ? ''
+      // a claim is named only where it lifts the refusal: `commit` and `add` keep the count rule, and without a live peer
+      // in the registry (`presence`) no claim is read at all
+      const claim = !presence ? ''
         : `A claim (\`node core/helpers/session-areas.cjs claim ${top}\`) makes the checkout this session's, unless a peer's\n` +
           `session folder or claim is in it.\n\n`;
       deny(`SHARED WORKING COPY (${top}): another claude session works on this machine, and this checkout is not private to\n` +

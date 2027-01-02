@@ -349,7 +349,9 @@ expect "agent prompt naming an API" allow "$(call Agent "{\"prompt\":$(js "resea
 # --- 2026-12-31: Dear ImGui's layout cursor shares its name with the Win32 pointer call; the edit of a UI source file was
 # held. Only the `ImGui` namespace is exempt: every other namespace, object and bare form stays held.
 IG="ImGui::$SCP"
-expect "Dear ImGui's layout cursor in an Edit" allow "$(call Edit "{\"file_path\":\"/x/ui.cpp\",\"old_string\":\"a\",\"new_string\":$(js "$IG(ImVec2(x, y));")}")"
+# the JSON through a variable: bash 3.2 expands an inline {...,...} in the nested call into fragments (review of #1355)
+IGE="{\"file_path\":\"/x/ui.cpp\",\"old_string\":\"a\",\"new_string\":$(js "$IG(ImVec2(x, y));")}"
+expect "Dear ImGui's layout cursor in an Edit" allow "$(call Edit "$IGE")"
 expect "  ... with its X and screen variants in a written file" allow "$(call Write "$(wr /x/ui.cpp "::$IG(p); ${IG}X(4.0f); ImGui::$(w SetCursor ScreenPos)(p);")")"
 while IFS= read -r code; do
   expect "  ... still held: $code (control)" deny "$(call Write "$(wr /x/a.src "$code")")"
