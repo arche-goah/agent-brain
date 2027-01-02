@@ -91,13 +91,14 @@ wc() { node -e 'const {writeTargets}=require(process.argv[1]);const p=require("p
 tc() { local got; got=$(wc "$2"); [ "$got" = "$3" ] && ok "$1" || bad "$1: $got, expected $3"; }
 NL=$'\n'; PW="p='c/a.md'; s=open(p).read(); open(p,'w').write(s)"
 hd() { printf "%s$NAME - <<'X'\n%s\nX" "$1" "${2:-$PW}"; }
-tc "cd in front of a heredoc: its folder" "$(hd 'cd /srv/x; ')" '["/srv/x/c/a.md"]'
-tc "... with &&, and a relative folder" "$(hd 'mkdir -p x && cd x && ')" '["/r/x","/r/x/c/a.md"]'
-tc "... on the line above" "$(hd "cd /srv/x${NL}ls${NL}")" '["/srv/x/c/a.md"]'
-tc "... two in a row" "$(hd 'cd /srv; cd x; ')" '["/srv/x/c/a.md"]'
-tc "... through a name set in the line" "$(hd 'W=/srv; D="$W/x"; cd "${W}/x" && ')" '["/srv/x/c/a.md"]'
-tc "... before an earlier heredoc" "$(hd "cd /srv/x; cat > n.txt <<E${NL}text${NL}E${NL}")" '["/srv/x/n.txt","/srv/x/c/a.md"]'
-for f in 'cd "$W"; ' 'W=/srv; export W=/tst; cd $W; ' 'W=$(pwd); cd $W; ' '(cd /srv/x; ls); ' '(ls; cd /srv/x); ' 'cd /srv/x | cat; ' 'true || cd /srv/x; ' \
+# followed is one form alone: the script is the first thing behind one cd to a whole path
+tc "right behind cd: its folder" "$(hd 'cd /srv/x && ')" '["/srv/x/c/a.md"]'
+tc "... on the next line, in quotes" "$(hd "cd \"/srv/x\" &&${NL}  ")" '["/srv/x/c/a.md"]'
+tc "... a relative argument too" "$(printf "cd /srv/x && $NAME - c/b.md <<'X'\nimport sys\nopen(sys.argv[1],'w')\nX")" '["/srv/x/c/b.md"]'
+case "$(wc "$(hd "cd $(cd "$(dirname "$S")" && pwd); ")")" in *'"/r/c/a.md"'*|'[]') bad "behind ; an existing folder is not followed";; *) ok "behind ; or a line end: followed when the folder exists";; esac
+for f in 'cd /srv/x; ' "cd /srv/x${NL}" 'mkdir -p /srv/x && cd /srv/x && ' 'cd x && ' 'cd /srv && cd x && ' "# a${NL}cd /srv/x && " 'cd /srv/x && ls; ' 'D="$W/x"; cd $D && ' 'cd $W/x && ' \
+         'cd $W:h && ' 'W=/srv; cd $W:h && ' 'IFS=/; W=/srv; cd $W && ' '_=/srv; cd $_ && ' 'W=${X:-a;cd /srv;} && ' 'D="$(echo ";cd /srv/x; b")"; ' 'mkdir -p $Q && cd /srv/x; ' \
+         "cd /srv/x${NL}. ./go.sh${NL}" 'cd /srv/x &&. ./go.sh; ' "cd /srv/x && put() {${NL}" "cd /srv/x && for d in 1 2; do${NL}" 'cd #x && ' 'S=/srv; cd $S/x && ' 'cd "~/x" && ' 'cd /srv/x /tst && ' 'cd /srv/* && ' 'make -C .. a : ' 'cd "$W"; ' 'W=/srv; export W=/tst; cd $W; ' 'W=$(pwd); cd $W; ' '(cd /srv/x; ls); ' '(ls; cd /srv/x); ' 'cd /srv/x | cat; ' 'true || cd /srv/x; ' \
          'cd /srv/x & ' 'pushd /srv/x; ' 'cd /srv/x; popd; ' 'cd -; ' 'if t; then cd /srv/x; fi; ' 'if t; then ls; cd /srv/x; fi; ' 'cd /srv x; ' \
          '[ -d nope ] && cd /srv/x; ' "false && cd /srv/x${NL}" 'false && W=/srv/x; cd $W; ' 'mkdir x && cd /srv/x && ls; ' 'cd /srv/x && ls || ' 'cd /srv/x && ls & ' \
          'cd /srv/x && ls $(pwd) & ' "cd '\$W'; " 'W=/srv; W+=/x; cd $W; ' 'W=/srv; printf -v W /tst; cd $W; ' 'W=/srv; unset W; cd $W; ' 'W=/srv | cat; cd $W; ' 'CDPATH=/srv; cd x; ' 'HOME=/srv; cd ~/x; ' \
@@ -107,13 +108,12 @@ for f in 'cd "$W"; ' 'W=/srv; export W=/tst; cd $W; ' 'W=$(pwd); cd $W; ' '(cd /
          'cd /srv/x; eval "cd .."; ' 'cd /srv/x; env -C .. ' 'cd /srv/x; . ./go.sh; ' 'W="~/x"; cd "$W"; ' "cd /srv/x$(printf '\r')${NL}" 'mkdir x && cd /srv/x; '; do
   case "$(wc "$(hd "$f")")" in *'"/r/c/a.md"'*) ok "the folder is not known, the script counts from the cwd: $f";; *) bad "unknown folder guessed: $f $(wc "$(hd "$f")")";; esac
 done
-tc "a name set twice: the later value" "$(hd 'W=/srv; W=/tst; cd $W; ')" '["/tst/c/a.md"]'
-tc "other steps and another interpreter behind the cd" "$(hd "cd /srv/x && node a.js 2>&1 | tail -1; git status${NL}")" '["/srv/x/c/a.md"]'
-tc "a comment line in front" "$(hd "# scratch${NL}cd /srv/x${NL}")" '["/srv/x/c/a.md"]'
+case "$(wc "$(hd 'cd /srv/x && ' "import os; os.chdir('/r')${NL}$PW")")" in *'"/r/c/a.md"'*) ok "a script that changes its own folder: not known";; *) bad "chdir in the script overlooked";; esac
 T0=$(date +%s); got="$(node -e '
   const {writeTargets}=require(process.argv[1]), T=process.argv[2]+" - <<\x27X\x27\np=\x27c/a.md\x27; open(p,\x27w\x27)\nX\n";
-  process.stdout.write([writeTargets("W=/"+"a".repeat(20000)+"; cd "+"$W".repeat(20000)+"; "+T,"/r"), writeTargets("cd /srv/x; "+T.repeat(4000),"/r")].map((x)=>x.length).join(" "))' "$S" "$NAME" 2>&1)"; T1=$(date +%s)
-[ "$got" = "1 1" ] && [ $((T1 - T0)) -lt 5 ] && ok "a long name expanded many times, 4000 scripts in one call: read in time" || bad "slow or dead on long input: $((T1 - T0)) s, ${got:0:200}"
+  process.stdout.write([writeTargets("W=/"+"a".repeat(20000)+"; cd "+"$W".repeat(20000)+"; "+T,"/r"), writeTargets("cd /srv/x; "+T.repeat(4000),"/r"),
+    writeTargets("cd"+" ".repeat(100000)+"( "+T,"/r"), writeTargets("W=/a;".repeat(20000)+"cd x "+T,"/r"), writeTargets("cd /x && python3"+" -u".repeat(40000)+" ( "+T,"/r")].map((x)=>x.length).join(" "))' "$S" "$NAME" 2>&1)"; T1=$(date +%s)
+[ "$got" = "1 1 1 1 1" ] && [ $((T1 - T0)) -lt 5 ] && ok "a long name expanded many times, 4000 scripts in one call: read in time" || bad "slow or dead on long input: $((T1 - T0)) s, ${got:0:200}"
 case "$(wc "$(hd "cat <<E${NL}cd /srv/x${NL}E${NL}")")" in *'"/r/c/a.md"'*) ok "a cd in the text of an earlier heredoc moves nothing";; *) bad "a cd in a heredoc text moved the folder";; esac
 tc "a number with dots is no file" "$(hd '' "p='c/a.md'; v='79.5'; n='192.0.2.1'; s=open(p).read(); q=p if v else n; open(q,'w').write(s)")" '["/r/c/a.md"]'
 te "python: a call only printed is no target" "$(printf 'python3 - <<E\nprint(\047open("cl/a.md","w")\047)\nE')" '[]'
