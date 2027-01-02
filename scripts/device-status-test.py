@@ -128,6 +128,22 @@ try:
     check(rc == 0 and commits() == n0 + 1 and not git("status", "--porcelain", cwd=shared), "a card left without its commit is committed by the next report")
     rc, out = ds("report", "--dry-run")
     check(commits() == n0 + 1, "NEGATIVE: --dry-run writes nothing")
+    # somebody else's entry arrived meanwhile, and the checkout's pre-commit hook refuses a commit while it is behind
+    other = tmp / "other"
+    git("clone", "-q", str(bare), str(other), cwd=tmp)
+    git("commit", "-q", "--allow-empty", "-m", "a post of another party", cwd=other)
+    git("push", "-q", cwd=other)
+    hook = shared / ".git" / "hooks" / "pre-commit"
+    write(hook, '#!/bin/sh\ngit fetch -q\ntest "$(git rev-list --count HEAD..@{u})" = 0\n')
+    hook.chmod(0o755)
+    channel("1.0.1", "v1.0.1")
+    rc, out = ds("report")
+    check("reported" in out and "WARN" not in out and not git("status", "--porcelain", cwd=shared)
+          and git("rev-list", "--count", "HEAD", cwd=bare) == str(n0 + 3), "a report in a checkout that is behind pulls first, then commits and pushes")
+    hook.unlink()
+    channel("1.0.0", "v1.0.0")
+    ds("report")
+    n0 = commits() - 1
     # a brain whose core/ is a copied folder, not a checkout of its own (a fixture brain run with the real
     # session env), has nothing to measure and must not overwrite the device file — two shapes: no repo
     # at all, and a folder inside some other repo
