@@ -106,6 +106,15 @@ for o in "a.txt -m x 2>&1" "-m '-am is read' a.txt" "-m '-a' a.txt" "-m '--amend
 # a message handed over as a heredoc hides nothing
 probe "commit -F - with a heredoc" "$TWO" "git -C $REPO_N commit -F - <<'EOF'\nit is a text\nEOF" block
 probe "commit -am with a heredoc message" "$TWO" "git -C $REPO_N commit -am \\\"\$(cat <<'EOF'\nit is a text\nEOF\n)\\\"" block
+# ... unless a shell runs the text (macOS review of #1381: these five passed where the base refused)
+probe "bash runs the heredoc: commit -am" "$TWO" "cd $REPO_N && bash <<'E'\ngit commit -am x\nE" block
+probe "bash runs the heredoc: add -A, commit" "$TWO" "cd $REPO_N && bash <<'E'\ngit add -A\ngit commit -m x\nE" block
+probe "bash runs the heredoc: reset --hard" "$TWO" "cd $REPO_N && bash <<'E'\ngit reset --hard\nE" block
+probe "a script written and run" "$TWO" "cd $REPO_N && cat > s.sh <<'E'\ngit commit -am x\nE\nbash s.sh" block
+probe "a heredoc piped into bash" "$TWO" "cd $REPO_N && cat <<'E' | bash\ngit commit -am x\nE" block
+probe "a note that only names the command (control)" "$TWO" "cd $REPO_N && cat > n.md <<'E'\ngit commit -am x\nE" allow
+for o in "-m x ':!b.txt'" "-m x ':(exclude)b.txt'" "-m x :"; do probe "commit $o: the whole tree" "$TWO" "git -C $REPO_N commit $o" block; done
+for o in "-m x ':(top)a.txt'" "-m x :/a.txt"; do probe "commit $o (by path, control)" "$TWO" "git -C $REPO_N commit $o" allow; done
 probe "commit by path with a heredoc message (control)" "$TWO" "git -C $REPO_N commit a.txt -F - <<'EOF'\ngit add -A is only named here\nEOF" allow
 probe "commit -F file by path"       "$TWO" "git -C $REPO_N commit -F $TMP_N/msg a.txt"              allow
 # 2026-12-03: paths handed over as a file limit the commit like paths on the line.

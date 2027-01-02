@@ -163,7 +163,10 @@ function gitCalls(cmd, project, ps) {
   // `plain`: without redirects and their files, a `2>&1` is no path; a heredoc whose end word is quoted is the message, no
   // command (deep read of #1379: 27 of 800 real commits passed for the redirect alone)
   const read = require('./git-target.cjs').gitCalls;
-  const shared = read(cmd, project, ps) || (ps ? null : read(require('./published-text.cjs').withoutQuotedHeredocs(cmd), project, ps));
+  const { withoutQuotedHeredocs, runsNoText } = require('./published-text.cjs');
+  const bare = ps ? cmd : withoutQuotedHeredocs(cmd);
+  // only where nothing in the command runs the text: `bash <<'E'` does, and the split below reads its lines (review of #1381)
+  const shared = read(cmd, project, ps) || (bare !== cmd && runsNoText(bare) ? read(bare, project, ps) : null);
   if (shared) return shared.map((c) => ({ repo: c.dir, sub: c.sub, args: c.plain }));
   const calls = [];
   for (const seg of segments(cmd)) {
@@ -242,7 +245,7 @@ function judge(call) {
         instead: 'a new commit by path: `git commit <paths> -m "…"`; what is wrong in an old commit gets a follow-up commit' };
       if (hasOpt(args, '-a', '--all')) return { was: '`git commit -a` commits every modified file — including the other session\'s',
         instead: 'commit by path: `git commit <paths> -m "…"`' };
-      if (args.some((a) => /^(?:\.\/?|\*)$/.test(a) || a.startsWith(':'))) return { was: '`git commit .` commits every modified file — including the other session\'s', instead: 'commit by path: `git commit <paths> -m "…"`' };
+      if (args.some((a) => /^(?:\.\/?|\*|:\/?|:\([^)]*\)|:[!^].*|:\([^)]*exclude.*)$/.test(a))) return { was: '`git commit .` commits every modified file — including the other session\'s', instead: 'commit by path: `git commit <paths> -m "…"`' };
       // `-i`, `-p` and `--interactive` take the whole index along beside their path (reviews of #1375 and #1379, run with git)
       if (!commitHasPathspec(args) || hasOpt(args, '-i', '--include', '-p', '--patch', '--interactive')) return { was: '`git commit` without a pathspec takes the WHOLE index — the other session\'s staged files go out under your message (measured 2026-10-13)',
         instead: 'commit by path: `git commit <paths> -m "…"` — only those files, whatever else is staged' };
