@@ -88,7 +88,8 @@ const INTERP = /^(?:py|python[\d.]*|node|perl|ruby)(?:\.exe)?$/i;
 // The interpreters reading their script from a heredoc: [{ args, node, body }]. Line by line, an end line looked up by its first
 // word: the one pattern this was took 247 s on 20 kB of a text that repeats `node <<` (review of #1174, 2026-12-22).
 function interpHeredocs(cmd) {
-  const lines = String(cmd).split('\n'), ends = new Map(), out = [];
+  const lines = String(cmd).split('\n'), ends = new Map(), out = [], starts = [];
+  lines.reduce((n, l, i) => { starts[i] = n; return n + l.length + 1; }, 0);
   lines.forEach((l, i) => { const w = (/^[ \t]*(\w+)/.exec(l) || [])[1]; if (w) ends.has(w) ? ends.get(w).push(i) : ends.set(w, [i]); });
   for (let i = 0; i < lines.length; i++) {
     const at = /(?:^|[\s;&|(\/])(?:py|python[\d.]*|node)(?:\.exe)?\s/.exec(lines[i]);
@@ -99,52 +100,51 @@ function interpHeredocs(cmd) {
       if (end === undefined) continue;
       const ws = words(segments(rest.replace(/^[\s;&|(\/]/, '').replace(m[0], ' '))[0] || ''), args = [];
       for (let k = 0; k < ws.length; k++) { if (ws[k].redirect) { k++; continue; } args.push(ws[k].w); }
-      // `before`: where a folder change counts; one in the body or behind it moves nothing (review of #1317)
-      out.push({ before: lines.slice(0, i).concat(lines[i].slice(0, at.index + 1)).join('\n'), args: args.includes('-') ? args.slice(args.indexOf('-') + 1) : [], node: /(?:^|[\s;&|(\/])node(?:\.exe)?\s/.test(rest.slice(0, m.index)), body: lines.slice(i + 1, end).join('\n') });
+      // `at`: a folder change counts in front of it; one in the body or behind it moves nothing (review of #1317)
+      out.push({ at: starts[i] + at.index + m.index, args: args.includes('-') ? args.slice(args.indexOf('-') + 1) : [], node: /(?:^|[\s;&|(\/])node(?:\.exe)?\s/.test(rest.slice(0, m.index)), body: lines.slice(i + 1, end).join('\n') });
       i = end - 1; break;   // the end line may open the next one
     }
   }
   return out;
 }
 
-// The folder a shell stands in behind `before`, or null when the text alone does not say: a folder change in a bracket, a
-// pipe, behind `||` or `&`, in a loop, a test or a block, by pushd/popd, in the body of an earlier heredoc, or to a name that
-// is not written in this line (`W=/tmp/x; cd $W` is). One that may have been skipped says nothing either: `[ -d x ] && cd x; ...`
-// goes on in the old folder, while `mkdir x && cd x && ...` skips what follows too (review of #1374: the skipped one let a
-// write into a claim pass).
-function folderBehind(before, cwd) {
-  const CD = /(?:^|[\s;&|({])(?:cd|pushd|popd)(?:\s|$)/, at = before.indexOf('<<');
-  if (!CD.test(before)) return cwd;
-  if (!cwd || (at >= 0 && CD.test(before.slice(at))) || /\bCDPATH\b/.test(before)) return null;
-  const seps = [], segs = segments(at >= 0 ? before.slice(0, at) : before, seps), vars = new Map(), names = new Map();
-  // a name is known when it is written once and otherwise only read: `W+=/y`, `printf -v W`, `unset W`, `read W` change it
-  for (const m of before.matchAll(/(?<![\w$]|\$\{)[A-Za-z_]\w*/g)) names.set(m[0], (names.get(m[0]) || 0) + 1);
-  // read from the script back to the start: what ends the chain a step stands in, is there an `||` in the rest of it, do
-  // only `&&` stand between the step and the script (then a step that is skipped skips the script too)
-  const chain = []; let c = { stop: '', or: false, all: true };
-  for (let i = segs.length - 1; i >= 0; i--) {
-    const x = seps[i];
-    if (x) c = /^(&&|\|\|?|\$?\()$/.test(x) ? { stop: c.stop, or: c.or || x === '||', all: c.all && x === '&&' } : { stop: x, or: false, all: false };
-    chain[i] = c;
+// The folder a script stands in when the command OPENS with plain steps: `W=/tmp/x; cd "$W" && ... python3 - <<X`. Only that form
+// is followed: names set to plain values, `mkdir -p`, and a `cd` to a path written out, one behind the other from the first
+// character on. Nothing in front of such a `cd` can skip it, put it in a block, a function or a quoted text. Everything else
+// is "not known" (null), and the caller counts from the session's folder as it did before. The other way round, following any
+// `cd` and listing what makes it unsure, was tried in three versions of #1374: each check found forms that were missing, and such a
+// form let a write into another session's claim pass.
+// Returns folder(offset): for a heredoc whose `<<` stands at that offset of the command.
+const CD_STEP = /(?:^|[\s;&|({])(?:cd|pushd|popd)(?:\s|$)/;
+const PLAIN_VALUE = String.raw`("(?:[^"\x60\\]|\\(?![$\x60"\\\n]))*"|'[^']*'|[^\s;&|<>()"'\x60\\]*)`, NEXT_STEP = String.raw`[ \t]*(&&|;|\n)`;
+const OPENING = new RegExp(String.raw`[ \t\n]*(?:#[^\n]*\n|(?:([A-Za-z_]\w*)=|(cd)[ \t]+|(mkdir)[ \t]+-p[ \t]+)${PLAIN_VALUE}${NEXT_STEP})`, 'y');
+// what may move the shell again behind the opening: another folder change in any spelling, code run from a text or a file, `env -C`
+const MOVES = /(?<![\w./-])(?:cd|pushd|popd|chdir|eval|source)(?![\w.-])|\benv\b|(?:^|[\s;&|(])\.\s/g;
+function folderAhead(cmd, cwd) {
+  const first = cmd.search(CD_STEP), vars = new Map();
+  let base = null, next = '', end = 0, m;
+  const plain = (v) => {
+    const q = /^["']/.test(v) ? v[0] : '', text = q ? v.slice(1, -1) : v;
+    if (text.length > 4096 || (q && text[0] === '~') || (q === "'" && text.includes('$'))) return null;
+    const out = text.replace(/\$(?:(\w+)|\{(\w+)\})/g, (all, x, y) => vars.get(x || y) || '\n').replace(/^~(?=\/|$)/, () => require('os').homedir().replace(/\\/g, '/'));
+    return out.length <= 4096 && /^[^\s$`*?{}()[\]~=-][^\s$`*?{}()[\]]*$/.test(out) ? out : null;
+  };
+  OPENING.lastIndex = 0;
+  while (cwd && (m = OPENING.exec(cmd))) {
+    const to = m[4] === undefined ? null : plain(m[4]);
+    if (m[1] === 'CDPATH' || m[1] === 'HOME') { base = null; break; }   // where a relative `cd`, `~` leads
+    if (m[1]) vars.set(m[1], to);
+    if (m[2] && !to) { base = null; break; }
+    if (m[2]) { base = require('path').resolve(base || cwd, fromShellPath(to)); next = m[5]; }
+    end = OPENING.lastIndex;
   }
-  let base = cwd, block = false;
-  for (let i = 0; i < segs.length; i++) {
-    const prev = seps[i - 1] || '', next = seps[i] || '';
-    if (prev === '(' || prev === '$(' || /^\s*(?:do|then|else|elif|case|\{)(?:\s|$)/.test(segs[i - 1] || '')) block = true;
-    const ws = words(segs[i]), set = ws.length === 1 && /^([A-Za-z_]\w*)=(.*)$/.exec(ws[0].w);
-    // a name set by anything but a plain word, behind a condition or in a pipe is not known
-    if (set) { vars.set(set[1], /^(&&|\|\|?|&)$/.test(prev) || /^(\||&)$/.test(next) ? '$' : set[2]); continue; }
-    for (const x of ws) { const n = /^([A-Za-z_]\w*)=/.exec(x.w); if (n) vars.set(n[1], '$'); }
-    if (!CD.test(segs[i])) continue;
-    if (/'[^']*\$|\\\r?$/.test(segs[i])) return null;   // `cd '$W'` names a folder called $W; a line that goes on behind a backslash
-    const to = (ws[1] ? ws[1].w : '').replace(/\$(?:(\w+)|\{(\w+)\})/g, (m, x, y) => (names.get(x || y) === 1 && vars.get(x || y)) || m).replace(/^~(?=\/|$)/, () => require('os').homedir().replace(/\\/g, '/'));
-    if (ws.length !== 2 || ws[0].w !== 'cd' || !/^[^\s$`*?{}()~-][^\s$`*?{}()]*$/.test(to)) return null;
-    if (block || /^(\|\|?|&)$/.test(prev) || /^(\|\|?|&)$/.test(next)) return null;
-    if (prev === '&&' && !chain[i].all) return null;   // skipped, and the script runs all the same
-    if (chain[i].stop === '&' || (!chain[i].stop && chain[i].or)) return null;   // `cd x && ls &` moves a copy of the shell; `cd x && ls || <script>`
-    base = require('path').resolve(base, fromShellPath(to));
+  let until = cmd.length;
+  if (base) {
+    MOVES.lastIndex = end; if ((m = MOVES.exec(cmd))) until = m.index;
+    // `cd x && ls &` moves a copy of the shell, behind `cd x && ls ||` the script may run because the cd failed
+    if (next === '&&') { const k = cmd.slice(end).search(/(?<![&>])&(?![&>])|\|\|/); if (k >= 0) until = Math.min(until, end + k); }
   }
-  return base;
+  return (at) => (first < 0 || first >= at ? cwd : base && at >= end && at <= until ? base : null);
 }
 
 /**
@@ -359,10 +359,11 @@ function writeTargets(cmd, cwd) {
   }
   // an interpreter reading its script from a heredoc (`python3 - <<X`, allowed since 2026-12-06) writes what that script
   // writes; the body lines above were split into segments of their own and read as nothing (2026-12-15)
-  for (const d of interpHeredocs(cmd)) {
+  const docs = interpHeredocs(cmd), folderAt = docs.length ? folderAhead(String(cmd), cwd || '') : null;
+  for (const d of docs) {
     // behind a `cd` the script stands in that folder (2027-01-02: a write in a scratch folder was held as one into a claimed
     // path of the same name). Folder not known: a relative argument names nothing, a literal counts from the cwd as before
-    const folder = folderBehind(d.before, cwd || '');
+    const folder = folderAt(d.at);
     base = folder || cwd || '';
     codeTargets(d.body, add, !d.node, folder === null ? d.args.map((a) => (path.isAbsolute(a) ? a : '')) : d.args);
   }

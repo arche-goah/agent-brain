@@ -62,7 +62,10 @@ case "$S" in "$ROOT/docs/business/einkauf") ok "the claim the next cases name";;
 [[ "$(runb "$(py "$W")")" == *'"deny"'* ]] && ok "control: the relative path from the root lies in the claim: deny" || bad "relative path into the claim passes"
 out="$(runb "cd $T/out; $(py "$W")")"
 [ -z "$out" ] && ok "the same script behind cd <scratch>: pass" || bad "a write in the scratch folder held ($out)"
-for f in "[ -d nope ] && cd $T/out; " "false && W=$T/out; cd \$W; "; do
+for f in "[ -d nope ] && cd $T/out; " "false && W=$T/out; cd \$W; " "cd $T/out && node ok.js && cd $ROOT && " "[ -d nope ] && cd $T/out && cat <<< t
+" "[ -d nope ] &&
+  cd $T/out
+"; do
   [[ "$(runb "$f$(py "$W")")" == *'"deny"'* ]] && ok "a cd that is skipped does not carry the script out of the claim: deny" || bad "passes behind a skipped cd: $f"
 done
 [[ "$(runb "cd docs/business; $(py "p='einkauf/list.md'; s=open(p).read(); open(p,'w').write(s)")")" == *'"deny"'* ]] && ok "a script behind cd into the claim's folder: deny" || bad "cd towards the claim passes"
