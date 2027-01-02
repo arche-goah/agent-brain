@@ -81,11 +81,12 @@ n=0; while IFS= read -r line; do n=$((n+1)); f="$T/3q$n.jsonl"; { user "work thr
   check "a wait word as a handle or a topic is no merge wait: $line" "$f" allow; done <<'LINES'
 BLOCKED: pin-guard.cjs - the review of the other side
 BLOCKED: fix/windows-paths - the review of the other side
-BLOCKED: #12 and pkg-windows-x after the review - the owner
-BLOCKED: #105 Windows installer — the signing certificate, the operator buys it
+BLOCKED: #12 after the fix of pin-guard.cjs - the owner
+BLOCKED: #12 cleanup after windows-check-output-2026-12-24 - the review of the other side
+BLOCKED: #105 Windows installer — the signing certificate, the owner buys it
 BLOCKED: #13 (Windows path forms) — the macOS instance reviews it
 BLOCKED: #37 answer to the Windows instance - its reply in the thread
-BLOCKED: marketplace pin 1.9.0 — the operator's word
+BLOCKED: marketplace-entry pin 1.9.0 — the owner's word
 LINES
 # 2026-10-31: a measurement of an EARLIER turn stands while nothing was done since and it is fresh (31 of 86 idle
 # blocks over 80 sessions were answered by re-running the same measurement after a watcher notification).

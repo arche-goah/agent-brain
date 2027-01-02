@@ -851,7 +851,7 @@ function judgeTurn(input, now, root, autonomous, seen) {
       const body = l.replace(/^[ \t>*_`-]*BLOCKED:\s*(?:\*\*)?\s*/, '');
       const sep = body.match(BLOCKED_SEP);
       if (!sep) return WAIT.exec(body);
-      const item = body.slice(0, sep.index).replace(new RegExp(HANDLE.source, 'g'), (h) => (/^(?:beta-tag|windows-check)/i.test(h) ? h : ' '));
+      const item = body.slice(0, sep.index).replace(new RegExp(HANDLE.source, 'g'), (h) => (/^(?:beta-tag|windows-check)$/i.test(h) ? h : ' '));
       return WAIT.exec(body.slice(sep.index + sep[0].length)) || ITEM_WAIT.exec(item);
     };
     const mergeOnly = blockedLines.filter((l) => waitWord(l)

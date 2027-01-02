@@ -96,6 +96,9 @@ probe "commit --amend"               "$TWO" "git -C $REPO_N commit --amend --no-
 probe "commit by path"               "$TWO" "git -C $REPO_N commit a.txt -m x"                     allow
 probe "commit by path after --"      "$TWO" "git -C $REPO_N commit -m x -- a.txt"                  allow
 probe "commit -i takes the whole index along" "$TWO" "git -C $REPO_N commit -i a.txt -m x"             block
+# short options written together (deep read of #1375): the two commonest forms passed
+for o in "-am x" "-qm x" "-sm x" "-aqm x" "-amx" "-qF $TMP_N/msg" "-im x a.txt" "-qam x a.txt"; do probe "commit $o" "$TWO" "git -C $REPO_N commit $o" block; done
+for o in "-qm x a.txt" "-sm x -- a.txt" "-om x a.txt" "-mx a.txt" "-mam a.txt" "-qm x -- -am"; do probe "commit $o (by path, control)" "$TWO" "git -C $REPO_N commit $o" allow; done
 probe "commit -F file by path"       "$TWO" "git -C $REPO_N commit -F $TMP_N/msg a.txt"              allow
 # 2026-12-03: paths handed over as a file limit the commit like paths on the line.
 probe "commit --pathspec-from-file=" "$TWO" "git -C $REPO_N commit -m x --pathspec-from-file=$TMP_N/paths" allow
