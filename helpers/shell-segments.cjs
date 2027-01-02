@@ -88,8 +88,7 @@ const INTERP = /^(?:py|python[\d.]*|node|perl|ruby)(?:\.exe)?$/i;
 // The interpreters reading their script from a heredoc: [{ args, node, body }]. Line by line, an end line looked up by its first
 // word: the one pattern this was took 247 s on 20 kB of a text that repeats `node <<` (review of #1174, 2026-12-22).
 function interpHeredocs(cmd) {
-  const lines = String(cmd).split('\n'), ends = new Map(), out = [], starts = [];
-  lines.reduce((n, l, i) => { starts[i] = n; return n + l.length + 1; }, 0);
+  const lines = String(cmd).split('\n'), ends = new Map(), out = [];
   lines.forEach((l, i) => { const w = (/^[ \t]*(\w+)/.exec(l) || [])[1]; if (w) ends.has(w) ? ends.get(w).push(i) : ends.set(w, [i]); });
   // `moved`: a folder change in front of the interpreter; one in the body or behind it moves nothing (review of #1317)
   const CD = /(?:^|[\s;&|(])(?:cd|pushd)\s/, cdLine = lines.findIndex((l) => CD.test(l));
@@ -103,26 +102,11 @@ function interpHeredocs(cmd) {
       const ws = words(segments(rest.replace(/^[\s;&|(\/]/, '').replace(m[0], ' '))[0] || ''), args = [];
       for (let k = 0; k < ws.length; k++) { if (ws[k].redirect) { k++; continue; } args.push(ws[k].w); }
       const moved = cdLine >= 0 && (cdLine < i || (cdLine === i && CD.test(lines[i].slice(0, at.index + 1))));
-      out.push({ moved, at: starts[i] + at.index + m.index, args: args.includes('-') ? args.slice(args.indexOf('-') + 1) : [], node: /(?:^|[\s;&|(\/])node(?:\.exe)?\s/.test(rest.slice(0, m.index)), body: lines.slice(i + 1, end).join('\n') });
+      out.push({ moved, args: args.includes('-') ? args.slice(args.indexOf('-') + 1) : [], node: /(?:^|[\s;&|(\/])node(?:\.exe)?\s/.test(rest.slice(0, m.index)), body: lines.slice(i + 1, end).join('\n') });
       i = end - 1; break;   // the end line may open the next one
     }
   }
   return out;
-}
-
-// The folder of a script that is the FIRST thing in a command behind one `cd` to a whole path: `cd /tmp/x && python3 - <<X`. `head`
-// is the command up to the `<<`, and the pattern holds all of it: nothing can skip the `cd`, move the shell again or run the script
-// a second time elsewhere. Behind `;` or a line end the script runs also when the `cd` failed, so there the folder has to exist.
-// Every other form is null, and the caller stays with what it did before. Following more was tried in four versions of #1374 (any
-// `cd` with a list of exceptions, then a list of harmless steps in front): each check found forms that let a write into another
-// session's claim pass. This one form is three quarters of the 785 real calls those versions moved.
-const SCRIPT_BEHIND_CD = /^[ \t\n]*cd[ \t]+("?)((?:~(?=\/)|[A-Za-z]:(?=\/))?\/[\w./+@%,-]*)\1[ \t]*(&&|;|\n)[ \t\n]*(?:py|python[\d.]*|node)(?:\.exe)?(?:[ \t]+[\w./+@%,:=-]+)*[ \t]*$/;
-function folderOfScript(head) {
-  const m = SCRIPT_BEHIND_CD.exec(head), path = require('path');
-  if (!m || (m[1] && m[2][0] === '~')) return null;   // "~/x" is a folder named ~
-  const to = fromShellPath(m[2].replace(/^~/, () => require('os').homedir()));
-  if (!path.isAbsolute(to)) return null;
-  return m[3] === '&&' || require('fs').existsSync(to + '/.') ? path.resolve(to) : null;
 }
 
 /**
@@ -338,12 +322,9 @@ function writeTargets(cmd, cwd) {
   // an interpreter reading its script from a heredoc (`python3 - <<X`, allowed since 2026-12-06) writes what that script
   // writes; the body lines above were split into segments of their own and read as nothing (2026-12-15)
   for (const d of interpHeredocs(cmd)) {
-    // right behind a `cd` the script stands in that folder (2027-01-02: a write in a scratch folder was held as one into a
-    // claimed path of the same name), unless it moves itself. Else the folder behind a `cd` is not known: a relative argument
-    // then names nothing, a literal counts from the cwd
-    const folder = d.moved && !/chdir/.test(d.body) ? folderOfScript(String(cmd).slice(0, d.at)) : null;
-    base = folder || cwd || '';
-    codeTargets(d.body, add, !d.node, d.moved && !folder ? d.args.map((a) => (path.isAbsolute(a) ? a : '')) : d.args);
+    base = cwd || '';
+    // the folder of a `cd` in front is not known here: a relative argument then names nothing
+    codeTargets(d.body, add, !d.node, d.moved ? d.args.map((a) => (path.isAbsolute(a) ? a : '')) : d.args);
   }
   return [...out];
 }
