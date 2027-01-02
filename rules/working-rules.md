@@ -105,8 +105,8 @@ written snapshot carries date and source. What only its producer knows, the prod
 writes as a field; a reader never rebuilds it from prose (2026-10-19). **Every change
 declares its level** (symptom · reader · writer · design, why not higher, the debt left)
 in its changelog fragment (`core/helpers/change-level.cjs`).
-**Files the operator opens are versioned, never overwritten under the same name**
-(2026-10-04). **An operated artifact is saved as a dated copy before AND after every
+**Files the operator opens, or whose path went to another session, are versioned, never overwritten under the same name**
+(2026-10-04, 2026-12-31). **An operated artifact is saved as a dated copy before AND after every
 rebuild** (2026-08-03/09-18) — no approval needed; a bare overwrite is the operator's call.
 **A folder the operator opens is laid out for the operator** (2026-11-29): the current version on
 top, superseded ones in `old/`, working material in one work folder, a map (`README.md`) at the

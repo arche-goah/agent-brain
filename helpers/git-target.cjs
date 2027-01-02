@@ -108,7 +108,8 @@ const PS_BLOCK = /^([^\s]*\})?(try|catch|finally|else|do|begin|process|end|%|\?)
  *  so `try { .. } finally { git push }` and `if (..) { a } else { git push }` were read as the one call in front (Windows
  *  review of #1333). The opening bracket stays in front of its block: a `cd` behind one may not run or goes back.
  *  Known limits: a push in `$(git push)` at the start of a statement or inside a double-quoted text, and one in
- *  `function f{ git push }` with the bracket glued to the name, are not seen. */
+ *  `function f{ git push }` with the bracket glued to the name, are not seen;
+ *  nor is one behind a glued comment that holds a quote (185 of 53,356 pushes of a generator, second look of #1366). */
 function psBlocks(seg, cmd) {
   const out = []; let cur = [], red = [], shut = [];
   const put = (w, r, s = true) => { cur.push(w); red.push(r); shut.push(s); };

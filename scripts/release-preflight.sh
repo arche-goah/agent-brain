@@ -351,19 +351,24 @@ EOF
       [ "$covered" -gt 0 ] && ok "$covered PR(s) checked on macOS, Windows and Linux by the full run $CUTRUN of the cut (${FULL:0:7})"
     fi
   fi
-  # the merge commit of the release brings what the merge of its two sides gives, and nothing of its own, also beside a hotfix
-  if [ "$MODE" != strand ] && [ -n "$CUTRUN" ] && [ -n "$PRS" ]; then
-    WANT="$(git -C "$ROOT" merge-tree --write-tree 'origin/main^1' "$CUT" 2>/dev/null)" \
-      && [ "$WANT" = "$(git -C "$ROOT" rev-parse 'origin/main^{tree}')" ] \
-      || bad "the merge commit of the release on origin/main is not what the merge of its two sides gives: it carries code of its own, or the two sides conflicted - read git show origin/main"
-  fi
-  if [ -z "$PRS" ] && [ -n "$CUTRUN" ]; then
-    # every PR of the release sits in the cut: said above. What main carries beside it - code in the merge commit, a push
-    # without a PR - is in no thread and was in no run (deep read of #1365); a pin or text line is none
-    if [ "$MODE" != strand ] && ! git -C "$ROOT" diff --quiet "$CUT" origin/main 2>/dev/null \
-        && ! (cd "$ROOT" && node "$(dirname "$OSR_JS")/release-only.cjs" . "$CUT" origin/main >/dev/null 2>&1); then
-      bad "origin/main carries code that neither the cut (${CUT:0:7}) nor a PR brought: git diff ${CUT:0:7} origin/main - no full run has seen it"
+  # What main carries beside the cut and its PRs is in no thread and was in no run (deep read and second look of #1365): code in
+  # the release's merge commit, and a commit pushed without a PR, also when a pin PR stands beside it. Release text is none of it,
+  # a CHANGELOG conflict solved by hand included: that merge commit cannot be changed any more.
+  if [ "$MODE" != strand ] && [ -n "$CUTRUN" ]; then
+    textonly() { (cd "$ROOT" && node "$(dirname "$OSR_JS")/release-only.cjs" . "$1" "$2" >/dev/null 2>&1); }
+    WANT="$(git -C "$ROOT" merge-tree --write-tree 'origin/main^1' "$CUT" 2>/dev/null | head -n 1)"
+    GOT="$(git -C "$ROOT" rev-parse 'origin/main^{tree}')"
+    if [ "$WANT" = "$GOT" ]; then :
+    elif [ -n "$WANT" ] && textonly "$WANT" "$GOT"; then ok "the release's merge commit differs from the merge of its two sides by release text only"
+    else bad "the merge commit of the release on origin/main is not what the merge of its two sides gives: it carries code of its own, or the two sides conflicted - read git show origin/main"
     fi
+    for c in $(git -C "$ROOT" rev-list --first-parent "${PREV:-origin/main^1}..origin/main^1" 2>/dev/null); do
+      subj="$(git -C "$ROOT" log -1 --format=%s "$c")"
+      printf '%s\n' "$subj" | grep -aqE '^Merge pull request #[0-9]+|\(#[0-9]+\)$' && continue
+      textonly "$c^" "$c" || bad "origin/main carries ${c:0:7} \"${subj:0:60}\" without a PR: code that no full run and no thread has seen"
+    done
+  fi
+  if [ -z "$PRS" ] && [ -n "$CUTRUN" ]; then :   # every PR of the release sits in the cut: said above
   elif [ -z "$PRS" ]; then
     ok "no PR merged since ${PREV:-the first commit} — nothing to prove"
   elif command -v gh >/dev/null 2>&1; then
