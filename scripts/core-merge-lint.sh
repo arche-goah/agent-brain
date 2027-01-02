@@ -105,6 +105,19 @@ if G merge-base --is-ancestor "$basesha" "$head"; then
   echo "core-merge-lint: GREEN PR #$PR head ${head:0:7} + $base ${basesha:0:7} — $base is in the head, the merged state is the head (CI at the head counts)"
   exit 0
 fi
+# The base moved only by text, the version line or a pin ref since the head left it (helpers/release-only.cjs, the one
+# reader): no code the head's CI has not judged, so a clean merge is all there is to check. Measured 2027-01-02 on
+# release 2.2.1: main had moved by one pin line, and this lint ran the fixtures of all 82 members once more. Two bases
+# (a criss-cross) or an unreadable range take the full path.
+mb="$(G merge-base --all "$basesha" "$head" 2>/dev/null)"
+if [ "$(printf '%s\n' "$mb" | grep -ac .)" = 1 ]; then
+  if command -v cygpath >/dev/null 2>&1; then HN="$(cygpath -m "$HERE")"; CN="$(cygpath -m "$CLONE")"; else HN="$HERE"; CN="$CLONE"; fi   # node reads no Git Bash path (OS-19)
+  if why="$(node "$HN/../helpers/release-only.cjs" "$CN" "$mb" "$basesha" 2>/dev/null)" && G merge-tree --write-tree "$head" "$basesha" >/dev/null 2>&1; then
+    printf '%s\n' "$base ${basesha:0:7} moved since ${mb:0:7} by $why; merges cleanly, CI at the head counts" > "$STAMPS/$head-$basesha.ok"
+    echo "core-merge-lint: GREEN PR #$PR head ${head:0:7} + $base ${basesha:0:7} — $base moved only by text, version or pin lines and merges cleanly (CI at the head counts)"
+    exit 0
+  fi
+fi
 # git's own reason is kept: a bare exit 2 said nothing about a locked index, a full disk or a stale path (review of #1091)
 if ! G_retry worktree add --quiet --detach "$WT" "$head"; then
   echo "core-merge-lint: PR #$PR - no worktree for head ${head:0:7}: $gerr" >&2; exit 2

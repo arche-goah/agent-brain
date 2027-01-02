@@ -41,6 +41,14 @@ const BACKGROUND_TURN = '-> Claude: this message is a background event or anothe
   + "operator's last message, it still stands, its BLOCKED / RUNNING lines too: work on what the event makes possible, and close with "
   + 'only what changed for the operator - one line, "nothing new" is enough, no report and no end lines a second time. A full message '
   + 'is for a finished result, a decision, a hand step, or an operator message not answered yet.';
+// The reading behind the end lines has run out (autonomous-idle-gate.cjs endsUntil): the one line would be held, so the note asks for both.
+const ENDS_RUN_OUT = BACKGROUND_TURN.replace(', its BLOCKED / RUNNING lines too', '').replace(' and no end lines a second time.', '.')
+  + ' The reading behind its BLOCKED / RUNNING lines has run out: measure the open items again (core/scripts/open-items.py, a command of its own) and repeat '
+  + 'those lines under the one line.';
+function backgroundNote(root, session) {
+  const until = require('./autonomous-idle-gate.cjs').endsUntil(root, session);
+  return until && until < Date.now() ? ENDS_RUN_OUT : BACKGROUND_TURN;
+}
 const PEER = /^\s*<(?:cross-session-message|agent-message)\b/;
 /** A prompt of the harness or of another session, without a word of the operator. The harness can put its own lead before the frame. */
 const background = (p) => typeof p === 'string'
@@ -243,6 +251,12 @@ function selftest() {
   assert.strictEqual(run(event).trim(), BACKGROUND_TURN, 'a background turn without new events gets the note alone');
   assert.strictEqual(run(`[SYSTEM NOTIFICATION - NOT USER INPUT]\nautomated\n\n${event}`).trim(), BACKGROUND_TURN, "with the harness's lead before the frame");
   assert.strictEqual(run('<cross-session-message from="a">done</cross-session-message>').trim(), BACKGROUND_TURN, "another session's message");
+  const ends = (ms) => fs.writeFileSync(path.join(root, '.claude-state', 'idle-ends.json'), JSON.stringify({ bg: Date.now() + ms }));
+  ends(60000);
+  assert.strictEqual(run(event).trim(), BACKGROUND_TURN, 'end lines whose reading still stands: one line is enough');
+  ends(-60000);
+  assert.strictEqual(run(event).trim(), ENDS_RUN_OUT, 'the reading has run out: the note asks for it and for the lines');
+  assert.ok(!/still stands, its|no end lines/.test(ENDS_RUN_OUT) && ENDS_RUN_OUT.includes('open-items.py'), 'and promises nothing the turn end refuses');
   assert.strictEqual(run('go on'), '', "the operator's prompt gets no note");
   assert.strictEqual(run(`${event}\nand what about the wall?`), '', 'words of the operator beside a notification: no note');
   const qs = (o) => fs.writeFileSync(path.join(root, '.claude-state', 'open-questions.json'), JSON.stringify(o));
@@ -257,7 +271,7 @@ function selftest() {
   fs.writeFileSync(path.join(root, '.claude-state', 'open-questions.json'), '{broken');
   assert.strictEqual(run('go on'), '', 'an unreadable record adds nothing');
   fs.rmSync(root, { recursive: true, force: true });
-  console.log('inbox-hint selftest: 35 ok');
+  console.log('inbox-hint selftest: 38 ok');
 }
 
 if (require.main === module) {
@@ -269,7 +283,7 @@ if (require.main === module) {
     try { input = JSON.parse(raw || '{}'); } catch (e) { return; }  // CHECK-OK: a hint, not a gate - an unreadable hook input adds no context and holds nothing
     const root = process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
     try { const h = fromHelpers(root, String(input.session_id || 'unknown')); if (h) process.stdout.write(h + '\n'); } catch (e) { /* never fails a prompt */ }  // CHECK-OK: a hint, not a gate - the record stays and the next prompt reads it again
-    try { const t = hint(root, String(input.session_id || 'unknown')); if (t) process.stdout.write(t + '\n'); const q = background(input.prompt) ? BACKGROUND_TURN : openQuestions(root, String(input.session_id || 'unknown')); if (q) process.stdout.write(q + '\n'); } catch (e) { /* never fails a prompt */ }  // CHECK-OK: a hint, not a gate - the operator's prompt must never fail on the inbox; the log stays for the next prompt
+    try { const t = hint(root, String(input.session_id || 'unknown')); if (t) process.stdout.write(t + '\n'); const q = background(input.prompt) ? backgroundNote(root, String(input.session_id || 'unknown')) : openQuestions(root, String(input.session_id || 'unknown')); if (q) process.stdout.write(q + '\n'); } catch (e) { /* never fails a prompt */ }  // CHECK-OK: a hint, not a gate - the operator's prompt must never fail on the inbox; the log stays for the next prompt
   });
 }
 module.exports = { hint, unread };

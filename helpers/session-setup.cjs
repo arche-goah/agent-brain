@@ -91,10 +91,11 @@ const ASK_PS = "'@@{0}={1}@@' -f 'claude', (Get-Command claude -ErrorAction Sile
  *  profile may print a title without a line end, or something at the exit, and a program it starts may hold the output open. */
 function asked(cmd, args, env) {
   // detached: an interactive shell would otherwise take the terminal from this process
-  const r = spawnSync(cmd, args, { env, input: '', encoding: 'utf8', timeout: 20000, windowsHide: true, detached: process.platform !== 'win32' });
+  // SIGKILL: an interactive shell outlives the default signal, a profile that hangs held the set-up (deep read of #1363)
+  const r = spawnSync(cmd, args, { env, input: '', encoding: 'utf8', timeout: 20000, killSignal: 'SIGKILL', windowsHide: true, detached: process.platform !== 'win32' });
   const m = MARK.exec(r.stdout || '');
   if (!m) return null;  // no marked answer is no answer: nothing is written over what could not be seen
-  const w = m[1].trim().split(/\s+/).pop().toLowerCase();
+  const w = (m[1].split(/\W+/).filter(Boolean).pop() || '').toLowerCase();  // the last word: a DEBUG trap may print a title in front of it
   return ['function', 'alias'].includes(w) ? w : 'other';
 }
 /** [{name, kind, file, brain, now()}]: the profile each shell of this person really reads. */
@@ -176,7 +177,7 @@ function part(p, mode) {
       did = `function ${f.blocks.length ? 'replaced' : 'written'}${store(p.file, f.blocks.length ? put(next) : `${f.text}${f.text && !f.text.endsWith('\n') ? eol : ''}${f.text ? eol : ''}${next}${eol}`, f.enc)}`;
       now = p.now();
     }
-    if (now === null) return say('set', `${did}; not tried out in a new terminal`);
+    if (now === null) return say('set', `${did}; ${p.blind ? 'not tried out in a new terminal' : 'a new terminal gave no answer whether it has it'}`);
     if (now === 'function') return say('set', `${did}; a new terminal has it`);
     return say('failed', `${did}, but a new terminal does not use it: ${now === 'alias' ? 'an alias `claude` wins over it' : p.kind === 'powershell' ? 'does the execution policy let the profile load? (Get-ExecutionPolicy; RemoteSigned for the current user is enough)' : 'does this shell read that file?'}`);
   } catch (e) { return say('failed', `${mode === 'check' ? 'could not be read' : 'nothing written'}: ${e.message}`, mode === 'setup'); }  // CHECK-OK: failed is a finding: it is printed, ends with 1 or 2, and the next session brings it up again
@@ -268,7 +269,7 @@ function setup(root, argv, platform, env) {
   if (mode === 'setup') {
     // what failed is brought up again by the next session; a function of the person's own is their choice and settled
     if (!has('failed') && fs.existsSync(kindsFile(root))) write(recordFile(root), JSON.stringify({ at: new Date().toISOString(), ...(has('set') ? { block: blockId() } : {}) }));
-    out.push('It works from the next new terminal on. Adjust: core/docs/session-start.md. Switch off: session-start.cjs setup --off');
+    out.push(`${has('set') ? 'It works from the next new terminal on. ' : ''}Adjust: core/docs/session-start.md. Switch off: session-start.cjs setup --off`);
   }
   return { code, text: out.join('\n') };
 }

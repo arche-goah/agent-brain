@@ -85,6 +85,9 @@ def main():
     if not (clone or ids or has_cfg):
         return 0  # not part of shared memory: nothing to watch, no nagging
 
+    if not (clone or ids) and load(cfg_path) == load(Path(__file__).resolve().parent.parent / "templates" / "rules-instance" / "collab-watch.json"):
+        return 0  # the untouched copy a new brain gets, and no shared memory: nobody set a watch up (2026-12-31)
+
     lines = []
     cfg = None
     if not has_cfg:

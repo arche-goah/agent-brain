@@ -1592,15 +1592,21 @@ def do_judge(table_path, now_arg, json_out):
     return {"GREEN": 0, "AMBER": 1, "RED": 1, "INCOMPLETE": 2}[res["verdict"]]
 
 
+def works_on_core(shared, me):
+    """True when the party of this device runs the core check: in the shared memory, and in its group of core contributors
+    where there is one."""
+    pj = load_json(Path(shared) / "parties.json")
+    pj = pj if isinstance(pj, dict) else {}
+    party = next((p for p, v in (pj.get("people") or {}).items() if me in ((v or {}).get("devices") or {})), None)
+    return party is not None and (not contributors(pj) or party in contributors(pj))
+
+
 def start_line(shared, now, me, cfg):
     """What the session start prints: '' while nothing is to do, else the due line with the command."""
     line = due_line(shared, now, me, cfg)
     if line.startswith("core check not due"):
         return ""
-    pj = load_json(Path(shared) / "parties.json")
-    pj = pj if isinstance(pj, dict) else {}
-    party = next((p for p, v in (pj.get("people") or {}).items() if me in ((v or {}).get("devices") or {})), None)
-    if party is None or (contributors(pj) and party not in contributors(pj)):
+    if not works_on_core(shared, me):
         return ""   # a brain outside the shared memory, or a party that runs no core check: nothing to run
     return (f"!! {line} - a read-only run of about 15 s, agreed by both sides: "
             f"python3 core/scripts/core-check.py run (or `python`)")
@@ -1648,6 +1654,8 @@ def main(argv=None):
     r.add_argument("--root", default=default_root)
     r.add_argument("--table")
     r.add_argument("--now")
+    w = sub.add_parser("contributor", help="exit 0 when this device's party works on the core, 1 when not, 2 when the shared memory cannot be read")
+    w.add_argument("shared")
     d = sub.add_parser("due")
     d.add_argument("shared")
     d.add_argument("--now")
@@ -1665,6 +1673,12 @@ def main(argv=None):
         return do_result(a.path, a.table or table_default(), a.now)
     if a.cmd == "run":
         return do_run(a.root)
+    if a.cmd == "contributor":
+        shared = os.path.expanduser(a.shared)
+        pj = Path(shared) / "parties.json"
+        if not Path(shared).is_dir() or (pj.exists() and not isinstance(load_json(pj), dict)):
+            return 2   # not read is not "no" (deep read of #1365); a shared memory without the file names no party
+        return 0 if works_on_core(shared, self_id()) else 1
     if a.cmd == "due":
         now = ts(a.now) if a.now else datetime.now(timezone.utc)
         line = (start_line if a.start else due_line)(os.path.expanduser(a.shared), now, self_id(), load_json(DATA, {}) or {})

@@ -61,7 +61,7 @@ function projects(root, data) {
   const out = new Map();
   const add = (id, p = {}) => { if (id && !out.has(id)) out.set(id, { id, label: p.label || id, words: p.words || [], loads: p.loads, repos: p.repos || [] }); };
   for (const [id, p] of Object.entries(data.projects)) add(id, p);
-  for (const l of (readJson(path.join(root, '.claude', 'rules', 'ledgers.json')) || {}).ledgers || []) add((/^docs\/(?:projects\/)?([^/]+)\//.exec(String(l)) || [])[1]);
+  for (const l of (readJson(path.join(root, '.claude', 'rules', 'ledgers.json')) || {}).ledgers || []) add((/^docs\/(?:projects\/)?(?!projects\/)([^/]+)\//.exec(String(l)) || [])[1]);
   for (const r of sessions(root)) if (!r.isNew) add(r.topic, { label: r.label });
   return out;
 }

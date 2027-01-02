@@ -91,7 +91,8 @@ for (const [shell, rc] of [[zsh, '.zshrc'], [bash, process.platform === 'darwin'
     fresh(); const f = path.join(H, rc); write(f, sourced + line); write(path.join(H, 'more.sh'), own ? 'claude() { echo OWN; }\n' : 'x=1\n'); r = run();
     ok(`${what}: ${own ? 'the sourced function stays' : 'the new function is seen'}`, own ? r.code === 1 && readT(f) === sourced + line && r.text.includes("person's own") : r.code === 0 && r.text.includes('a new terminal has it'), r);
   }
-  fresh(); { const f = path.join(H, rc); write(f, 'exec false\n'); r = run(); ok('a shell that gives no answer: nothing written, block printed', r.code === 1 && readT(f) === 'exec false\n' && r.text.includes('gave no answer') && r.text.includes('function claude {') && !fs.existsSync(record()), r); }
+  if (name === 'bash') { fresh(); const f = path.join(H, rc); const own = `${sourced}set -T\ntrap 'echo -ne "\\033]0;\${BASH_COMMAND}\\007"' DEBUG\n`; write(f, own); write(path.join(H, 'more.sh'), 'claude() { echo OWN; }\n'); r = run(); ok('a title trap inside the question too: the sourced function stays', readT(f) === own && r.text.includes('comes from another file'), r); }
+  fresh(); { const f = path.join(H, rc); write(f, 'exec false\n'); r = run(); ok('a shell that gives no answer: nothing written, block printed', r.code === 1 && !r.text.includes('It works from') && readT(f) === 'exec false\n' && r.text.includes('gave no answer') && r.text.includes('function claude {') && !fs.existsSync(record()), r); }
   fresh(); { const f = path.join(H, rc); const own = 'claude() { echo OWN; }\nexec false\n'; write(f, own); r = run(); ok('a function of their own and no answer: settled all the same', readT(f) === own && r.text.includes("person's own") && fs.existsSync(record()), r); }
   fresh(); { const f = path.join(H, rc); const own = `${sourced}${name === 'bash' ? 'trap \'echo -ne "\\033]0;${BASH_COMMAND}\\007"\' DEBUG' : 'exec 2>&1; setopt xtrace'}\n`; write(f, own); write(path.join(H, 'more.sh'), 'claude() { echo OWN; }\n'); r = run(); ok('a profile that prints every command: the sourced function stays', readT(f) === own && r.text.includes('comes from another file'), r); }
   fresh(); { const f = path.join(H, rc); write(f, 'x=1\n'); fs.linkSync(f, path.join(H, 'dot')); r = run(); ok('a hard link stays one file', r.code === 0 && readT(path.join(H, 'dot')).includes('function claude {') && readT(path.join(H, 'dot')) === readT(f), r); }
@@ -149,6 +150,7 @@ if (!WIN) {
     for (const k of Object.keys(noise)) delete env[k];
   }
   write(doc, '$x = 1\r\n'); env.PS_DEAD = '1'; r = win(); ok('PowerShell, a profile that ends the shell: no answer, nothing written, said', r.code === 1 && readT(doc) === '$x = 1\r\n' && r.text.includes('gave no answer'), r); delete env.PS_DEAD;
+  win(); env.PS_DEAD = '1'; r = win(); ok('  ... with our function in place: said that it was asked and gave none', r.code === 0 && r.text.includes('gave no answer') && !r.text.includes('not tried out'), r); delete env.PS_DEAD;
   write(path.join(H, '.bashrc'), 'x=1\n'); r = win(); ok('Git Bash, where it is used, gets its function too', readT(path.join(H, '.bashrc')).includes('function claude {') && r.text.includes('not tried out'), r);
 }
 {

@@ -618,10 +618,9 @@ const LEDGER_FILE = /offene-punkte|ledger|wip-liste|auftraege|open-items|\.claud
 // reading since 2026-12-14 came minutes after one, voided by the session's own PR, post or ledger line; 2 of the 94
 // replies said the list was empty).
 const EMPTY_LINE = /^[ \t>*_`-]*(POOL EMPTY|LIST EMPTY):\s*\S/m;
+const lastMeasured = (all, measurers) => (Array.isArray(all) ? all : []).reduce((at, c, i) => (c.cmd && measurers.some((r) => r.test(c.cmd)) ? i : at), -1);
 function standingMeasurement(all, measurers, now, text = '', known = 0) {
-  if (!Array.isArray(all)) return false;
-  let at = -1;
-  all.forEach((c, i) => { if (c.cmd && measurers.some((r) => r.test(c.cmd))) at = i; });
+  const at = lastMeasured(all, measurers);
   if (at < 0) return false;
   const ts = all[at].ts;
   if (!ts || (now || Date.now()) - ts > STANDING_MIN * 60000) return false;
@@ -698,6 +697,34 @@ function keepWatchdog(root, input, autonomous, t, accepted) {
   } catch (_) { /* fail open: the watchdog never holds a turn */ }
 }
 
+// Until when the reading behind this session's last accepted end lines stands: {session: ms}. inbox-hint.cjs reads it, so
+// its note for a background turn promises "the lines still stand" only as long as this check lets them. Before, the note
+// always promised it, this check held the one-line reply once the reading was STANDING_MIN old, and the operator got the
+// same message twice (2027-01-01, macOS instance).
+const endsFile = (root) => path.join(root, '.claude-state', 'idle-ends.json');
+function endsUntil(root, session) {
+  try { return JSON.parse(fs.readFileSync(endsFile(root), 'utf8'))[session]; } catch (e) { return undefined; }  // CHECK-OK: no record = the note says what it said before; this check judges the turn end by the transcript, not by this file
+}
+function recordEnds(root, input, t, accepted) {
+  const session = String(input.session_id || '');
+  if (!session || !fs.existsSync(path.dirname(endsFile(root)))) return;
+  const before = endsUntil(root, session);
+  let until = before;
+  if (!t) until = undefined;   // no own work open: no end line is asked of this session
+  else if (accepted && END_LINE.test(t.text || '')) {
+    const at = lastMeasured(t.all, measurers(root));
+    until = at >= 0 && t.all[at].ts ? t.all[at].ts + STANDING_MIN * 60000 : undefined;
+  }
+  if (until === before) return;
+  try {
+    let all = {};
+    try { all = JSON.parse(fs.readFileSync(endsFile(root), 'utf8')); } catch (e) { /* first record */ }  // CHECK-OK: a missing or broken record starts over; nothing is judged by it
+    for (const [k, v] of Object.entries(all)) if (!(v > Date.now() - 86400000)) delete all[k];
+    if (until) all[session] = until; else delete all[session];
+    fs.writeFileSync(endsFile(root), JSON.stringify(all) + '\n');
+  } catch (e) { /* a note's record, never a reason to hold or fail a turn */ }  // CHECK-OK: the verdict is made before this line
+}
+
 /** ONE turn-end law for both run modes (operator 2026-11-18, question tool: one turn-end law for both,
  *  recommended option) - the modes behave alike except that interactive asks a question now and autonomous collects it).
  *  Own work: the autonomous run itself, the entries the operator released in this session, the AI's own open
@@ -720,6 +747,7 @@ function judge(input, now) {
   const seen = {}; let reason;
   try { reason = judgeTurn(input, now, root, autonomous, seen); return reason; } finally {
     keepWatchdog(root, input, autonomous, seen.t, reason === null);   // after the verdict: an accepted end arms nothing
+    recordEnds(root, input, seen.t, reason === null);
   }
 }
 function judgeTurn(input, now, root, autonomous, seen) {
@@ -881,4 +909,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { judge, END_LINE, operatorSaid, operatorMessages, answeredStartOffer, workThroughOrders };
+module.exports = { judge, END_LINE, endsUntil, operatorSaid, operatorMessages, answeredStartOffer, workThroughOrders };

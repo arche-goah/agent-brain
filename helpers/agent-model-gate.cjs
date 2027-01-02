@@ -111,8 +111,11 @@ function effortNote(input, line) {
   const p = String(ti.prompt || '');
   const named = (pre, post) => ['high', 'medium', 'low'].find((r) => new RegExp(`${pre}${r}${post}`, 'im').test(p));
   const words = (t) => ['high', 'medium', 'low'].find((r) => new RegExp(`\\b${r}[- ]risk\\b`, 'i').test(t));
-  const stated = named('(?:^|[\\s(>*`"\'\\[|-])Risk(?: level)?[*`]*[ \\t]*[-:=]?[ \\t]*[*`"]*[ \\t]*', '\\b(?!\\|)');
-  const risk = ['high', 'medium', 'low'].find((r) => r === stated || r === words(line.why)) || words(p);
+  // without a sign between them only at the start of a line, in brackets or in a table: "Is the risk high enough to hold?"
+  // states nothing (Windows review of #1344)
+  const stated = [named('(?:^|[\\s(>*`"\'\\[|-])Risk(?: level)?[*`]*[ \\t]*[-:=][ \\t]*[*`"]*[ \\t]*', '\\b(?!\\|)'),
+    named('(?:^[ \\t>*`"\'|-]*|[(\\[|])[*`]*Risk(?: level)?[*`]*[ \\t]*[*`"]*[ \\t]*', '\\b(?!\\|)')];
+  const risk = ['high', 'medium', 'low'].find((r) => stated.includes(r) || r === words(line.why)) || words(p);
   const least = risk && data.effort && data.effort[risk] && data.effort[risk].review;
   if (!least || levels.indexOf(called) >= levels.indexOf(least)) return '';
   return `a ${risk}-risk review runs at effort ${least} or above (pr-risk.json, effort), this call ${called === 'inherit' ? 'sets none' : 'sets ' + called}.`;

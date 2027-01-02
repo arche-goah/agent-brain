@@ -578,11 +578,18 @@ try:
     (folder / "b.md").unlink()
     line = cc.start_line(td, NOW, "beta-win", dcfg)
     check(line.startswith("!! core check due") and "core-check.py run" in line, "start: due names the one command")
+    check(cc.main(["contributor", str(td / "not-there")]) == 2, "contributor: a shared memory that cannot be read is no 'no'")
+    (td / "bare").mkdir()
+    check(cc.main(["contributor", str(td / "bare")]) == 1, "contributor: a shared memory without parties.json names no party, and is no finding")
+    (td / "bare" / "parties.json").write_text("{broken", encoding="utf-8")
+    check(cc.main(["contributor", str(td / "bare")]) == 2, "contributor: a broken parties.json is not read")
     (td / "parties.json").write_text(json.dumps(dict(parties_json, groups={"core-contributors": ["person:alpha"]})), encoding="utf-8")
     check(cc.start_line(td, NOW, "beta-win", dcfg) == "", "start: silent for a party outside core-contributors")
     check(cc.start_line(td, NOW + timedelta(days=9), "alpha-mac", dcfg).startswith("!! core check OVERDUE"), "start: a contributor's overdue run is said")
     check(cc.start_line(td, NOW, "nobody", dcfg) == "" and cc.start_line(td / "nowhere", NOW, "alpha-mac", dcfg) == "",
           "start: silent for a brain outside the shared memory")
+    check([cc.works_on_core(td, m) for m in ("alpha-mac", "beta-win", "nobody", "")] == [True, False, False, False],
+          "contributor: the group decides, an unknown or empty device is none")
     p = subprocess.run([sys.executable, str(ROOT / "scripts" / "core-check.py"), "due", str(td / "nowhere")],
                        capture_output=True, text=True, encoding="utf-8", env=dict(os.environ, SHARED_MEMORY_SELF="alpha-mac"))
     check(p.returncode == 0 and p.stdout.strip().startswith("core check NOT checked"), "CLI due: one line, exit 0")
