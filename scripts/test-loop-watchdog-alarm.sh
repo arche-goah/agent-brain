@@ -29,6 +29,18 @@ out=$(wd disarm)
 case "$out" in *"cleared the alarm of 'run-a'"*) ok "disarm clears the fired alarm";; *) bad "disarm: '$out'";; esac
 [ -z "$(wd status --brief)" ] && ok "after disarm the start is silent" || bad "still reported after disarm"
 
+# A limit inside the wake-up rhythm of a waiting session is lifted: silent for 61 minutes is a session that waits, 76 is an alarm.
+out=$(wd arm run-w 30)
+case "$out" in *"max 75 min silence, 30 is inside"*) ok "arm lifts a limit of 30 and says so";; *) bad "arm 30: '$out'";; esac
+quiet() { { head -2 "$P/.claude-state/loop-watchdog.state"; echo "$(( $(date +%s) - $1 * 60 ))"; tail -3 "$P/.claude-state/loop-watchdog.state"; } > "$T/s" && cp "$T/s" "$P/.claude-state/loop-watchdog.state"; }
+quiet 61; wd check >/dev/null
+[ -f "$P/.claude-state/loop-watchdog.state" ] && ok "61 quiet minutes raise no alarm" || bad "alarm inside the wake-up rhythm"
+quiet 76; wd check >/dev/null
+[ -f "$P/.claude-state/loop-watchdog.state.stale" ] && ok "76 quiet minutes do" || bad "no alarm after 76 minutes"
+wd disarm >/dev/null
+case "$(wd arm run-x 120)" in *"max 120 min silence, NO"*) ok "a longer limit stays";; *) bad "arm 120 changed";; esac
+wd disarm >/dev/null
+
 printf '%s\n' '{"issue_repo": "owner/private-brain"}' > "$P/.claude/rules/loop-watchdog.json"
 stale run-b; wd check >/dev/null
 case "$(cat "$T/gh-calls" 2>/dev/null)" in *"issue create -R owner/private-brain --title loop-watchdog: Loop 'run-b'"*) ok "with issue_repo the alarm opens an issue there";; *) bad "gh calls: '$(cat "$T/gh-calls" 2>/dev/null)'";; esac
