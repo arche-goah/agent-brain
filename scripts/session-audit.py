@@ -84,16 +84,26 @@ def load_json(path, default):
 
 
 def save_json(path, data):
+    # written beside and moved: a run cut off while it writes must not lose the acknowledged ids
+    tmp = f"{path}.{os.getpid()}.tmp"
     try:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-        # written beside and moved: a run cut off while it writes must not lose the acknowledged ids
-        tmp = f"{path}.{os.getpid()}.tmp"
         with open(tmp, "w", encoding="utf-8", newline="\n") as f:
             json.dump(data, f, indent=1, ensure_ascii=False)
-        os.replace(tmp, path)
-        return True
+        for wait in (0.05, 0.2, None):   # Windows refuses the move while another program reads the file (review of #1365)
+            try:
+                os.replace(tmp, path)
+                return True
+            except PermissionError:
+                if wait is None:
+                    raise
+                time.sleep(wait)
     except OSError:
-        return False
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass   # CHECK-OK: never written, or held too; the caller is told "not saved" either way
+    return False
 
 
 def transcript_dir(root, hook):
@@ -240,7 +250,7 @@ def scan(tdir, state, current, window_start, use_cache=True, now=None, delivered
     if not tdir.is_dir():
         return None, 0
     running = running_sessions()
-    kept = time.monotonic()
+    kept = time.perf_counter()   # not monotonic(): that moves in steps of 15.6 ms on Windows (review of #1365)
     for p in sorted(tdir.glob("*.jsonl")):
         sid = p.stem
         if sid == current:
@@ -264,9 +274,9 @@ def scan(tdir, state, current, window_start, use_cache=True, now=None, delivered
             except OSError:
                 continue
             cache[sid] = {"key": key, "v": v}
-            if keep and time.monotonic() - kept >= KEEP_S:
+            if keep and time.perf_counter() - kept >= KEEP_S:
                 keep()
-                kept = time.monotonic()
+                kept = time.perf_counter()
         # outside the cache: a verdict cached before the marker was read is corrected too
         if delivered and (v.get("start") or {}).get("state") == "incomplete" and (delivered / f"{sid}.delivered").is_file():
             v = {**v, "start": {**v["start"], "state": "ok"}}

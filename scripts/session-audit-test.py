@@ -239,6 +239,25 @@ def main():
                f"cut off at the fourth transcript, kept every {wait} s: {want} verdict(s) and the acknowledged ids stay")
             cut_state.write_text(json.dumps({"acked": {"end:x": "2026-10-05"}}), encoding="utf-8")
 
+        # Windows refuses the move while another program reads the file: tried again, and nothing stays behind when it holds on
+        spec = importlib.util.spec_from_file_location("sa_save", str(SA))
+        sv = importlib.util.module_from_spec(spec); spec.loader.exec_module(sv)
+        real, target = os.replace, tmp / "held" / "s.json"
+        for refused, want in ((2, True), (99, False)):
+            n = [0]
+            def held(src, dst):
+                n[0] += 1
+                if n[0] <= refused:
+                    raise PermissionError("in use")
+                real(src, dst)
+            sv.os.replace = held
+            try:
+                got = sv.save_json(str(target), {"n": refused})
+            finally:
+                sv.os.replace = real
+            ok(got is want and json.loads(target.read_text(encoding="utf-8")) == {"n": 2} and [x.name for x in target.parent.iterdir()] == ["s.json"],
+               f"a state file held {refused} time(s): {'saved' if want else 'not saved, the old one stays'}, no .tmp left")
+
         rc, out = run(["--dir", str(tmp / "missing")], root, {"session_id": "x"})
         ok(rc == 2 and "NOT checked" in out, "a missing transcript dir says NOT checked, never 'nothing'")
     finally:
