@@ -280,7 +280,7 @@ def report(args):
     age = days_since(old.get("reported"))
     # The decision numbers change every session; compared, they would rewrite the file at every start.
     # They ride along whenever the report is written anyway (a real change, or the refresh age).
-    # what counts is what was sent: a card whose commit failed once (another session wrote at that moment) lay staged, every
+    # what counts is what was sent: a card whose commit failed once (the hook refused it, see below) lay staged, every
     # later start read it from the disk as unchanged, and every `--push` of an entry was refused over it (2027-01-02)
     _, lying = run(["git", "--no-optional-locks", "-C", repo, "status", "--porcelain", "--", f"devices/{dev}.json"])
     if old_state == state and age is not None and age < REFRESH_DAYS and not lying.strip():
@@ -295,6 +295,9 @@ def report(args):
         print(f"device-status: DRY RUN - would write devices/{dev}.json:")
         print(text, end="")
         return 0
+    # first up to date, then the commit: a pre-commit hook may refuse one in a checkout that is behind, and a start right after
+    # somebody's post always is (2027-01-02, the card lay staged twice in one night). Fails silently offline or with own commits
+    run(["git", "-C", repo, "pull", "-q", "--ff-only"])
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
