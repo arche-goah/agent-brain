@@ -22,6 +22,7 @@ FIT="the one writer replaces three prose readers' wording"
 DESIGN="fields checked at write time, one reader shared by three gates"
 COST="one node call per post, nothing at session start"
 GAPS="fed two blocks, an author block and an old head: all unread"
+printf '{"state": "OPEN", "comments": []}\n' > "$T/thread.json"; export REVIEW_POST_THREAD; REVIEW_POST_THREAD="$(native "$T/thread.json")"   # no network: an empty thread
 # w [extra env as VAR=value ...] -- <writer args>: runs the writer dry; prints its stdout and stderr, rc in $T/rc
 # (--head $H comes first, so a case that gives its own --head wins: argparse keeps the last one)
 w() {
@@ -106,6 +107,33 @@ out=$(env SHARED_MEMORY_SELF=win REVIEW_POST_LIVE_HEAD=$H REVIEW_POST_AUTHOR_KEY
 case "$out" in *"gh pr comment 5 -R o/r --body-file "*"details.review.md"*) ok "prints the post line";; *) bad "post line: $out";; esac
 crlf=$(od -c "$T/details.review.md" | grep -ac '\\r')
 [ "$crlf" = 0 ] && ok "the body is written with LF only (Windows: no CRLF)" || bad "CR in the body"
+# --- the thread is read first (2027-01-01: two sessions of one device posted two verdicts at one head under one key)
+U="https://github.com/o/r/pull/5#issuecomment-1"
+thread() { # $1 file, $2 state, $3 body, $4 viewerDidAuthor, $5 minutes ago
+  node -e 'const [f,s,b,v,m]=process.argv.slice(1);require("fs").writeFileSync(f,JSON.stringify({state:s,comments:[{body:b,viewerDidAuthor:v==="true",createdAt:new Date(Date.now()-m*60000).toISOString(),url:"'"$U"'"}]}))' "$(native "$T/$1")" "$2" "$3" "$4" "$5"; native "$T/$1"; }
+lw() { env SHARED_MEMORY_SELF=win REVIEW_POST_LIVE_HEAD=$H REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$@" 2>&1; echo $? > "$T/rc"; }
+live() { local th="$1"; shift; rm -f "$T/details.review.md"; lw REVIEW_POST_THREAD="$th" "$PY" "$(native "$WRITER")" o/r 5 --head $H "${C[@]}" "$@"; }
+EARLIER=$(cat "$T/details.review.md"); BLK=$(thread own.json OPEN "$EARLIER" true 5)
+out=$(live "$BLK")
+[ "$(cat "$T/rc")" = 2 ] && [ ! -e "$T/details.review.md" ] && case "$out" in *"reviewed 0123456 already (approve"*"--replaces $U"*) true;; *) false;; esac && ok "an own review at this head refuses a second verdict and is named" || bad "second verdict: rc=$(cat "$T/rc") ${out:0:300}"
+out=$(live "$BLK" --replaces "$U"); [ "$(cat "$T/rc")" = 0 ] && ok "  ... --replaces <its url> writes it on purpose" || bad "  ... --replaces: ${out:0:300}"
+out=$(live "$BLK" --replaces "$U"0); [ "$(cat "$T/rc")" = 2 ] && ok "  ... another url does not" || bad "  ... a wrong url passed"
+out=$(live "$REVIEW_POST_THREAD" --replaces "$U"); case "$out" in *"no such review"*) ok "  ... and --replaces without an own review is refused";; *) bad "  ... replaces nothing: ${out:0:200}";; esac
+out=$(live "$(thread foreign.json OPEN "$EARLIER" false 5)"); [ "$(cat "$T/rc")" = 0 ] && ok "the own key pasted by another account holds nothing" || bad "foreign account: ${out:0:300}"
+out=$(live "$(thread old.json OPEN "${EARLIER//$H/fedcba9876543210fedcba9876543210fedcba98}" true 5)"); [ "$(cat "$T/rc")" = 0 ] && ok "an own review at an older head holds nothing (the second look)" || bad "older head: ${out:0:300}"
+out=$(live "$(thread os.json OPEN "${EARLIER//kind=content /kind=os }" true 5)"); [ "$(cat "$T/rc")" = 0 ] && ok "an own review of another kind holds nothing" || bad "other kind: ${out:0:300}"
+out=$(live "$(thread merged.json MERGED "a word" true 5)"); [ "$(cat "$T/rc")" = 0 ] && case "$out" in *"is merged already"*) true;; *) false;; esac && ok "a merged PR is said and the rolling review is written" || bad "merged: ${out:0:300}"
+out=$(live "$(native "$T/none.json")"); [ "$(cat "$T/rc")" = 0 ] && case "$out" in *"thread of o/r#5 is unreadable"*) true;; *) false;; esac && ok "an unreadable thread is said and holds nothing" || bad "unreadable thread: ${out:0:300}"
+cl() { lw REVIEW_POST_THREAD="$1" CLAUDE_CODE_SESSION_ID="$2" "$PY" "$(native "$WRITER")" o/r 5 --head $H --claim; }
+out=$(cl "$REVIEW_POST_THREAD" aaaa1111-x); f=$(printf '%s' "$out" | sed -n 's/.*--body-file //p' | tr -d '\r'); CLB=$(cat "$f" 2>/dev/null)
+duty=$(node -e 'const{claims}=require(process.argv[1]);process.stdout.write(String(claims({comments:[{body:process.argv[2],createdAt:"2027-01-01T00:00:00Z"}]},new Set([process.argv[3]]),process.argv[4]).length===1))' "$(native "$ROOT/scripts/review-duty.cjs")" "$CLB" "$OWN" "$H")
+[ "$(cat "$T/rc")" = 0 ] && [ "$duty" = true ] && ok "--claim writes a claim in the form review-duty reads" || bad "claim: $duty ${out:0:300}"
+[ -n "$f" ] && rm -rf "$(dirname "$f")"
+CLT=$(thread claim.json OPEN "$CLB" true 5)
+out=$(cl "$CLT" bbbb2222-x); [ "$(cat "$T/rc")" = 2 ] && case "$out" in *"another session of this instance reads 0123456"*) true;; *) false;; esac && ok "  ... another session's claim is refused and named" || bad "  ... second claim: ${out:0:300}"
+out=$(cl "$CLT" aaaa1111-x); [ "$(cat "$T/rc")" = 0 ] && ok "  ... the same session's own claim holds nothing" || bad "  ... own claim: ${out:0:300}"
+out=$(cl "$(thread stale.json OPEN "$CLB" true 200)" bbbb2222-x); [ "$(cat "$T/rc")" = 0 ] && ok "  ... nor does a claim older than two hours" || bad "  ... stale claim: ${out:0:300}"
+out=$(cl "$BLK" bbbb2222-x); [ "$(cat "$T/rc")" = 2 ] && case "$out" in *"has reviewed 0123456 already"*) true;; *) false;; esac && ok "  ... a head this instance has reviewed is not claimed again" || bad "  ... reviewed head: ${out:0:300}"
 # --- the head is the one the reviewer READ (2026-12-22: 3 of 72 reviews named a head nobody had read - the writer took
 # the PR's head of the moment, and a merge of the base had landed between the read and the post)
 NEW=fedcba9876543210fedcba9876543210fedcba98

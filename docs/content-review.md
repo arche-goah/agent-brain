@@ -111,6 +111,11 @@ the script's usage). Take that form whenever a text quotes commands: on Windows 
 command line, and it refused to start the writer over a finding that quoted the forms a gate had been probed with
 (`docs/os-traps.md` OS-27).
 
+A review starts with its claim, `python3 scripts/review-post.py <owner/repo> <pr> --head <sha> --claim`: two sessions of
+one device get the same request and share one key, and by the key the later verdict counts (2027-01-01, #1339: the second
+came after the merge, against the first). The writer refuses a second verdict of this instance at the same head and
+names the first; `--replaces <its url>` is the deliberate one. A merged PR is said, not refused (rolling review).
+
 It refuses, with the fix, every form a reader would not count: a missing or thin label (the gate's own `missing()`),
 a model of no known family, a finding without a builder, a member reason under 10 characters, an approve over a
 blocking finding, no instance key, a content review of your own PR - and a `--head` that is not the PR's head any
