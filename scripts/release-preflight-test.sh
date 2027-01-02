@@ -561,6 +561,20 @@ case "$OUT" in *"carries code of its own"*) said=1;; *) said=0;; esac
 check "a hotfix on main beside the cut: the merge itself is clean" 0 "$said"
 printf 'x\n' > "$R/slipped.sh"; C add slipped.sh; C commit --quiet --amend --no-edit; git -C "$R" push --quiet --force origin main
 cut_case "code slipped into the merge commit beside a hotfix" 1 "carries code of its own" v2.0.0
+# a push whose subject borrows a number of the cut, one taken back again, one the cut holds already (deep read of #1369)
+preflight_says() { # <label> <want 0|1> <text> : does the preflight say that text about main as it stands
+  git -C "$R" push --quiet --force origin main
+  OUT="$(PATH="$GHSTUB:$PATH" RELEASE_SCOPE_BRAIN="$TMP/scope-brain-cut" RELEASE_PREFLIGHT_ROOT="$R" bash "$S" v2.0.0 2>&1)"
+  case "$OUT" in *"$3"*) said=1;; *) said=0;; esac
+  check "$1" "$2" "$said"
+}
+release_merge() { C merge --quiet --no-ff -X ours -m "Merge pull request #10 from arche-goah/train/next" train/next; }
+for m in "fix: quick one (#7)" "Merge pull request #7 from o/x"; do
+  C reset --quiet --hard "$MERGED^1"; printf 'b\n' > "$R/borrowed.sh"; C add borrowed.sh; C commit --quiet -m "$m"; release_merge
+  preflight_says "a push under a member's number is named: $m" 1 "without a PR"
+done
+C reset --quiet --hard "$MERGED^1"; printf 'b\n' > "$R/back.sh"; C add back.sh; C commit --quiet -m "oops"; C rm --quiet back.sh; C commit --quiet -m "taken back"; release_merge
+preflight_says "a push taken back again is no finding" 0 "without a PR"
 # a direct push of code beside a PR, and the same push with release text only (second look of #1365)
 for w in quick.sh CHANGELOG.md; do
   C reset --quiet --hard "$MERGED^1"; printf 'h\n' > "$R/hot.sh"; C add hot.sh; C commit --quiet -m "Merge pull request #55 from o/hotfix"

@@ -354,19 +354,24 @@ EOF
   # What main carries beside the cut and its PRs is in no thread and was in no run (deep read and second look of #1365): code in
   # the release's merge commit, and a commit pushed without a PR, also when a pin PR stands beside it. Release text is none of it,
   # a CHANGELOG conflict solved by hand included: that merge commit cannot be changed any more.
-  if [ "$MODE" != strand ] && [ -n "$CUTRUN" ]; then
-    textonly() { (cd "$ROOT" && node "$(dirname "$OSR_JS")/release-only.cjs" . "$1" "$2" >/dev/null 2>&1); }
+  # Asked of the trees first: a push taken back again is no finding. Then each commit the cut does not hold is named; its subject
+  # counts as a PR only with a number judged by its thread below, never with one of the cut's members (deep read of #1369).
+  textonly() { (cd "$ROOT" && node "$(dirname "$OSR_JS")/release-only.cjs" . "$1" "$2" >/dev/null 2>&1); }
+  if [ "$MODE" != strand ] && [ -n "$CUTRUN" ] && ! git -C "$ROOT" diff --quiet "$CUT" origin/main 2>/dev/null && ! textonly "$CUT" origin/main; then
+    named=0
     WANT="$(git -C "$ROOT" merge-tree --write-tree 'origin/main^1' "$CUT" 2>/dev/null | head -n 1)"
     GOT="$(git -C "$ROOT" rev-parse 'origin/main^{tree}')"
     if [ "$WANT" = "$GOT" ]; then :
     elif [ -n "$WANT" ] && textonly "$WANT" "$GOT"; then ok "the release's merge commit differs from the merge of its two sides by release text only"
-    else bad "the merge commit of the release on origin/main is not what the merge of its two sides gives: it carries code of its own, or the two sides conflicted - read git show origin/main"
+    else named=1; bad "the merge commit of the release on origin/main is not what the merge of its two sides gives: it carries code of its own, or the two sides conflicted - read git show origin/main"
     fi
-    for c in $(git -C "$ROOT" rev-list --first-parent "${PREV:-origin/main^1}..origin/main^1" 2>/dev/null); do
+    for c in $(git -C "$ROOT" rev-list --first-parent 'origin/main^1' "^$CUT" ${PREV:+"^$PREV"} 2>/dev/null); do
       subj="$(git -C "$ROOT" log -1 --format=%s "$c")"
-      printf '%s\n' "$subj" | grep -aqE '^Merge pull request #[0-9]+|\(#[0-9]+\)$' && continue
-      textonly "$c^" "$c" || bad "origin/main carries ${c:0:7} \"${subj:0:60}\" without a PR: code that no full run and no thread has seen"
+      nr="$(printf '%s\n' "$subj" | grep -aoE '^Merge pull request #[0-9]+|\(#[0-9]+\)$' | grep -aoE '[0-9]+' | head -n 1)"
+      case " $PRS " in *" ${nr:-none} "*) continue ;; esac
+      textonly "$c^" "$c" || { named=1; bad "origin/main carries ${c:0:7} \"${subj:0:60}\" without a PR: code that no full run and no thread has seen"; }
     done
+    [ "$named" = 0 ] && [ -z "${PRS// /}" ] && bad "origin/main carries code that neither the cut (${CUT:0:7}) nor a PR brought: git diff ${CUT:0:7} origin/main - no full run has seen it"
   fi
   if [ -z "$PRS" ] && [ -n "$CUTRUN" ]; then :   # every PR of the release sits in the cut: said above
   elif [ -z "$PRS" ]; then
