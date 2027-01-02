@@ -320,6 +320,14 @@ with tempfile.TemporaryDirectory() as tmp:
     r = q({**qenv, "CONTENT_REVIEW_GATE_GH": str(t / "no-gh.cjs")})
     check("members that cannot be read are said, never counted as reviewed",
           "0 of 2 merged member(s)" in r.stdout and "not readable: #41 #42" in r.stdout, r.stdout[-700:])
+    check("control: clean merges are not named as changed", "a change of their own" not in r.stdout, r.stdout[-700:])
+    (clone / "slipped.txt").write_text("x\n", encoding="utf-8")
+    git(clone, "add", "-A")
+    git(clone, "commit", "-q", "--amend", "--no-edit")
+    git(clone, "push", "-q", "--force", "origin", "HEAD:refs/heads/train/next")
+    r = q({**qenv, "CONTENT_REVIEW_GATE_GH": str(fake)})
+    check("a merge that carries a change of its own is named", "the release review has to name them: "
+          + git(clone, "rev-parse", "HEAD").strip()[:7] in r.stdout, r.stdout[-700:])
 
 print(f"\n{total - fails}/{total} passed")
 sys.exit(1 if fails else 0)

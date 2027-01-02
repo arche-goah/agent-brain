@@ -23,6 +23,7 @@ const repo = arg('--repo', 'arche-goah/agent-brain');
 const branch = arg('--branch', 'train/next');
 const base = arg('--base', 'origin/main');
 const unread = (why) => { console.log(`review coverage of ${branch}: NOT read (${why})`); process.exit(2); };
+process.on('uncaughtException', (e) => unread(String(e.message).split('\n')[0].slice(0, 160)));   // a throw exits 1, and 1 says "read, some missing"
 
 let m;
 try {
@@ -31,7 +32,10 @@ try {
 } catch (e) { unread(String(e.stderr || e.message).trim().split('\n')[0].slice(0, 160)); }
 const nrs = m.out.map((l) => (/^- #(\d+)/.exec(l) || [])[1]).filter(Boolean);
 if (m.other.length) console.log(`review coverage of ${branch}: ${m.other.length} commit(s) that belong to no PR - ${m.other.slice(0, 3).join(' · ').slice(0, 200)}`);
-if (!nrs.length) { console.log(`review coverage of ${branch}: no merged member since ${base}`); process.exit(m.other.length ? 1 : 0); }
+// a merge that carries a change of its own was seen by no member review; the release gate holds until its review names it
+const altered = gate.alteredMerges(core, base, `origin/${branch}`);
+if (altered.length) console.log(`  merges with a change of their own, the release review has to name them: ${altered.map((s) => s.slice(0, 7)).join(' ')}`);
+if (!nrs.length) { console.log(`review coverage of ${branch}: no merged member since ${base}`); process.exit(m.other.length || altered.length ? 1 : 0); }
 
 const read = gate.readPrs(repo, nrs);
 const missing = { 'no review': [], 'review holds': [], 'not readable': [] };
@@ -52,4 +56,4 @@ for (const n of Object.keys(st)) {
 }
 console.log(`review coverage of ${branch}: ${ok} of ${nrs.length} merged member(s) reviewed by another instance at their head`);
 for (const [k, v] of Object.entries(missing)) if (v.length) console.log(`  ${k}: ${v.join(' ')}`);
-process.exit(missing['not readable'].length ? 2 : ok < nrs.length || m.other.length ? 1 : 0);
+process.exit(missing['not readable'].length ? 2 : ok < nrs.length || m.other.length || altered.length ? 1 : 0);

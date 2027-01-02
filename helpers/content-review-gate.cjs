@@ -1154,4 +1154,4 @@ if (require.main === module) {
   process.stdin.resume();
 }
 
-module.exports = { RELEASE_BRANCH, memberVerdicts, gate, missing, reviewed, floor, declared, prRisk, tier, need, resolveSha, namesSha, latestByKey, verdictLine, negative, readPrs, answeredBy, KEY_RX, RISKS };
+module.exports = { RELEASE_BRANCH, memberVerdicts, gate, missing, reviewed, floor, declared, prRisk, tier, need, resolveSha, namesSha, latestByKey, verdictLine, negative, readPrs, answeredBy, alteredMerges, KEY_RX, RISKS };
