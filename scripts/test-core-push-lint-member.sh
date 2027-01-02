@@ -53,6 +53,15 @@ git -C "$R" update-ref refs/remotes/origin/train/next HEAD; git -C "$R" checkout
 member && ok "... and stays one when the next train has its first member" || bad "first member merged: no member"
 git -C "$R" checkout -q fix/hot
 member && bad "the hotfix passes once the next train has a member" || ok "control: the hotfix stays none"
+# a hotfix branch merged into main and carried by the train, then one commit more (deep read of #1368, the case of #968)
+git -C "$R" checkout -q -B mainline origin/main; git -C "$R" merge -q --no-ff -m "merge hotfix" fix/hot; git -C "$R" update-ref refs/remotes/origin/main HEAD
+git -C "$R" checkout -q -B nextline origin/train/next; git -C "$R" merge -q --no-ff -m "main into the train" origin/main
+git -C "$R" checkout -q -B mainline2 origin/main; git -C "$R" merge -q --no-ff -m "second release" nextline
+git -C "$R" update-ref refs/remotes/origin/train/next nextline; git -C "$R" update-ref refs/remotes/origin/main HEAD
+git -C "$R" checkout -q fix/hot; git -C "$R" commit -q --allow-empty -m h2
+member && bad "a merged hotfix branch with a new commit passes" || ok "control: a merged hotfix branch with a new commit is none"
+git -C "$R" checkout -q -b fix/after2 origin/train/next; git -C "$R" commit -q --allow-empty -m a2
+member && ok "... while a branch cut from that train is a member" || bad "second release: no member"
 # release 2.2.0, 2026-12-23: the release commit stood on a local branch of its own and was pushed to the release branch. The
 # lint said "owes no stamp: push it", the push gate asked for the stamp. Both answer for the target now.
 git -C "$W" checkout -q -b train/release-1.0.0 train/next; git -C "$W" commit -q --allow-empty -m release; mark="$T/stamps/$(git -C "$W" rev-parse HEAD)"

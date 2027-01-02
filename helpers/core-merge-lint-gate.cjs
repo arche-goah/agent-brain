@@ -275,9 +275,11 @@ function memberTo(dir, head, dst) {
     // Right after a release main has every release-branch commit, so the count is 0 for a member too, until the first merge of
     // the next train and for a branch cut before it also after that (2027-01-02, macOS instance: three corrections to
     // agent-brain#1365 ran the same 176 suites three times). Then the place tells: main reached the old train through its
-    // release merge, so a branch cut from the train meets main beside main's own line, one cut from main meets it on it.
+    // release merge, so a branch cut from the train meets main beside main's own line and on the train's, one cut from main meets it on main's line, a hotfix branch already merged on neither.
+    // A fast-forward release reads as "not a member", the strict side.
     const met = git(['-C', dir, 'merge-base', head, 'origin/main']).trim();
-    return met === base && !git(['-C', dir, 'rev-list', '--first-parent', 'origin/main']).split('\n').includes(met);
+    const on = (ref) => git(['-C', dir, 'rev-list', '--first-parent', ref]).split('\n').includes(met);
+    return met === base && on(`origin/${RELEASE_BRANCH}`) && !on('origin/main');
   } catch (e) { return false; }  // CHECK-OK: not built on the release branch (or no such ref) = the stamp is owed
 }
 
