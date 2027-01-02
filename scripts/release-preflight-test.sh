@@ -575,6 +575,9 @@ for m in "fix: quick one (#7)" "Merge pull request #7 from o/x"; do
 done
 C reset --quiet --hard "$MERGED^1"; printf 'b\n' > "$R/back.sh"; C add back.sh; C commit --quiet -m "oops"; C rm --quiet back.sh; C commit --quiet -m "taken back"; release_merge
 preflight_says "a push taken back again is no finding" 0 "without a PR"
+C reset --quiet --hard "$MERGED"; printf 'l\n' > "$R/late.sh"; C add late.sh; C commit --quiet -m "late fix"
+preflight_says "a push behind the release merge is named" 1 '"late fix" without a PR'
+preflight_says "... and the cut is still found" 1 "PR(s) checked on macOS, Windows and Linux"
 # a direct push of code beside a PR, and the same push with release text only (second look of #1365)
 for w in quick.sh CHANGELOG.md; do
   C reset --quiet --hard "$MERGED^1"; printf 'h\n' > "$R/hot.sh"; C add hot.sh; C commit --quiet -m "Merge pull request #55 from o/hotfix"

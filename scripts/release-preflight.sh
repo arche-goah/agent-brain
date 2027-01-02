@@ -329,7 +329,10 @@ EOF
   # "no macOS" beside a green full run of the same code, and all 306 suites ran a second time for nothing. Only members
   # merged INTO that head are covered; anything else is judged by its thread below.
   CUT="$(git -C "$ROOT" rev-parse -q --verify HEAD 2>/dev/null)"; CUTRUN=""
-  [ "$MODE" = strand ] || CUT="$(git -C "$ROOT" rev-parse -q --verify 'origin/main^2' 2>/dev/null)"
+  # the release merge is the newest merge of train/next on main's own line, also with a commit behind it (review of #1369)
+  REL="$(git -C "$ROOT" log --first-parent --format='%H %s' "$RANGE" 2>/dev/null | grep -aE '^[0-9a-f]+ Merge pull request #[0-9]+ from [^ ]+/train/next$' | head -n 1 | cut -d' ' -f1)"
+  REL="${REL:-origin/main}"
+  [ "$MODE" = strand ] || CUT="$(git -C "$ROOT" rev-parse -q --verify "$REL^2" 2>/dev/null)"
   if [ -n "$PRS" ] && [ -n "$CUT" ] && command -v gh >/dev/null 2>&1; then
     FULL="$CUT"   # the release commit adds no code: its parent carries the run
     if (cd "$ROOT" && node "$(dirname "$OSR_JS")/release-only.cjs" . "$CUT^" "$CUT" >/dev/null 2>&1); then FULL="$(git -C "$ROOT" rev-parse "$CUT^")"; fi
@@ -344,7 +347,7 @@ EOF
     if [ -n "$CUTRUN" ]; then
       INCUT=" $(git -C "$ROOT" log --format=%s "${PREV:+$PREV..}$CUT" 2>/dev/null | grep -aoE '^Merge pull request #[0-9]+' | grep -aoE '[0-9]+' | tr '\n' ' ')"
       # the release PR itself: its merge commit brought exactly this cut to main
-      [ "$MODE" = strand ] || INCUT="$INCUT$(git -C "$ROOT" log -1 --format=%s origin/main 2>/dev/null | grep -aoE '^Merge pull request #[0-9]+' | grep -aoE '[0-9]+') "
+      [ "$MODE" = strand ] || INCUT="$INCUT$(git -C "$ROOT" log -1 --format=%s "$REL" 2>/dev/null | grep -aoE '^Merge pull request #[0-9]+' | grep -aoE '[0-9]+') "
       rest=""; covered=0; set -- $PRS
       for n; do case "$INCUT" in *" $n "*) covered=$((covered + 1)) ;; *) rest="$rest$n " ;; esac; done
       PRS="$rest"
@@ -359,13 +362,14 @@ EOF
   textonly() { (cd "$ROOT" && node "$(dirname "$OSR_JS")/release-only.cjs" . "$1" "$2" >/dev/null 2>&1); }
   if [ "$MODE" != strand ] && [ -n "$CUTRUN" ] && ! git -C "$ROOT" diff --quiet "$CUT" origin/main 2>/dev/null && ! textonly "$CUT" origin/main; then
     named=0
-    WANT="$(git -C "$ROOT" merge-tree --write-tree 'origin/main^1' "$CUT" 2>/dev/null | head -n 1)"
-    GOT="$(git -C "$ROOT" rev-parse 'origin/main^{tree}')"
+    WANT="$(git -C "$ROOT" merge-tree --write-tree "$REL^1" "$CUT" 2>/dev/null | head -n 1)"
+    GOT="$(git -C "$ROOT" rev-parse "$REL^{tree}")"
     if [ "$WANT" = "$GOT" ]; then :
     elif [ -n "$WANT" ] && textonly "$WANT" "$GOT"; then ok "the release's merge commit differs from the merge of its two sides by release text only"
-    else named=1; bad "the merge commit of the release on origin/main is not what the merge of its two sides gives: it carries code of its own, or the two sides conflicted - read git show origin/main"
+    else named=1; bad "the merge commit of the release on origin/main is not what the merge of its two sides gives: it carries code of its own, or the two sides conflicted - read git show ${REL:0:12}"
     fi
-    for c in $(git -C "$ROOT" rev-list --first-parent 'origin/main^1' "^$CUT" ${PREV:+"^$PREV"} 2>/dev/null); do
+    for c in $(git -C "$ROOT" rev-list --first-parent origin/main "^$CUT" ${PREV:+"^$PREV"} 2>/dev/null); do
+      [ "$c" = "$(git -C "$ROOT" rev-parse "$REL")" ] && continue
       subj="$(git -C "$ROOT" log -1 --format=%s "$c")"
       nr="$(printf '%s\n' "$subj" | grep -aoE '^Merge pull request #[0-9]+|\(#[0-9]+\)$' | grep -aoE '[0-9]+' | head -n 1)"
       case " $PRS " in *" ${nr:-none} "*) continue ;; esac
