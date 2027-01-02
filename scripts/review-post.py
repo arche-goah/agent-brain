@@ -34,7 +34,7 @@ one head under one key; the second verdict, against the first, came six minutes 
 later one counts). A review of this instance at the same head and of the same kind refuses the write and is named;
 --replaces <its url> is the deliberate second verdict. A merged PR is said, not refused: reading a member after its
 merge is the rolling review. --claim prints the post line of a claim comment in the form scripts/review-duty.cjs reads,
-plus the session; it is refused while another session's claim at that head is younger than CLAIM_MIN minutes.
+plus the session; it is refused on a head that has moved and while another session's claim at that head is younger than CLAIM_MIN minutes.
 Only comments of the logged-in account with the own key count; an unreadable thread is said and holds nothing.
 
 It WRITES the body next to the details file (`<details>.review.md`) and PRINTS the post line
@@ -196,6 +196,8 @@ def claim(argv):
     live = (os.environ.get("REVIEW_POST_LIVE_HEAD") or live_head(a.repo, a.pr)).lower()
     if live and not live.startswith(head):   # unreadable = not checked: the review itself is refused on a moved head
         errs.append(f"--head {head[:12]} is not the head of {a.repo}#{a.pr} (that is {live[:12]} now) - read and claim that one")
+    if not live:
+        print(f"review-post: the head of {a.repo}#{a.pr} is unreadable - not checked whether it has moved", file=sys.stderr)
     _, mine = own_thread(a.repo, a.pr, key)
     for kind, verdict, c in own_reviews(mine, head):
         errs.append(f"this instance has reviewed {head[:7]} already: {kind}, {verdict}, {c.get('url')}")

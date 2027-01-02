@@ -427,6 +427,20 @@ function withoutQuotedHeredocs(cmd) {
   }
   return waiting.length ? cmd : out;
 }
+/** Does no program of this Bash command, nor of a substitution in it, run a text it is handed? Then a heredoc with a quoted end
+ *  word is only written or sent. Any other program (`bash`, `ssh`, a script just written) may run it, and its body stays judged. */
+const RUNS_NO_TEXT = /^(?:cat|tee|cd|echo|printf|git|gh|ls|mkdir|rm|head|tail|wc|grep|sleep|true)$/;
+// git and gh start a program too, and a text written to a shell start file runs later (Windows review of #1333, 11 forms)
+const RUNS_IT_AFTER_ALL = new RegExp(['\\balias\\.', 'hooks[\\\\/]', '\\.husky[\\\\/]', '\\bgh(?:\\.exe)?\\s+(?:codespace|cs|alias)\\b', '\\bforeach\\b', '\\bbisect\\s+run\\b',
+  '(?:^|\\s)(?:-x|--exec|--extcmd)', '\\b(?:core|sequence|credential|diff|filter)\\.\\S*(?:editor|pager|sshcommand|hookspath|helper|external|command|clean|smudge)\\b',
+  '\\b(?:GIT_\\w*)?(?:EDITOR|PAGER|SSH|SSH_COMMAND|ASKPASS|EXTERNAL_DIFF|VISUAL)=',
+  '\\.(?:bash_profile|bash_login|bash_logout|bashrc|profile|zshrc|zprofile|zshenv|zlogin)\\b'].join('|'), 'i');
+function runsNoText(cmd) {
+  const segs = RUNS_IT_AFTER_ALL.test(cmd) ? null : shellSegments(cmd);
+  return Boolean(segs) && segs.every((s) => RUNS_NO_TEXT.test(s.find((w) => !/^\w+=/.test(w)) || 'cd'))
+    && substitutionSpans(cmd).every(([a, b]) => runsNoText(cmd.slice(a, b)));
+}
+
 // The texts the shell runs inside the command: `$( )` / backtick bodies and the quoted text of an `sh -c` / `eval`
 // segment. Their published text is read too (review of this PR, the Windows instance 2026-11-18: a named post run
 // through `bash -c '…'` or `echo "$(…)"` was judged a write, but its body was read from the outer command only).
@@ -648,4 +662,4 @@ function answerHalves(text) {
   return [...String(text || '').matchAll(ANSWER_PAIR)].map((m) => m[1]).join('\n');
 }
 
-module.exports = { ghOrder, isGh, shellSegments, redirectReadings, publishedText, ranTexts, substitutions, substitutionSpans, withoutQuotedHeredocs, withoutCommentsPs, invocations, withoutPublished, unquote, expandVars, nativePath, answerHalves, scriptBodies, GH_WRITES, ghWrites };
+module.exports = { ghOrder, isGh, shellSegments, redirectReadings, publishedText, ranTexts, substitutions, substitutionSpans, withoutQuotedHeredocs, runsNoText, withoutCommentsPs, invocations, withoutPublished, unquote, expandVars, nativePath, answerHalves, scriptBodies, GH_WRITES, ghWrites };

@@ -153,6 +153,8 @@ case "$out" in *"names no family"*"is no sha"*|*"is no sha"*"names no family"*) 
 mkdir -p "$T/bin"; printf '#!/bin/sh\nexit 1\n' > "$T/bin/gh"; chmod +x "$T/bin/gh"
 out=$(env PATH="$T/bin:$(dirname "$(command -v "$PY")"):$(dirname "$(command -v node)"):/usr/bin:/bin" SHARED_MEMORY_SELF=win REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" "$(native "$WRITER")" o/r 5 --head $H "${C[@]}" 2>&1); rc=$?
 [ "$rc" = 2 ] && [ ! -e "$T/details.review.md" ] && case "$out" in *"is unreadable"*) true;; *) false;; esac && ok "gh without an answer: the head is unreadable, nothing written, the PR is not called moved" || bad "gh without an answer: rc=$rc ${out:0:300}"
+out=$(env PATH="$T/bin:$(dirname "$(command -v "$PY")"):$(dirname "$(command -v node)"):/usr/bin:/bin" SHARED_MEMORY_SELF=win "$PY" "$(native "$WRITER")" o/r 5 --head $H --claim 2>&1); rc=$?
+[ "$rc" = 0 ] && case "$out" in *"not checked whether it has moved"*) true;; *) false;; esac && ok "  ... a claim is written then, and says the head was not checked" || bad "  ... claim without a head: rc=$rc ${out:0:300}"
 out=$(env SHARED_MEMORY_SELF=win REVIEW_POST_LIVE_HEAD=$H REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" "$(native "$WRITER")" o/r 5 --head ${H:0:7} "${C[@]}" 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(grep -ac "^Verdict: approve at $H\$" "$T/details.review.md")" = 1 ] && ok "a short --head that is the PR's head is written in full" || bad "short head: rc=$rc ${out:0:200}"
 # --- --answers: a named request is resolved in the shared memory and its closing reply line is printed
