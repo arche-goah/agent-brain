@@ -1654,7 +1654,7 @@ def main(argv=None):
     r.add_argument("--root", default=default_root)
     r.add_argument("--table")
     r.add_argument("--now")
-    w = sub.add_parser("contributor", help="exit 0 when this device's party works on the core, 1 when not, 2 when parties.json cannot be read")
+    w = sub.add_parser("contributor", help="exit 0 when this device's party works on the core, 1 when not, 2 when the shared memory cannot be read")
     w.add_argument("shared")
     d = sub.add_parser("due")
     d.add_argument("shared")
@@ -1675,8 +1675,9 @@ def main(argv=None):
         return do_run(a.root)
     if a.cmd == "contributor":
         shared = os.path.expanduser(a.shared)
-        if not isinstance(load_json(Path(shared) / "parties.json"), dict):
-            return 2   # not read is not "no" (deep read of #1365)
+        pj = Path(shared) / "parties.json"
+        if not Path(shared).is_dir() or (pj.exists() and not isinstance(load_json(pj), dict)):
+            return 2   # not read is not "no" (deep read of #1365); a shared memory without the file names no party
         return 0 if works_on_core(shared, self_id()) else 1
     if a.cmd == "due":
         now = ts(a.now) if a.now else datetime.now(timezone.utc)

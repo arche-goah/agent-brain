@@ -83,14 +83,21 @@ else
   fric_out=$("$PY" "$HERE/brain-friction.py" "$ROOT" 2>&1) || rc=1
 fi
 mkdir -p .claude-state
-# A start outside the core runs the six guard suites only. Their green says nothing about the others: a red full run, made by
-# hand, stays what the next start shows until a full run is green (deep read of #1365).
+# A start outside the core runs the six guard suites only. Their green says nothing about the others: what a full run made by
+# hand found red and this run did not measure stays said, until a full run is green (deep read of #1365).
 set_now="${BRAIN_SELFTEST_SET:-all}"
-if [ "$set_now" != all ] && [ "$rc" -eq 0 ] && [ "$(cat ".claude-state/brain-check.set" 2>/dev/null)" = all ] && head -1 "$OUT" 2>/dev/null | grep -aq '^!!'; then
-  cat "$OUT"
-  echo "   (the $set_now suites are green since; the red above is from a full run by hand)"
-  exit 0
+RED=".claude-state/brain-check.full-red"
+if [ "$set_now" = all ]; then
+  printf '%s\n' "$self_out" | grep -a '^  !!' > "$RED.$$"
+  if [ -s "$RED.$$" ]; then mv -f "$RED.$$" "$RED"; else rm -f "$RED" "$RED.$$"; fi
 fi
+not_rerun() {   # the red lines of that full run whose check (its second word) this run's output does not name
+  [ "$set_now" != all ] && [ -s "$RED" ] || return 0
+  while IFS= read -r line; do
+    name=$(printf '%s\n' "$line" | awk '{print $2}')
+    printf '%s\n' "$self_out" | awk -v n="$name" '$2 == n {f=1} END {exit !f}' || printf '%s\n' "$line"
+  done < "$RED"
+}
 # The stamp is the time of the MEASUREMENT. A result served from before ("this is the previous result, measured 7h ago",
 # cached-verdict.sh) took the time of the serving: a red of the morning read as fresh in the evening (2026-12-23).
 # Its age not readable: no stamp, the start then says "an earlier start"; "now" would call an old red fresh (review of #1288).
@@ -167,6 +174,10 @@ echo "   full run: bash $HERE/brain-check.sh"
 # showed yesterday's red under the time of the green run just made (2026-12-27).
 # $$ in the temporary name: two runs ending together must not write into one file.
 short=$(brief)
-printf '%s\n' "$short" > "$OUT.$$" && mv -f "$OUT.$$" "$OUT" && echo "$set_now" > ".claude-state/brain-check.set"
+kept=$(not_rerun)
+[ -n "$kept" ] && short="$short
+!! brain-check: red in the last full run by hand, not run since:
+$kept"
+printf '%s\n' "$short" > "$OUT.$$" && mv -f "$OUT.$$" "$OUT"
 if [ "${1:-}" = "--brief" ]; then printf '%s\n' "$short"; else printf '%s\n\n%s\n' "$self_out" "$fric_out"; fi
 exit "$rc"

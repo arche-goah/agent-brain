@@ -351,6 +351,12 @@ EOF
       [ "$covered" -gt 0 ] && ok "$covered PR(s) checked on macOS, Windows and Linux by the full run $CUTRUN of the cut (${FULL:0:7})"
     fi
   fi
+  # the merge commit of the release brings what the merge of its two sides gives, and nothing of its own, also beside a hotfix
+  if [ "$MODE" != strand ] && [ -n "$CUTRUN" ] && [ -n "$PRS" ]; then
+    WANT="$(git -C "$ROOT" merge-tree --write-tree 'origin/main^1' "$CUT" 2>/dev/null)" \
+      && [ "$WANT" = "$(git -C "$ROOT" rev-parse 'origin/main^{tree}')" ] \
+      || bad "the merge commit of the release on origin/main is not what the merge of its two sides gives: it carries code of its own, or the two sides conflicted - read git show origin/main"
+  fi
   if [ -z "$PRS" ] && [ -n "$CUTRUN" ]; then
     # every PR of the release sits in the cut: said above. What main carries beside it - code in the merge commit, a push
     # without a PR - is in no thread and was in no run (deep read of #1365); a pin or text line is none

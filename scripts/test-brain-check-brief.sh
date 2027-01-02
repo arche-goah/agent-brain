@@ -140,6 +140,10 @@ case "$(bc green 0 guards)" in *"test-zz FAILED"*) ok "a red full run stays behi
 case "$(bc green 0 "")" in *"test-zz"*) bad "a green full run does not clear the red";; *"fixture(s) green,"*) ok "a green full run clears it";; *) bad "no brief after the full run";; esac
 case "$(bc green 0 guards)" in *"green (guards only)"*) ok "the brief says that only the guard suites ran";; *) bad "the brief does not name the set";; esac
 case "$(bc red 1 guards)" in *"test-zz FAILED"*) ok "a red guard suite is stored";; *) bad "a red guard suite is lost";; esac
+printf 'fixtures (effect proof):\n  ok  test-zz\n\nOK\n' > "$T/zz-green.txt"
+bc red 1 "" >/dev/null; bc red 1 guards >/dev/null
+case "$(bc green 0 guards)" in *"test-zz FAILED"*) ok "a red guard run in between does not lose it";; *) bad "the red full run is lost after a red guard run";; esac
+case "$(bc zz-green 0 guards)" in *"test-zz FAILED"*) bad "a repaired check is still called red";; *) ok "a check this run measured green is no longer called red";; esac
 
 [ "$fail" = 0 ] && echo "brain-check-brief: all checks passed" || echo "brain-check-brief: FAILURES"
 exit "$fail"
