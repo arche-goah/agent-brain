@@ -9,6 +9,8 @@
         [--member <n> approve|changes-requested <reason>]...  (kind release: one per member)
         (kind deep: the building side's own deep read of its high-risk PR, by a fresh agent - the merge gate of a suite asks it)
         [--answers <request stem>[,<stem>]]                    (shared-memory requests this review answers)
+        [--replaces <comment url>]                            (a second verdict of this instance at the same head)
+    review-post.py <owner/repo> <pr> --head <sha> --claim     (first step of a review: say that this session reads it)
         [--texts-file <json>]   the label texts, findings and member lines from a file, in place of those flags:
                                 {"fit": T, "design": T, "cost": T, "gaps": T,
                                  "findings": [{"builder": B, "blocking": true|false, "what": T}],
@@ -26,6 +28,14 @@ days although every review was posted at the PR's head - the review went to GitH
 each start report named them as "your move" again). Each stem must be a file in the shared-memory checkout
 (SHARED_MEMORY_REPO or ~/Projects/brain-shared-memory); the writer then prints a second line, the shared-memory-post.py
 reply that closes them, addressed to the request's `von:` in its area.
+
+The thread is read before anything is written (2027-01-01, Windows instance: two sessions of one device reviewed #1339 at
+one head under one key; the second verdict, against the first, came six minutes after the merge, and by the key the
+later one counts). A review of this instance at the same head and of the same kind refuses the write and is named;
+--replaces <its url> is the deliberate second verdict. A merged PR is said, not refused: reading a member after its
+merge is the rolling review. --claim prints the post line of a claim comment in the form scripts/review-duty.cjs reads,
+plus the session; it is refused while another session's claim at that head is younger than CLAIM_MIN minutes.
+Only comments of the logged-in account with the own key count; an unreadable thread is said and holds nothing.
 
 It WRITES the body next to the details file (`<details>.review.md`) and PRINTS the post line
 `gh pr comment <n> -R <repo> --body-file <f>`; the session runs that line itself. It never posts: the text guards
@@ -54,7 +64,7 @@ checked against the PR's BRANCH read with `git ls-remote` (as post-os-ok.sh); th
 that moved since is refused, and the refusal names the command that shows what came in. The key comes from
 scripts/instance_key.py (SHARED_MEMORY_SELF); without one nothing is written.
 Fixture seams: REVIEW_POST_DRY=1 prints the body and takes --head as given, unchecked; REVIEW_POST_LIVE_HEAD stands in
-for the live head; REVIEW_POST_AUTHOR_KEY sets the PR author's key (`none` = no key).
+for the live head, REVIEW_POST_THREAD (a JSON file) for the thread; REVIEW_POST_AUTHOR_KEY sets the PR author's key (`none` = no key).
 Exit 0 = body written and the post line printed, 2 = refused or could not run.
 """
 import argparse
@@ -64,6 +74,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -141,6 +153,67 @@ def live_head(repo, pr):
     return out[:40].lower()
 
 
+CLAIM_MIN = 120   # as claim_ttl_minutes of review-duty.cjs
+
+
+def own_thread(repo, pr, key):
+    """(state, this instance's comments, oldest first) of the PR; (None, []) when unreadable, said once."""
+    seam = os.environ.get("REVIEW_POST_THREAD")
+    v = json_file.load(seam) if seam else pr_view(repo, pr, "state,comments")
+    if not v:
+        print(f"review-post: the thread of {repo}#{pr} is unreadable - not checked for an earlier review or claim of this instance", file=sys.stderr)
+        return None, []
+    return v.get("state"), [c for c in v.get("comments") or [] if c.get("viewerDidAuthor") and instance_key.key_in(c.get("body") or "") == key]
+
+
+def own_reviews(comments, head):
+    """The review blocks among them at this head: [(kind, verdict, comment)]."""
+    out = []
+    for c in comments:
+        b = node_cli(["parse"], c["body"]) if "<!-- review:" in c["body"] else None
+        if b and str(b.get("head", "")).startswith(head):
+            out.append((b["kind"], b["verdict"], c))
+    return out
+
+
+def claim(argv):
+    """--claim: the first step of a review. Writes the claim comment, prints its post line."""
+    ap = argparse.ArgumentParser(prog="review-post.py --claim")
+    ap.add_argument("repo")
+    ap.add_argument("pr")
+    ap.add_argument("--head", required=True)
+    ap.add_argument("--claim", action="store_true")
+    a = ap.parse_args(argv)
+    head, key = a.head.lower(), instance_key.self_key()
+    errs = []
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", a.repo) or not re.fullmatch(r"\d+", a.pr) or not re.fullmatch(r"[0-9a-f]{7,40}", head):
+        errs.append("give OWNER/REPO, the PR number and the head sha you are going to read (7 to 40 hex)")
+    if not key:
+        errs.append("no instance key (SHARED_MEMORY_SELF unset?) - nothing written")
+    if errs:
+        die(errs)
+    me = re.sub(r"[^\w-]", "", os.environ.get("CLAUDE_CODE_SESSION_ID", ""))[:8] or "unknown"
+    _, mine = own_thread(a.repo, a.pr, key)
+    for kind, verdict, c in own_reviews(mine, head):
+        errs.append(f"this instance has reviewed {head[:7]} already: {kind}, {verdict}, {c.get('url')}")
+    for c in mine:
+        m = re.search(r"<!--\s*review-duty-claim:\s*([0-9a-f]{7,40})\s*-->", c["body"], re.I)
+        who = re.search(r"<!--\s*claim-session:\s*([\w-]+)\s*-->", c["body"])
+        if not m or m.group(1)[:7].lower() != head[:7] or (who and who.group(1) == me != "unknown"):
+            continue
+        age = (datetime.now(timezone.utc) - datetime.fromisoformat(c["createdAt"].replace("Z", "+00:00"))).total_seconds() / 60
+        if age < CLAIM_MIN:
+            errs.append(f"another session of this instance reads {head[:7]} since {c['createdAt']}: {c.get('url')} - leave it to that one")
+    if errs:
+        die(errs)
+    path = Path(tempfile.mkdtemp(prefix="review-claim-")) / "claim.md"
+    path.write_bytes((f"This instance reads head {head[:7]} now (session {me}); the review comment follows here.\n"
+                      f"<!-- review-duty-claim: {head[:7]} -->\n<!-- claim-session: {me} -->\n<!-- instance-key: {key} -->\n").encode())
+    print("review-post: claim written - post it with this line, run directly so the text guards see it:")
+    print(f"gh pr comment {a.pr} -R {a.repo} --body-file {path.as_posix()}")
+    return 0
+
+
 def texts_from_file(a):
     """--texts-file: put the file's label texts, findings and member lines where the flags would have put them, so
     every check below reads them unchanged. Returns the refusals; the file is the one place or it is not used."""
@@ -182,6 +255,8 @@ def texts_from_file(a):
 
 
 def main():
+    if "--claim" in sys.argv[1:]:
+        return claim(sys.argv[1:])
     ap = argparse.ArgumentParser(prog="review-post.py", description="Write a review comment with its review block.")
     ap.add_argument("repo")
     ap.add_argument("pr")
@@ -197,6 +272,7 @@ def main():
     ap.add_argument("--member", nargs=3, action="append", default=[], metavar=("N", "VERDICT", "REASON"))
     ap.add_argument("--answers", default="", help="shared-memory request stem(s) this review answers, comma separated")
     ap.add_argument("--texts-file", default="", help="a JSON file with the label texts, findings and member lines, in place of their flags")
+    ap.add_argument("--replaces", default="", help="url of this instance's own review at the same head that this one replaces on purpose")
     a = ap.parse_args()
 
     errs = texts_from_file(a) if a.texts_file else []
@@ -319,6 +395,20 @@ def main():
             head = live
     if not errs and not re.fullmatch(r"[0-9a-f]{40}", head):
         errs.append(f"no full head sha for {a.repo}#{a.pr} ('{head}') - a verdict names the head it judged in full")
+    # the thread: an own review at this head of the same kind, and a merge that came meanwhile
+    if not errs and not dry:
+        state, mine = own_thread(a.repo, a.pr, key)
+        same = [r for r in own_reviews(mine, head) if r[0] == a.kind or {r[0], a.kind} <= set(CONTENT_KINDS)]
+        if same and a.replaces != same[-1][2].get("url"):
+            _, verdict, c = same[-1]
+            errs.append(f"this instance has reviewed {head[:7]} already ({verdict}, {c.get('createdAt')}): {c.get('url')} - by the key the later "
+                        "verdict counts. Another session's? Post what yours adds as a plain comment, without a verdict. Meant to replace it: "
+                        f"--replaces {c.get('url')}")
+        elif a.replaces and not same:
+            errs.append(f"--replaces {a.replaces}: no such review of this instance at {head[:7]}")
+        if state == "MERGED":
+            print(f"review-post: {a.repo}#{a.pr} is merged already - a finding needs a follow-up PR, and changes-requested holds the next release",
+                  file=sys.stderr)
     # answers: each request must exist in the shared-memory checkout; its area and author address the closing reply
     asked = [x.strip() for x in a.answers.split(",") if x.strip()]
     closing = []
