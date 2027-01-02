@@ -74,7 +74,7 @@ function words(seg) {
 const SKIP_TARGET = /^(\/dev\/(null|stdout|stderr|tty)|&\d*|-)$/;
 // a path-like word: has a slash or a file extension, no shell expansion we cannot resolve
 const PATHLIKE = /^[^\s$`*?{}]+$/;
-const looksPath = (w) => PATHLIKE.test(w) && (w.includes('/') || /\.[A-Za-z0-9]{1,6}$/.test(w));
+const looksPath = (w) => PATHLIKE.test(w) && !/^[\d.]+$/.test(w) && (w.includes('/') || /\.[A-Za-z0-9]{1,6}$/.test(w));
 // inline code that writes a file (python -c / node -e): the literal paths in it are its targets
 const CODE_WRITES = /open\s*\([^)]*,\s*["'][wax]b?\+?["']|\.write_text\s*\(|\.write_bytes\s*\(|writeFileSync\s*\(|appendFileSync\s*\(|shutil\.(copy|move)|os\.(remove|rename|replace)\s*\(/;
 // open("x", "r+") and every other mode that writes, for the path written there alone: in CODE_WRITES these modes would make

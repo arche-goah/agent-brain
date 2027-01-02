@@ -1165,7 +1165,8 @@ def main():
     say("delivered", "open entr(y/ies) that merged work says it delivers (`Delivers: <id>`)",
         "the line says delivered, not that it works: look at the effect, then tick it with the evidence")
     say("unsaid", "ticked entr(y/ies) that no `Delivers:` line and no merged PR in the exit line vouches for",
-        "nothing went back: put the trailer `Delivers: <id>[, <id>]` on this brain's next ledger commit, or name the merged"
+        "nothing went back: put the trailer `Delivers: <id>[, <id>]` on this brain's next ledger commit (in its last block, no empty"
+        " line between it and Co-Authored-By), or name the merged"
         " PR (`exit: done <date> - <core repo>#N`); not delivered after all = reopen it")
     say("unreadable", "repo(s) whose delivery lines could not be read",
         "not measurable this run - their `check: delivered` entries are neither open nor done by it")

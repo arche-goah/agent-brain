@@ -66,14 +66,12 @@ for w in '"$F"' "'cl/a.*'" '$(ls cl/a.md)' '~/cl/a.md'; do
   case "$(wt "F=cl/a.md; $NAME -c '$RW' $w")" in *'"cl/a.md"'*) ok "python: an argument nobody can read whole, the literal stays: $w" ;; *) bad "python: lost the literal behind $w" ;; esac
 done
 te "python: a heredoc behind cd names no relative argument of the wrong folder" "$(printf "cd elsewhere && $NAME - cl/a.md <<'X'\nimport sys\nopen(sys.argv[1],'w')\nX")" '[]'
-T0=$(date +%s); wt "python3 -c 'p=sys.argv[1]
-$(printf 'p %.0s' $(seq 1 30000))
-open(p,\"w\")' out/o.md" >/dev/null; T1=$(date +%s); [ $((T1 - T0)) -lt 5 ] && ok "python: 60 kB of one repeated name are read in time" || bad "python: slow on a repeated name: $((T1 - T0)) s"
 # deep read of the third version: blanks, brackets and a long index took 29 s or threw, and a gate without an answer passes the call
-for w in blanks brackets index; do
+# the texts are built inside node: as an argument Windows does not start it at all, and a case that judges only the seconds was green (review of #1374)
+for w in blanks brackets index name; do
   T0=$(date +%s); got="$(node -e '
     const {writeTargets}=require(process.argv[1]), n=120000;
-    const front={blanks:"a"+" ".repeat(n)+"b = sys.argv[1]\n",brackets:"a"+")".repeat(n)+"b = sys.argv[1]\n",index:"p=sys.argv["+" ".repeat(n)+"1]\n"+"p ".repeat(n/2)+"\n"}[process.argv[2]];
+    const front={blanks:"a"+" ".repeat(n)+"b = sys.argv[1]\n",brackets:"a"+")".repeat(n)+"b = sys.argv[1]\n",index:"p=sys.argv["+" ".repeat(n)+"1]\n"+"p ".repeat(n/2)+"\n",name:"p=sys.argv[1]\n"+"p ".repeat(n/2)+"\n"}[process.argv[2]];
     process.stdout.write(JSON.stringify(writeTargets("python3 -c \x27"+front+"open(\"cl/a.md\",\"w\")\x27 out/o.md")))' "$S" "$w" 2>&1)"; T1=$(date +%s)
   case "$got" in *'"cl/a.md"'*) [ $((T1 - T0)) -lt 4 ] && ok "python: 120 kB of $w are read in time" || bad "python: slow on $w: $((T1 - T0)) s" ;; *) bad "python: no target behind 120 kB of $w: ${got:0:200}" ;; esac
 done
@@ -86,6 +84,7 @@ te "python: arguments moved along name none" "python3 -c 'import sys; sys.argv.p
 te "python: a heredoc behind pushd names no relative argument" "$(printf "pushd other && $NAME - cl/a.md <<'X'\nimport sys\nopen(sys.argv[1],'w')\nX")" '[]'
 te "python: a folder change in the body moves no argument" "$(printf "$NAME - cl/a.md <<'X'\nimport sys\n# then cd back\nopen(sys.argv[1],'w')\nX")" '["cl/a.md"]'
 te "python: a folder change behind the heredoc moves no argument" "$(printf "$NAME - cl/a.md <<'X'\nimport sys\nopen(sys.argv[1],'w')\nX\ncd elsewhere && ls")" '["cl/a.md"]'
+te "a number with dots is no file (2027-01-02: 79.5 in a script was held as a write into a claim)" "python3 -c 'p=\"c/a.md\"; v=\"79.5\"; n=\"192.0.2.1\"; s=open(p).read(); q=p if v else n; open(q,\"w\").write(s)'" '["c/a.md"]'
 te "python: a call only printed is no target" "$(printf 'python3 - <<E\nprint(\047open("cl/a.md","w")\047)\nE')" '[]'
 te "python: a call in a comment is no target" "$(printf 'python3 - <<E\n# open("cl/a.md","w")\nprint(1)\nE')" '[]'
 te "python: a call in a written text is no target" "$(printf 'python3 - <<E\nopen("out/t.py","w").write(\047x = open("cl/a.md","w")\047)\nE')" '["out/t.py"]'
