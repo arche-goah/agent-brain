@@ -59,6 +59,18 @@ if [ -z "$M" ]; then bad "the looked-at path is readable: none in the report"; e
   has "a snapshot, but the memory folder is gone: said"         "MEMORY.md missing" "$(start fifth-1)"
 fi
 
+# a memory that was here once and is gone is a loss, not "nothing remembered yet" (deep read of #1365)
+if [ -n "$M" ]; then
+  rm -rf "$B/docs/memory-snapshot"; mkdir -p "$P/memory"; echo "- [a](a.md)" > "$P/memory/MEMORY.md"; start seen-1 >/dev/null
+  rm -rf "$P/memory"
+  has "the memory was here and is gone: said"                   "MEMORY.md missing" "$(start lost-1)"
+fi
+# where no start can be written down, no start is the first one
+mv "$B/.claude-state" "$T/state-kept"; echo "a file" > "$B/.claude-state"
+has   "the log cannot be written: nothing is held back"         "gate-health: no transcript" "$(rm -rf "$P"; start nolog-1)"
+rm -f "$B/.claude-state"; mv "$T/state-kept" "$B/.claude-state"
+has   "the shared memory cannot be read: said, not taken for 'no'" "shared memory NOT read" "$(start noshared-1 SHARED_MEMORY_SELF=alpha-mac)"
+
 # a brain that works on the core keeps the line; one outside the group does not get it
 mkdir -p "$SM"
 printf '{"people":{"alpha":{"devices":{"alpha-mac":{}}},"beta":{"devices":{"beta-win":{}}}},"groups":{"core-contributors":["person:alpha"]}}\n' > "$SM/parties.json"

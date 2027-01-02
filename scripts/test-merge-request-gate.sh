@@ -175,8 +175,25 @@ rpr() { # $1 head branch, $2 from a fork (true|false), then "<check name>=<concl
     headRefName: h, isCrossRepository: x === "true", body: "chore: release", comments: [],
     statusCheckRollup: c.map((s) => ({name: s.split("=")[0], conclusion: s.split("=")[1]}))}))' "$@" > "$T/pr.json"; }
 MACOK="portability (macos-latest)=SUCCESS"; WINOK="portability (windows-latest)=SUCCESS"
+rec() { # $1 file the head commit touches, $2 sha the full run stands at, $3 its branch: what GitHub holds about the cut
+  node -e 'const [f, at, b] = process.argv.slice(1), run = (s) => `repos/o/r/actions/workflows/ci.yml/runs?event=workflow_dispatch&status=success&head_sha=${s}`;
+    const o = {"repos/o/r/commits/abc1234def5678": {files: [{filename: f}], parents: [{sha: "cut0000"}]}};
+    for (const s of ["abc1234def5678", "cut0000"]) o[run(s)] = {workflow_runs: s === at ? [{head_branch: b, head_sha: s}] : []};
+    process.stdout.write(JSON.stringify(o))' "$@" > "$T/api.json"; }
+rec CHANGELOG.md cut0000 train/next
 rpr train/next false "$MACOK" "$WINOK"
 sprobe "the release PR, its run green on both systems" "$M" allow "$D"
+rec .github/workflows/ci.yml cut0000 train/next
+sprobe "control: a commit on top of the cut rewrites the workflow, the names alone are green" "$M" block "$D"
+rec .github/workflows/ci.yml abc1234def5678 train/next
+sprobe "the full run stands at that very head" "$M" allow "$D"
+rec CHANGELOG.md none train/next
+sprobe "control: green names, and GitHub holds no full run of the cut" "$M" block "$D"
+rec CHANGELOG.md cut0000 fix/other
+sprobe "control: the full run belongs to another branch" "$M" block "$D"
+rm -f "$T/api.json"
+sprobe "control: the record cannot be read" "$M" block "$D"
+rec CHANGELOG.md cut0000 train/next
 rpr train/next false "$WINOK"
 sprobe "control: the release PR without a macOS run" "$M" block "$D"
 rpr train/next false "portability (macos-latest)=SKIPPED" "$WINOK"

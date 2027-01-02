@@ -83,6 +83,14 @@ else
   fric_out=$("$PY" "$HERE/brain-friction.py" "$ROOT" 2>&1) || rc=1
 fi
 mkdir -p .claude-state
+# A start outside the core runs the six guard suites only. Their green says nothing about the others: a red full run, made by
+# hand, stays what the next start shows until a full run is green (deep read of #1365).
+set_now="${BRAIN_SELFTEST_SET:-all}"
+if [ "$set_now" != all ] && [ "$rc" -eq 0 ] && [ "$(cat ".claude-state/brain-check.set" 2>/dev/null)" = all ] && head -1 "$OUT" 2>/dev/null | grep -aq '^!!'; then
+  cat "$OUT"
+  echo "   (the $set_now suites are green since; the red above is from a full run by hand)"
+  exit 0
+fi
 # The stamp is the time of the MEASUREMENT. A result served from before ("this is the previous result, measured 7h ago",
 # cached-verdict.sh) took the time of the serving: a red of the morning read as fresh in the evening (2026-12-23).
 # Its age not readable: no stamp, the start then says "an earlier start"; "now" would call an old red fresh (review of #1288).
@@ -124,7 +132,7 @@ fixtures=$(printf '%s' "$self_out" | sed -n '/^fixtures (effect proof)/,/^$/p' \
            | grep -ac '^  ok  ' || true)
 
 if [ "$rc" -eq 0 ] && [ "${fric:-0}" -eq 0 ]; then
-  echo "brain-check: machinery ok — ${fixtures} fixture(s) green, ${unproven:-0} without" \
+  echo "brain-check: machinery ok — ${fixtures} fixture(s) green$([ "$set_now" = all ] || echo " ($set_now only)"), ${unproven:-0} without" \
        "an effect proof, ${untrig:-0} untriggered, ${accepted:-0} friction accepted"
   return 0
 fi
@@ -159,6 +167,6 @@ echo "   full run: bash $HERE/brain-check.sh"
 # showed yesterday's red under the time of the green run just made (2026-12-27).
 # $$ in the temporary name: two runs ending together must not write into one file.
 short=$(brief)
-printf '%s\n' "$short" > "$OUT.$$" && mv -f "$OUT.$$" "$OUT"
+printf '%s\n' "$short" > "$OUT.$$" && mv -f "$OUT.$$" "$OUT" && echo "$set_now" > ".claude-state/brain-check.set"
 if [ "${1:-}" = "--brief" ]; then printf '%s\n' "$short"; else printf '%s\n\n%s\n' "$self_out" "$fric_out"; fi
 exit "$rc"

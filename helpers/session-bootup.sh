@@ -86,7 +86,8 @@ BOOT_LOG="$R/.claude-state/bootup-times.log"
 # The very first start of a brain: nothing is there to be read yet, and "NOT checked" about it is noise a new person has to
 # sort out (trial with a fresh brain, 2026-12-31). Handed to the single readers below, never exported: the background
 # self-test would inherit it. From the second start on a missing folder is loud again, so a wrong path never stays quiet.
-FIRST_START=""; [[ -s "$BOOT_LOG" ]] || FIRST_START=1
+# Only where the log can be written: else every start would be the first one (deep read of #1365).
+FIRST_START=""; [[ -s "$BOOT_LOG" ]] || { mkdir -p "${BOOT_LOG%/*}" && : >> "$BOOT_LOG"; } 2>/dev/null && [[ ! -s "$BOOT_LOG" ]] && FIRST_START=1
 BOOT_START_LINE="$(date +%Y-%m-%dT%H:%M:%S) started $$"
 # Every write to the log (append, completion rewrite, trim) takes ONE lock: two starts at the same moment lost a line when
 # one's rewrite (read, awk, mv) ran over the other's append (release review 2.1.14, #983). A lock that stays (a start
@@ -570,7 +571,8 @@ if [[ -f "$M" ]]; then
   ml=$(wc -l < "$M" | tr -d ' '); mb=$(wc -c < "$M" | tr -d ' ')
   mwarn=""; (( ml > 180 || mb > 23000 )) && mwarn=" !! near limit"
   echo "memory: $ml/200 lines, $mb/25600 bytes$mwarn"
-elif [[ -n "$FIRST_START" ]] || { compgen -G "${M%/memory/MEMORY.md}/*.jsonl" >/dev/null && ! compgen -G "${M%/*}/*.md" >/dev/null && ! compgen -G "$R/docs/memory-snapshot/*.md" >/dev/null; }; then
+  [[ -f "$R/.claude-state/memory-seen" ]] || { : > "$R/.claude-state/memory-seen"; } 2>/dev/null   # from now on its absence is a loss
+elif [[ -n "$FIRST_START" ]] || { [[ ! -f "$R/.claude-state/memory-seen" ]] && compgen -G "${M%/memory/MEMORY.md}/*.jsonl" >/dev/null && ! compgen -G "${M%/*}/*.md" >/dev/null && ! compgen -G "$R/docs/memory-snapshot/*.md" >/dev/null; }; then
   :   # nothing remembered yet, here or in a snapshot; the transcripts beside it say that the folder is the right one
 else
   # Report the path along with it: "missing" used to mean either "there is none" or
@@ -608,9 +610,13 @@ fi
 # looks like before it happens (operator decision 2026-10-19). Only in a brain that works on the core: elsewhere nobody
 # can settle one (2026-12-31: a fresh brain opened with 1035 of them). The full core self-test below asks the same.
 WORKS_ON_CORE=""
-if [[ -n "${SHARED_MEMORY_SELF:-}" && -f "$HERE/../scripts/core-check.py" ]] \
-    && "$PY" "$HERE/../scripts/core-check.py" contributor "${SHARED_MEMORY_REPO:-$HOME/Projects/brain-shared-memory}" >/dev/null 2>&1; then
-  WORKS_ON_CORE=1
+if [[ -n "${SHARED_MEMORY_SELF:-}" && -f "$HERE/../scripts/core-check.py" ]]; then
+  "$PY" "$HERE/../scripts/core-check.py" contributor "${SHARED_MEMORY_REPO:-$HOME/Projects/brain-shared-memory}" >/dev/null 2>&1
+  case $? in
+    0) WORKS_ON_CORE=1 ;;
+    1) ;;
+    *) echo "!! shared memory NOT read (${SHARED_MEMORY_REPO:-$HOME/Projects/brain-shared-memory}): whether this brain works on the core is unknown, so its level debts and the full self-test are left out" ;;
+  esac
 fi
 if [[ -n "$WORKS_ON_CORE" ]] && command -v node >/dev/null 2>&1 && [[ -f "$HERE/change-level.cjs" ]]; then
   node "$HERE/change-level.cjs" debts --root "$HERE/.." --brief 2>/dev/null

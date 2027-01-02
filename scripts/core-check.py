@@ -1654,7 +1654,7 @@ def main(argv=None):
     r.add_argument("--root", default=default_root)
     r.add_argument("--table")
     r.add_argument("--now")
-    w = sub.add_parser("contributor", help="exit 0 when this device's party works on the core, else 1")
+    w = sub.add_parser("contributor", help="exit 0 when this device's party works on the core, 1 when not, 2 when parties.json cannot be read")
     w.add_argument("shared")
     d = sub.add_parser("due")
     d.add_argument("shared")
@@ -1674,7 +1674,10 @@ def main(argv=None):
     if a.cmd == "run":
         return do_run(a.root)
     if a.cmd == "contributor":
-        return 0 if works_on_core(os.path.expanduser(a.shared), self_id()) else 1
+        shared = os.path.expanduser(a.shared)
+        if not isinstance(load_json(Path(shared) / "parties.json"), dict):
+            return 2   # not read is not "no" (deep read of #1365)
+        return 0 if works_on_core(shared, self_id()) else 1
     if a.cmd == "due":
         now = ts(a.now) if a.now else datetime.now(timezone.utc)
         line = (start_line if a.start else due_line)(os.path.expanduser(a.shared), now, self_id(), load_json(DATA, {}) or {})

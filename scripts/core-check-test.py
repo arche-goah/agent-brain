@@ -578,6 +578,7 @@ try:
     (folder / "b.md").unlink()
     line = cc.start_line(td, NOW, "beta-win", dcfg)
     check(line.startswith("!! core check due") and "core-check.py run" in line, "start: due names the one command")
+    check(cc.main(["contributor", str(td / "not-there")]) == 2, "contributor: a shared memory that cannot be read is no 'no'")
     (td / "parties.json").write_text(json.dumps(dict(parties_json, groups={"core-contributors": ["person:alpha"]})), encoding="utf-8")
     check(cc.start_line(td, NOW, "beta-win", dcfg) == "", "start: silent for a party outside core-contributors")
     check(cc.start_line(td, NOW + timedelta(days=9), "alpha-mac", dcfg).startswith("!! core check OVERDUE"), "start: a contributor's overdue run is said")

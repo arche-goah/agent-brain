@@ -352,7 +352,12 @@ EOF
     fi
   fi
   if [ -z "$PRS" ] && [ -n "$CUTRUN" ]; then
-    :   # every PR of the release sits in the cut: said above
+    # every PR of the release sits in the cut: said above. What main carries beside it - code in the merge commit, a push
+    # without a PR - is in no thread and was in no run (deep read of #1365); a pin or text line is none
+    if [ "$MODE" != strand ] && ! git -C "$ROOT" diff --quiet "$CUT" origin/main 2>/dev/null \
+        && ! (cd "$ROOT" && node "$(dirname "$OSR_JS")/release-only.cjs" . "$CUT" origin/main >/dev/null 2>&1); then
+      bad "origin/main carries code that neither the cut (${CUT:0:7}) nor a PR brought: git diff ${CUT:0:7} origin/main - no full run has seen it"
+    fi
   elif [ -z "$PRS" ]; then
     ok "no PR merged since ${PREV:-the first commit} — nothing to prove"
   elif command -v gh >/dev/null 2>&1; then

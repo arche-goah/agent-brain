@@ -547,6 +547,14 @@ RELEASE_STRAND_PRS="7 8" cut_case "no full run at the cut: judged by the threads
 mv "$TMP/full-off" "$TMP/full-$FULLSHA"
 C checkout --quiet main; C merge --quiet --no-ff -m "Merge pull request #10 from arche-goah/train/next" train/next; git -C "$R" push --quiet origin main
 cut_case "after the merge: the members and the release PR itself are covered" 0 "3 PR(s) checked on macOS, Windows and Linux" v2.0.0
+MERGED="$(git -C "$R" rev-parse HEAD)"
+printf 'v\n' > "$R/CHANGELOG.md"; C commit --quiet -am "a text line on main"; git -C "$R" push --quiet origin main
+OUT="$(PATH="$GHSTUB:$PATH" RELEASE_SCOPE_BRAIN="$TMP/scope-brain-cut" RELEASE_PREFLIGHT_ROOT="$R" bash "$S" v2.0.0 2>&1)"
+case "$OUT" in *"carries code that neither"*) said=1;; *) said=0;; esac
+check "main differs from the cut by text only: nothing to say" 0 "$said"
+C reset --quiet --hard "$MERGED"; printf 'x\n' > "$R/slipped.sh"; C add slipped.sh; C commit --quiet --amend --no-edit; git -C "$R" push --quiet --force origin main
+cut_case "code slipped into the merge commit: no run has seen it" 1 "carries code that neither the cut" v2.0.0
+C reset --quiet --hard "$MERGED"; git -C "$R" push --quiet --force origin main
 C checkout --quiet train/next; printf 'late\n' > "$R/late"; C add late; C commit --quiet -m "late code"
 RELEASE_STRAND_PRS="7 8" cut_case "code on top of the run is not covered by it" 1 "#7(neither) #8(neither)" --strand v2.0.0
 R="$R_BEFORE_CUT"
