@@ -213,7 +213,7 @@ function turnOf(tp) {
   try { lines = transcriptLines(tp); } catch (e) { return null; }
   let text = ''; let wake = false; let asked = false; let ans = ''; let cmds = []; let prev = null; let lastUserIsNotification = false; let since = '';
   let opener = '';   // the user record that opened the turn (see ownEventsOnly)
-  let lastEndText = '';
+  let lastEndText = ''; let lastEndAt = 0;   // its text, and how many calls of the session it already knew
   const askIds = new Set();
   const watchers = new Set();   // ids of calls that only observe
   const agentIds = new Set();   // ids of Agent calls: only their result can report an async launch (Windows review of #1016)
@@ -254,7 +254,7 @@ function turnOf(tp) {
         // The newest end line of an earlier turn, carried across quiet turns (see judge: a BLOCKED list that still
         // stands). Windows review 2026-11-12: keeping only the turn before let the "Noted" turn of the first quiet
         // event hide the list, so every second event asked for it again; standingMeasurement still ends it on a change.
-        if (text && END_LINE.test(effective(text, started))) lastEndText = effective(text, started);
+        if (text && END_LINE.test(effective(text, started))) { lastEndText = effective(text, started); lastEndAt = all.length; }
         text = ''; wake = false; asked = false; ans = ''; cmds = []; since = d.timestamp || ''; opener = t;
       } else if (t === null) {
         for (const [, a] of answers(msg, askIds)) ans += '\n' + squash(a); // the operator's answers in this turn
@@ -304,7 +304,7 @@ function turnOf(tp) {
   const waiting = alive(lines.length);
   const works = alive(lines.length, 'works');   // a background run that does work is alive
   if (!text && prev && lastUserIsNotification) return { ...prev, waiting, works, all, lastEndText: '' };
-  return { text, wake, asked, started: alive(textAt), answers: ans, cmds, since, waiting, works, all, opener, lastEndText };
+  return { text, wake, asked, started: alive(textAt), answers: ans, cmds, since, waiting, works, all, opener, lastEndText, lastEndAt };
 }
 
 /** A watcher event that reports only this instance's own doing, or the watcher's own state - nothing to act on.
@@ -618,7 +618,7 @@ const LEDGER_FILE = /offene-punkte|ledger|wip-liste|auftraege|open-items|\.claud
 // reading since 2026-12-14 came minutes after one, voided by the session's own PR, post or ledger line; 2 of the 94
 // replies said the list was empty).
 const EMPTY_LINE = /^[ \t>*_`-]*(POOL EMPTY|LIST EMPTY):\s*\S/m;
-function standingMeasurement(all, measurers, now, text = '') {
+function standingMeasurement(all, measurers, now, text = '', known = 0) {
   if (!Array.isArray(all)) return false;
   let at = -1;
   all.forEach((c, i) => { if (c.cmd && measurers.some((r) => r.test(c.cmd))) at = i; });
@@ -626,7 +626,7 @@ function standingMeasurement(all, measurers, now, text = '') {
   const ts = all[at].ts;
   if (!ts || (now || Date.now()) - ts > STANDING_MIN * 60000) return false;
   if (text && !EMPTY_LINE.test(text)) return true;
-  return !all.slice(at + 1).some((c) => (CHANGE_TOOLS.has(c.name) && LEDGER_FILE.test(c.file || '')) || (c.cmd && CHANGES.test(c.cmd)));
+  return !all.slice(Math.max(at + 1, known)).some((c) => (CHANGE_TOOLS.has(c.name) && LEDGER_FILE.test(c.file || '')) || (c.cmd && CHANGES.test(c.cmd)));
 }
 
 // The stop dispatcher shows only the text after `Missing:` (stop-checks.json `extract`), so the form the
@@ -850,7 +850,10 @@ function judgeTurn(input, now, root, autonomous, seen) {
   }
   // A measured end line stands until the list or a blocker changes (operator 2026-11-08): when the turn before ended on
   // one and its measurement still stands (fresh, no state-changing call since), this turn ends without repeating it.
-  if (t.lastEndText && END_LINE.test(t.lastEndText) && standingMeasurement(t.all, m, now)) return null;
+  // A BLOCKED or RUNNING line knows what was done before it was written: a PR opened or a post sent between the reading and the
+  // line voids nothing later (2027-01-02, macOS instance: every quiet event after such a line was held, four in one hour).
+  if (t.lastEndText && END_LINE.test(t.lastEndText)
+      && standingMeasurement(t.all, m, now, '', EMPTY_LINE.test(t.lastEndText) ? 0 : t.lastEndAt)) return null;
   const what = [autonomous ? 'the autonomous run' : null, ids.length ? `released ${ids.slice(0, 3).join(', ')}` : null,
     own.length ? `${own.length} own start finding(s)` : null,
     scope ? `helper of ${scope.of}: ${scope.orders} order(s) received - the list is those orders, end with LIST EMPTY or BLOCKED on them` : null]
