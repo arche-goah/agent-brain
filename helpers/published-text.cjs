@@ -130,9 +130,12 @@ function shellSegments(cmd, ps, here, glued) {
     const raw = cmd.slice(start, i);
     if (/^(?:'(?:[^']|'')*'|"(?:[^"`]|`[^]|"")*"|\{[^]*\}|\})$/.test(raw)) return true;
     const k = cur().findIndex((w) => /[^{(]/.test(w));
-    if (k < 0) return /^[{(]*[$\d@['"]/.test(raw);
-    const at = cur().spans[k][0];   // `& $tool $x<#b`: a call, its words are arguments
-    return /^[{(]*[$\d@[]/.test(cmd.slice(at, at + 9)) && !/(?:^|[^&])&\s*$/.test(cmd.slice(Math.max(0, at - 20), at));
+    const at = k < 0 ? start : cur().spans[k][0];
+    if (/(?:^|[^&])&\s*$/.test(cmd.slice(Math.max(0, at - 20), at))) return false;   // `& $tool<#b`: a call, and letters behind it
+    // behind `$o =` the statement is what follows the sign: a value or a call (Windows review of #1366: 784 of 19,376 pushes)
+    const said = cmd.slice(at, i).replace(/<#[^]*?#>/g, ' ')
+      .replace(/^[{(]*(?:(?:\[[^\]=]+\])*\$(?:[\w:.]+|\{[^}]+\})(?:\[[^\]]*\])*\s*[-+*\/%?]{0,2}=(?!=)\s*)+/, '');
+    return said === '' || /^[{(]*[$\d@['"]/.test(said);
   };
   const done = () => here && cur().length > 0;
   const next = () => segs.push(Object.assign([], { spans: [], redirects: [] }));

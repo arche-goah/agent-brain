@@ -124,8 +124,11 @@ pscalls 'Write-Output "try { git push }"' ''
 # a block comment glued behind a token that has ended is a comment, in a bare argument it is letters (PowerShell 5.1, #1333)
 for t in "'a'" '"a"' '$x' '5' '@{}' '$arr[0]' '{ 1 }' '1,2' '$true' "Write-Host 'x'" "\$o = 'a'"; do pscalls "$t<# x #>; git push origin b" 'push origin b'; done
 pscalls '$o=<# x #>git push origin b' 'push origin b'
-for t in 'echo a' 'Write-Host $x' '& $tool $x' '{ echo $x'; do pscalls "$t<#b; git push origin b #>" 'push origin b'; done
+for t in 'echo a' 'Write-Host $x' '& $tool $x' '{ echo $x' '& $tool' '$o = echo' '$o = $p = echo' '[string]$o = echo'; do pscalls "$t<#b; git push origin b #>" 'push origin b'; done
 pscalls 'echo a<# x #>; git push origin b' ''
+pscalls '$o = $x<# x #>; git push origin b' 'push origin b'
+pscalls '$o=git status<#b; git push origin b #>' 'status<#b; push origin b'
+for t in 'try { a } finally' 'if ($x) { a } else' '1..3 | %' 'function f' '$f ='; do pscalls "$t {git push}" 'push'; done
 pscalls "'a'<# git push origin b #>; git status" 'status'
 psdir 'cd /other; try { git push } finally { cd /work }' "/other"
 # Control: the old regex reader (watch-gate, content-review-gate, public-text-guard before 2026-11-23)
