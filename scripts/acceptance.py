@@ -45,6 +45,8 @@ Usage:
                                           folder. The file's path comes last, or its URI where an argument says {uri}. On
                                           Windows a script needs its interpreter first (["powershell", "-File", "x.ps1"]).
                                           The call waits for the opener: name one that hands off and returns
+                                          It finds $ACCEPTANCE_OPENING set to the file: accepted already, show it. Asking
+                                          `open` for that file again is refused
   acceptance.py selftest
 """
 import hashlib
