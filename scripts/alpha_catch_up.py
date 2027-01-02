@@ -241,16 +241,17 @@ def behind(repo, decl, fetch=True):
 def guard_denies(repo, core, tip, marker):
     """The shared-working-copy guard's verdict on the merge this script is about to run: None (allowed) or
     the guard's refusal text. The guard gets the hook input it would get for the same call typed by hand.
-    On Windows the guard's "who works HERE" refinement does not reach this path: claude processes are listed without a
-    cwd and CLAUDE_SESSION_ID is often unset in a tool shell, so with any second session on the machine the count
-    alone decides and the merge needs the marker the refusal names (Windows review of #864) - safe, only less fine."""
+    The guard's "who works HERE" refinement needs to know who asks: the harness names the session CLAUDE_CODE_SESSION_ID
+    in a tool shell (measured 2027-01-02, macOS instance: only the older CLAUDE_SESSION_ID was read, so the claim the
+    refusal itself names never lifted it). Without an id the count alone decides and the merge needs the marker."""
     cmd = f"git -C {shlex.quote(core.replace(os.sep, '/'))} merge --no-ff {tip}"
     if marker:
         cmd += f" # MECHANISM-OK: {marker}"
     node = shutil.which("node")
     if not node or not os.path.isfile(GUARD):
         return f"the shared-working-copy guard cannot be asked (node: {node or 'not found'}, guard: {GUARD})"
-    payload = json.dumps({"tool_name": "Bash", "session_id": os.environ.get("CLAUDE_SESSION_ID", ""),
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CLAUDE_SESSION_ID") or ""
+    payload = json.dumps({"tool_name": "Bash", "session_id": sid,
                           "cwd": repo, "tool_input": {"command": cmd}})
     try:
         r = subprocess.run([node, GUARD], input=payload, capture_output=True, text=True, encoding="utf-8",

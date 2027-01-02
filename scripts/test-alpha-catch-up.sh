@@ -69,6 +69,25 @@ rm -f "$T/b/core/y.txt"
 out=$(SHARED_COPY_FIXTURE_SESSIONS="$PEER" ACU --mechanism-ok "fixture: the peer is idle"); rc=$?
 [[ $rc == 0 && $out == *"stacked feat/x"* ]] && ok "with a peer, --mechanism-ok hands the marker to the guard and stacks" || bad "marker: rc=$rc $out"
 
+# 2027-01-02: the refusal names a claim on core/ as the way on; the script has to tell the guard which session asks
+printf 'z\n' > "$T/dev/z.txt"; git -C "$T/dev" add z.txt; git -C "$T/dev" commit -q -m z1; git -C "$T/dev" push -q origin feat/x
+mkdir -p "$T/cfg/sessions" "$T/b/.claude-state/session-areas"
+printf '{"pid":901,"sessionId":"s-own","cwd":"%s","name":"own"}\n' "$(nat "$T/b")" > "$T/cfg/sessions/901.json"
+printf '{"pid":902,"sessionId":"s-peer","cwd":"%s","name":"peer"}\n' "$(nat "$T/b")" > "$T/cfg/sessions/902.json"
+NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+printf '{"areas":{"%s":{"at":"%s"}}}\n' "$(nat "$T/b/core")" "$NOW" > "$T/b/.claude-state/session-areas/s-peer.json"
+AS() { CLAUDE_CONFIG_DIR="$(nat "$T/cfg")" SESSION_AREAS_ALIVE=901,902 SHARED_COPY_FIXTURE_SESSIONS="$PEER" CLAUDE_SESSION_ID='' \
+  CLAUDE_CODE_SESSION_ID="$1" ACU; }
+out=$(AS ''); rc=$?
+[[ $rc == 1 && $out == *"SHARED WORKING COPY"* ]] && ok "a shell without a session id: refused beside a peer" || bad "no id: rc=$rc $out"
+out=$(AS s-own); rc=$?
+[[ $rc == 1 && $out == *"SHARED WORKING COPY"* ]] && ok "no claim yet, a peer wrote in core/: refused" || bad "no claim: rc=$rc $out"
+printf '{"claims":[{"path":"%s","at":"%s"}]}\n' "$(nat "$T/b/core")" "$NOW" > "$T/b/.claude-state/session-areas/s-own.json"
+out=$(AS s-other); rc=$?
+[[ $rc == 1 && $out == *"SHARED WORKING COPY"* ]] && ok "another session's claim does not lift the refusal" || bad "foreign claim: rc=$rc $out"
+out=$(AS s-own); rc=$?
+[[ $rc == 0 && $out == *"stacked feat/x"* ]] && ok "the session that claims core/ stacks beside a peer that only wrote there" || bad "own claim: rc=$rc $out"
+
 # review of #864 gap (c): a failed fetch with an older remote ref present must not look carried; one failed fetch
 # stops the rest of the run's fetches
 url=$(git -C "$T/b/core" remote get-url origin)
