@@ -64,6 +64,7 @@ import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is
 
 MIN_LEN = 25  # fewer characters is a phrase, not a check
 WHY_LEN = 10  # a reason per fresh-eyes point
+OPENING = "ACCEPTANCE_OPENING"  # set for the opener: the file it was called for (2027-01-02, two scripts called each other without end)
 ANSWER_RE = re.compile(r"^\s*(\d+)\s*:\s*(done|rejected)\s*:\s*(.+)$", re.S)
 FILE_RE = re.compile(r"[\w.~/\\-]*\w\.(?:md|txt|pdf|json|csv|html?|docx?|xlsx?|pptx?|py|toe|tox|mvr|png|jpe?g|svg)\b", re.I)
 SOURCE_RE = re.compile(r"\b20\d\d-\d\d-\d\d\b|/|\bmeasured\b|\bgemessen\b", re.I)
@@ -278,13 +279,16 @@ def show(path):
     try:
         rest = [a.replace("{uri}", path.as_uri()) for a in cmd[1:]]
         rest += [] if rest != cmd[1:] else [str(path)]
-        rc = subprocess.run([str(own) if own.is_file() else cmd[0], *rest], cwd=project()).returncode
+        rc = subprocess.run([str(own) if own.is_file() else cmd[0], *rest], cwd=project(),
+                            env={**os.environ, OPENING: str(path)}).returncode
     except OSError as e:
         return "opener %s: %s" % (cmd[0], e.strerror or e)
     return "opener %s ended with exit code %d" % (cmd[0], rc) if rc else ""
 
 
 def open_result(path):
+    if os.environ.get(OPENING) == str(Path(path).resolve()):
+        return False, "not opened - the opener asked for the same file again instead of showing it (.claude/rules/acceptance.json)"
     ok, why = check(path)
     err = show(path) if ok else ""
     return (False, "accepted, but not opened - " + err) if err else (ok, why)
@@ -327,6 +331,13 @@ def selftest():
                 json.dumps({"opener": [sys.executable, "-c", "raise SystemExit(3)"]})):
         (rules / "acceptance.json").write_bytes(bad.encode())
         assert not open_result(p)[0], "an opener that does not work is named: " + bad
+    again = Path(d) / "again.py"  # an opener that asks acceptance.py for the same file; its own count ends it, so a loop is red, not endless
+    again.write_bytes(b"import os, subprocess, sys\nn = int(os.environ.get('N', '0'))\nopen(sys.argv[2], 'a').write('x')\n"
+                      b"sys.exit(9 if n > 3 else subprocess.run([sys.executable, sys.argv[1], 'open', sys.argv[3]], "
+                      b"env={**os.environ, 'N': str(n + 1)}, capture_output=True).returncode)")
+    count = Path(d) / "count.txt"
+    (rules / "acceptance.json").write_bytes(json.dumps({"opener": [sys.executable, str(again), os.path.abspath(__file__), str(count)]}).encode())
+    assert not open_result(p)[0] and count.read_text() == "x", "an opener that asks again is called once and named"
     assert len(opened) == 1, "with an opener set the default browser stays closed"
     webbrowser.open = real
     Path(p).write_bytes(b"changed")
