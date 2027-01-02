@@ -224,7 +224,8 @@ function judge(call) {
         instead: 'a new commit by path: `git commit <paths> -m "…"`; what is wrong in an old commit gets a follow-up commit' };
       if (hasOpt(args, '-a', '--all')) return { was: '`git commit -a` commits every modified file — including the other session\'s',
         instead: 'commit by path: `git commit <paths> -m "…"`' };
-      if (!commitHasPathspec(args)) return { was: '`git commit` without a pathspec takes the WHOLE index — the other session\'s staged files go out under your message (measured 2026-10-13)',
+      // `-i` takes the whole index along beside its path (review of #1375)
+      if (!commitHasPathspec(args) || hasOpt(args, '-i', '--include')) return { was: '`git commit` without a pathspec takes the WHOLE index — the other session\'s staged files go out under your message (measured 2026-10-13)',
         instead: 'commit by path: `git commit <paths> -m "…"` — only those files, whatever else is staged' };
       return null;
     case 'add':
@@ -489,12 +490,12 @@ process.stdin.on('end', () => {
       // git refuses a partial commit while a merge or a cherry-pick is open, so "commit by path" is no form that passes
       // there; `--continue` of an operation this session started does, without the marker (review of #1355)
       const open = { MERGE_HEAD: 'merge', CHERRY_PICK_HEAD: 'cherry-pick' }[op];
-      const instead = call.sub === 'commit' && open && !hasOpt(call.args, '--amend')
-        ? `no by-path form exists during a ${open} (git refuses a partial commit): \`git ${open} --continue\`,\n  after \`git status\` shows only your own changes staged`
+      const instead = call.sub === 'commit' && open
+        ? `no by-path form exists during a ${open} (git refuses a partial commit, and an amend): \`git ${open} --continue\`,\n  after \`git status\` shows only your own changes staged`
         : verdict.instead;
-      // a claim is named only where it lifts the refusal: `commit` and `add` keep the count rule, and without a live peer
-      // in the registry (`presence`) no claim is read at all
-      const claim = !presence ? ''
+      // a claim is named only where it lifts the refusal: `commit` and `add` keep the count rule, without a live peer in the
+      // registry (`presence`) no claim is read at all, and a peer's session folder or claim in the checkout outweighs it
+      const claim = !presence || presence.peers.some((p) => p.firm) ? ''
         : `A claim (\`node core/helpers/session-areas.cjs claim ${top}\`) makes the checkout this session's, unless a peer's\n` +
           `session folder or claim is in it.\n\n`;
       deny(`SHARED WORKING COPY (${top}): another claude session works on this machine, and this checkout is not private to\n` +

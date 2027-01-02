@@ -95,6 +95,7 @@ probe "commit -a"                    "$TWO" "git -C $REPO_N commit -a -m x"     
 probe "commit --amend"               "$TWO" "git -C $REPO_N commit --amend --no-edit"              block
 probe "commit by path"               "$TWO" "git -C $REPO_N commit a.txt -m x"                     allow
 probe "commit by path after --"      "$TWO" "git -C $REPO_N commit -m x -- a.txt"                  allow
+probe "commit -i takes the whole index along" "$TWO" "git -C $REPO_N commit -i a.txt -m x"             block
 probe "commit -F file by path"       "$TWO" "git -C $REPO_N commit -F $TMP_N/msg a.txt"              allow
 # 2026-12-03: paths handed over as a file limit the commit like paths on the line.
 probe "commit --pathspec-from-file=" "$TWO" "git -C $REPO_N commit -m x --pathspec-from-file=$TMP_N/paths" allow
@@ -169,6 +170,8 @@ NEARS_GD=$(git -C "$NEARS" rev-parse --absolute-git-dir)
 git -C "$NEARS" rev-parse HEAD > "$NEARS_GD/MERGE_HEAD"; echo sess-A > "$NEARS_GD/claude-op-owner"
 probe "own open merge, commit --no-edit in a shared checkout" "$TWO" "git -C $NEARS_N commit --no-edit" block
 case "$LAST_OUT" in *'commit by path: '*) bad "the merge refusal names a by-path commit git refuses: $LAST_OUT" ;; *'git merge --continue'*) ok "the merge refusal names --continue" ;; *) bad "unexpected merge refusal: $LAST_OUT" ;; esac
+probe "own open merge, commit --amend" "$TWO" "git -C $NEARS_N commit --amend --no-edit" block
+case "$LAST_OUT" in *'git merge --continue'*) ok "the amend refusal names --continue too" ;; *) bad "the amend refusal names a commit by path: $LAST_OUT" ;; esac
 probe "  ... and --continue of the own merge passes" "$TWO" "git -C $NEARS_N merge --continue" allow
 rm -f "$NEARS_GD/MERGE_HEAD"
 # a cherry-pick is the same class: git itself refuses the by-path commit, and `--continue` of the own one passes
@@ -414,6 +417,7 @@ git -C "$REPO" checkout -q -- a.txt
 rec sess-B "{\"id\":\"sess-B\",\"areas\":{\"$REPO_N/docs\":{\"at\":\"$NOW\",\"root\":\"$REPO_N\",\"files\":[]}},\"claims\":[]}"
 probe "merge where the peer wrote recently"           "$TWO" "git -C $REPO_N merge fixture-private"       block
 [[ $LAST_OUT == *"peer-b (wrote in"* ]] && ok "the refusal names the peer and its write" || bad "peer not named: $LAST_OUT"
+case "$LAST_OUT" in *'session-areas.cjs claim'*) ok "a peer that only wrote here: the refusal offers the claim that lifts it" ;; *) bad "the refusal lost the claim: $LAST_OUT" ;; esac
 rec sess-B "{\"id\":\"sess-B\",\"areas\":{\"$REPO_N/docs\":{\"at\":\"2026-01-01T00:00:00Z\",\"root\":\"$REPO_N\",\"files\":[]}},\"claims\":[]}"
 probe "a write older than the area TTL counts no more" "$TWO" "git -C $REPO_N merge fixture-private"      allow
 rec sess-B "{\"id\":\"sess-B\",\"areas\":{\"$REPO_N/docs\":{\"at\":\"$NOW\",\"root\":\"$REPO_N\",\"files\":[]}},\"claims\":[]}"
@@ -421,7 +425,7 @@ rec sess-A "{\"id\":\"sess-A\",\"areas\":{},\"claims\":[{\"path\":\"$REPO_N\",\"
 probe "own claim over a peer's mere write"            "$TWO" "git -C $REPO_N merge fixture-private"       allow
 rec sess-B "{\"id\":\"sess-B\",\"areas\":{},\"claims\":[{\"path\":\"$REPO_N/docs\",\"file\":false,\"at\":\"$NOW\"}]}"
 probe "own claim against a peer's claim inside"       "$TWO" "git -C $REPO_N merge fixture-private"       block
-case "$LAST_OUT" in *'session-areas.cjs claim'*) ok "a live peer in the registry: the refusal offers the claim" ;; *) bad "the refusal lost the claim: $LAST_OUT" ;; esac
+case "$LAST_OUT" in *'session-areas.cjs claim'*) bad "a claim is offered against a peer's own claim: $LAST_OUT" ;; *) ok "a peer's claim inside: no claim is offered, it would lift nothing" ;; esac
 rm -f "$AREAS/sess-A.json" "$AREAS/sess-B.json"
 reg 1002 sess-B "$REPO_N" peer-b
 probe "merge where the peer's session folder is"      "$TWO" "git -C $REPO_N merge fixture-private"       block
