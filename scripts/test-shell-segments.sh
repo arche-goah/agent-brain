@@ -66,14 +66,12 @@ for w in '"$F"' "'cl/a.*'" '$(ls cl/a.md)' '~/cl/a.md'; do
   case "$(wt "F=cl/a.md; $NAME -c '$RW' $w")" in *'"cl/a.md"'*) ok "python: an argument nobody can read whole, the literal stays: $w" ;; *) bad "python: lost the literal behind $w" ;; esac
 done
 te "python: a heredoc behind cd names no relative argument of the wrong folder" "$(printf "cd elsewhere && $NAME - cl/a.md <<'X'\nimport sys\nopen(sys.argv[1],'w')\nX")" '[]'
-T0=$(date +%s); wt "python3 -c 'p=sys.argv[1]
-$(printf 'p %.0s' $(seq 1 30000))
-open(p,\"w\")' out/o.md" >/dev/null; T1=$(date +%s); [ $((T1 - T0)) -lt 5 ] && ok "python: 60 kB of one repeated name are read in time" || bad "python: slow on a repeated name: $((T1 - T0)) s"
 # deep read of the third version: blanks, brackets and a long index took 29 s or threw, and a gate without an answer passes the call
-for w in blanks brackets index; do
+# the texts are built inside node: as an argument Windows does not start it at all, and a case that judges only the seconds was green (review of #1374)
+for w in blanks brackets index name; do
   T0=$(date +%s); got="$(node -e '
     const {writeTargets}=require(process.argv[1]), n=120000;
-    const front={blanks:"a"+" ".repeat(n)+"b = sys.argv[1]\n",brackets:"a"+")".repeat(n)+"b = sys.argv[1]\n",index:"p=sys.argv["+" ".repeat(n)+"1]\n"+"p ".repeat(n/2)+"\n"}[process.argv[2]];
+    const front={blanks:"a"+" ".repeat(n)+"b = sys.argv[1]\n",brackets:"a"+")".repeat(n)+"b = sys.argv[1]\n",index:"p=sys.argv["+" ".repeat(n)+"1]\n"+"p ".repeat(n/2)+"\n",name:"p=sys.argv[1]\n"+"p ".repeat(n/2)+"\n"}[process.argv[2]];
     process.stdout.write(JSON.stringify(writeTargets("python3 -c \x27"+front+"open(\"cl/a.md\",\"w\")\x27 out/o.md")))' "$S" "$w" 2>&1)"; T1=$(date +%s)
   case "$got" in *'"cl/a.md"'*) [ $((T1 - T0)) -lt 4 ] && ok "python: 120 kB of $w are read in time" || bad "python: slow on $w: $((T1 - T0)) s" ;; *) bad "python: no target behind 120 kB of $w: ${got:0:200}" ;; esac
 done
@@ -100,9 +98,14 @@ tc "... two in a row" "$(hd 'cd /srv; cd x; ')" '["/srv/x/c/a.md"]'
 tc "... through a name set in the line" "$(hd 'W=/srv; D="$W/x"; cd "${W}/x" && ')" '["/srv/x/c/a.md"]'
 tc "... before an earlier heredoc" "$(hd "cd /srv/x; cat > n.txt <<E${NL}text${NL}E${NL}")" '["/srv/x/n.txt","/srv/x/c/a.md"]'
 for f in 'cd "$W"; ' 'W=/srv; W=/tst; cd $W; ' 'W=/srv; export W=/tst; cd $W; ' 'W=$(pwd); cd $W; ' '(cd /srv/x; ls); ' '(ls; cd /srv/x); ' 'cd /srv/x | cat; ' 'true || cd /srv/x; ' \
-         'cd /srv/x & ' 'pushd /srv/x; ' 'cd /srv/x; popd; ' 'cd -; ' 'if t; then cd /srv/x; fi; ' 'if t; then ls; cd /srv/x; fi; ' 'cd /srv x; '; do
+         'cd /srv/x & ' 'pushd /srv/x; ' 'cd /srv/x; popd; ' 'cd -; ' 'if t; then cd /srv/x; fi; ' 'if t; then ls; cd /srv/x; fi; ' 'cd /srv x; ' \
+         '[ -d nope ] && cd /srv/x; ' "false && cd /srv/x${NL}" 'false && W=/srv/x; cd $W; ' 'mkdir x && cd /srv/x && ls; ' 'cd /srv/x && ls || ' 'cd /srv/x && ls & ' \
+         'cd /srv/x && ls $(pwd) & ' "cd '\$W'; " 'W=/srv; W+=/x; cd $W; ' 'W=/srv; printf -v W /tst; cd $W; ' 'W=/srv; unset W; cd $W; ' 'W=/srv | cat; cd $W; ' 'CDPATH=/srv; cd x; ' \
+         "cd \\${NL}/srv/x; "; do
   case "$(wc "$(hd "$f")")" in *'"/r/c/a.md"'*) ok "the folder is not known, the script counts from the cwd: $f";; *) bad "unknown folder guessed: $f $(wc "$(hd "$f")")";; esac
 done
+tc "a step behind && whose skipping skips the script too" "$(hd 'test -d x && cd /srv/x && ls && ')" '["/srv/x/c/a.md"]'
+tc "a cd whose own chain ends before the script" "$(hd 'cd /srv/x && ls || ls x; ')" '["/srv/x/c/a.md"]'
 case "$(wc "$(hd "cat <<E${NL}cd /srv/x${NL}E${NL}")")" in *'"/r/c/a.md"'*) ok "a cd in the text of an earlier heredoc moves nothing";; *) bad "a cd in a heredoc text moved the folder";; esac
 tc "a number with dots is no file" "$(hd '' "p='c/a.md'; v='79.5'; n='192.0.2.1'; s=open(p).read(); q=p if v else n; open(q,'w').write(s)")" '["/r/c/a.md"]'
 te "python: a call only printed is no target" "$(printf 'python3 - <<E\nprint(\047open("cl/a.md","w")\047)\nE')" '[]'

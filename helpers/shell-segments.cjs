@@ -109,23 +109,39 @@ function interpHeredocs(cmd) {
 
 // The folder a shell stands in behind `before`, or null when the text alone does not say: a folder change in a bracket, a
 // pipe, behind `||` or `&`, in a loop, a test or a block, by pushd/popd, in the body of an earlier heredoc, or to a name that
-// is not written in this line (`W=/tmp/x; cd $W` is).
+// is not written in this line (`W=/tmp/x; cd $W` is). One that may have been skipped says nothing either: `[ -d x ] && cd x; ...`
+// goes on in the old folder, while `mkdir x && cd x && ...` skips what follows too (review of #1374: the skipped one let a
+// write into a claim pass).
 function folderBehind(before, cwd) {
   const CD = /(?:^|[\s;&|({])(?:cd|pushd|popd)(?:\s|$)/, at = before.indexOf('<<');
   if (!CD.test(before)) return cwd;
-  if (!cwd || (at >= 0 && CD.test(before.slice(at)))) return null;
-  const seps = [], segs = segments(at >= 0 ? before.slice(0, at) : before, seps), vars = new Map();
-  let base = cwd;
+  if (!cwd || (at >= 0 && CD.test(before.slice(at))) || /\bCDPATH\b/.test(before)) return null;
+  const seps = [], segs = segments(at >= 0 ? before.slice(0, at) : before, seps), vars = new Map(), names = new Map();
+  // a name is known when it is written once and otherwise only read: `W+=/y`, `printf -v W`, `unset W`, `read W` change it
+  for (const m of before.matchAll(/(?<![\w$]|\$\{)[A-Za-z_]\w*/g)) names.set(m[0], (names.get(m[0]) || 0) + 1);
+  // read from the script back to the start: what ends the chain a step stands in, is there an `||` in the rest of it, do
+  // only `&&` stand between the step and the script (then a step that is skipped skips the script too)
+  const chain = []; let c = { stop: '', or: false, all: true };
+  for (let i = segs.length - 1; i >= 0; i--) {
+    const x = seps[i];
+    if (x) c = /^(&&|\|\|?|\$?\()$/.test(x) ? { stop: c.stop, or: c.or || x === '||', all: c.all && x === '&&' } : { stop: x, or: false, all: false };
+    chain[i] = c;
+  }
+  let base = cwd, block = false;
   for (let i = 0; i < segs.length; i++) {
+    const prev = seps[i - 1] || '', next = seps[i] || '';
+    if (prev === '(' || prev === '$(' || /^\s*(?:do|then|else|elif|case|\{)(?:\s|$)/.test(segs[i - 1] || '')) block = true;
     const ws = words(segs[i]), set = ws.length === 1 && /^([A-Za-z_]\w*)=(.*)$/.exec(ws[0].w);
-    // a name set twice, or set by anything but a plain word, is not known
-    if (set) { vars.set(set[1], vars.has(set[1]) ? '$' : set[2]); continue; }
+    // a name set by anything but a plain word, behind a condition or in a pipe is not known
+    if (set) { vars.set(set[1], /^(&&|\|\|?|&)$/.test(prev) || /^(\||&)$/.test(next) ? '$' : set[2]); continue; }
     for (const x of ws) { const n = /^([A-Za-z_]\w*)=/.exec(x.w); if (n) vars.set(n[1], '$'); }
     if (!CD.test(segs[i])) continue;
-    const to = (ws[1] ? ws[1].w : '').replace(/\$(?:(\w+)|\{(\w+)\})/g, (m, a, b) => vars.get(a || b) || m).replace(/^~(?=\/|$)/, () => require('os').homedir().replace(/\\/g, '/'));
+    if (/'[^']*\$|\\\r?$/.test(segs[i])) return null;   // `cd '$W'` names a folder called $W; a line that goes on behind a backslash
+    const to = (ws[1] ? ws[1].w : '').replace(/\$(?:(\w+)|\{(\w+)\})/g, (m, x, y) => (names.get(x || y) === 1 && vars.get(x || y)) || m).replace(/^~(?=\/|$)/, () => require('os').homedir().replace(/\\/g, '/'));
     if (ws.length !== 2 || ws[0].w !== 'cd' || !/^[^\s$`*?{}()~-][^\s$`*?{}()]*$/.test(to)) return null;
-    if (segs.slice(0, i).some((x) => /^\s*(?:do|then|else|elif|case|\{)(?:\s|$)/.test(x))) return null;
-    if (seps.slice(0, i).some((x) => x === '(' || x === '$(') || /^(\|\|?|&)$/.test(seps[i - 1] || '') || /^(\|\|?|&)$/.test(seps[i] || '')) return null;
+    if (block || /^(\|\|?|&)$/.test(prev) || /^(\|\|?|&)$/.test(next)) return null;
+    if (prev === '&&' && !chain[i].all) return null;   // skipped, and the script runs all the same
+    if (chain[i].stop === '&' || (!chain[i].stop && chain[i].or)) return null;   // `cd x && ls &` moves a copy of the shell; `cd x && ls || <script>`
     base = require('path').resolve(base, fromShellPath(to));
   }
   return base;
