@@ -841,19 +841,24 @@ function judgeTurn(input, now, root, autonomous, seen) {
         + 'file, a PR or issue number, a version). A reason alone or a bucket ("the rest", "remaining items") blocks '
         + 'nothing: work on the items now, or name each. Missing: the blocked object';
     }
-    // The wait word is looked for in the line's REASON, never in its item: an id or a path may hold "windows" or "pin"
-    // (2027-01-01: a line named its item by an id with "windows" in it and was held, its work built and committed, the
-    // upload waiting on the operator's yes). No bare line reaches this point, so the separator is there.
-    const reasonOf = (l) => {
+    // In the line's REASON a wait word alone is a wait. In its ITEM it may be the topic (`#105 Windows installer`) or part of
+    // an id or a path (2027-01-01: an id with "windows" in it was held, its work built and committed): there the handles are
+    // taken out and the word counts only behind a word of waiting, `#12 after the next beta tag - <who>` (reviews of #1375).
+    // No bare line reaches this point, so the separator is there.
+    const WAIT = /beta[- ]tag|\bpin\b|windows/i;
+    const ITEM_WAIT = /\b(?:after|until|once|when|waits? (?:for|on)|waiting (?:for|on))\b.{0,40}?(?:beta[- ]tag|\bpin\b|windows[- ]?check)/i;
+    const waitWord = (l) => {
       const body = l.replace(/^[ \t>*_`-]*BLOCKED:\s*(?:\*\*)?\s*/, '');
       const sep = body.match(BLOCKED_SEP);
-      return sep ? body.slice(sep.index + sep[0].length) : body;
+      if (!sep) return WAIT.exec(body);
+      const item = body.slice(0, sep.index).replace(new RegExp(HANDLE.source, 'g'), (h) => (/^(?:beta-tag|windows-check)/i.test(h) ? h : ' '));
+      return WAIT.exec(body.slice(sep.index + sep[0].length)) || ITEM_WAIT.exec(item);
     };
-    const mergeOnly = blockedLines.filter((l) => /(beta-tag|beta tag|\bpin\b|windows)/i.test(reasonOf(l))
+    const mergeOnly = blockedLines.filter((l) => waitWord(l)
       && !exempt.test(l) && !quotesOperator(l));
     if (mergeOnly.length) {
       return 'IDLE: a BLOCKED line waits on a merge, pin, beta tag or Windows check — that blocks the merge, '
-        + `not the building: "${mergeOnly[0].trim().slice(0, 140)}". Build it now (stacked on the open PR if needed), `
+        + `not the building: "${mergeOnly[0].trim().slice(0, 140)}" (read as a wait: "${waitWord(mergeOnly[0])[0]}"). Build it now (stacked on the open PR if needed), `
         + 'or name the operator\'s order that sets this sequence. Missing: build or the order behind the wait';
     }
     const refs = listRefs(named, t.since, path.resolve(ownList(root, input.session_id)));

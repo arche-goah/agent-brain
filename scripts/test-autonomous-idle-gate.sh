@@ -68,6 +68,25 @@ f="$T/3n.jsonl"; { user "work through the open points autonomously"; bash_cmd "$
 check "a wait word inside the item's id is no merge wait" "$f" allow
 f="$T/3o.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; asst "BLOCKED: path-form-windows-not-seen — the rest comes after the next beta tag"; } > "$f"
 check "the same id with a merge wait in its reason is held (control)" "$f" block
+# review of #1355: the item's prose beside its handle is read too; only the handle itself is exempt
+n=0; while IFS= read -r line; do n=$((n+1)); f="$T/3p$n.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; asst "$line"; } > "$f"
+  check "a merge wait in the item's prose: $line" "$f" block; done <<'LINES'
+BLOCKED: #12 after the next beta tag - the maintainer
+BLOCKED: #12 (waits for the pin) - the maintainer merges
+BLOCKED: item-c: waits for the Windows check — nobody
+BLOCKED: #12 after the next beta-tag - the maintainer
+BLOCKED: #12 once the windows-check is done - nobody
+LINES
+n=0; while IFS= read -r line; do n=$((n+1)); f="$T/3q$n.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; asst "$line"; } > "$f"
+  check "a wait word as a handle or a topic is no merge wait: $line" "$f" allow; done <<'LINES'
+BLOCKED: pin-guard.cjs - the review of the other side
+BLOCKED: fix/windows-paths - the review of the other side
+BLOCKED: #12 and pkg-windows-x after the review - the owner
+BLOCKED: #105 Windows installer — the signing certificate, the operator buys it
+BLOCKED: #13 (Windows path forms) — the macOS instance reviews it
+BLOCKED: #37 answer to the Windows instance - its reply in the thread
+BLOCKED: marketplace pin 1.9.0 — the operator's word
+LINES
 # 2026-10-31: a measurement of an EARLIER turn stands while nothing was done since and it is fresh (31 of 86 idle
 # blocks over 80 sessions were answered by re-running the same measurement after a watcher notification).
 ago() { node -e 'process.stdout.write(new Date(Date.now()-Number(process.argv[1])*60000).toISOString())' "$1"; }
